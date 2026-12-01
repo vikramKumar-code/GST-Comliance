@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "CandidTax GST Notice Assistant",
+  "description": "Import GST Officer Notices (ASMT-10 / DRC-01) from gst.gov.in, auto-fill drafted statutory replies, and capture Reply ARNs.",
+  "version": "1.0.0",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://services.gst.gov.in/*",
+    "https://*.gst.gov.in/*",
+    "http://localhost:4000/*",
+    "http://127.0.0.1:4000/*",
+    "http://localhost:5173/*",
+    "http://127.0.0.1:5173/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CandidTax GST Notice Assistant",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://services.gst.gov.in/*",
+        "https://*.gst.gov.in/*"
+      ],
+      "js": [
+        "portal-parser.js",
+        "content-gst.js"
+      ],
+      "css": [
+        "content-gst.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
+

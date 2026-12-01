@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CandidTax GST Notice Assistant</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div id="app" class="wrap">
+    <div class="header">
+      <div>
+        <h1>CandidTax CA Assistant</h1>
+        <p id="conn-badge" class="badge badge-off">Checking connection...</p>
+      </div>
+      <button id="open-gst-btn" class="btn btn-sm btn-ghost" type="button">Open gst.gov.in</button>
+    </div>
+
+    <div class="card">
+      <label class="label" for="api-base-input">CandidTax Backend URL</label>
+      <div class="row">
+        <input id="api-base-input" class="input" type="url" placeholder="https://api.yourfirm.com/api (or http://localhost:4000/api)" />
+        <button id="save-url-btn" class="btn btn-sm btn-outline" type="button">Save</button>
+      </div>
+      <div id="api-base-hint" class="hint"></div>
+    </div>
+
+    <div id="logged-out-view" class="hidden">
+      <div class="card">
+        <div class="section-title">Quick Connect</div>
+        <p class="hint">Already signed into CandidTax in Chrome? Click once to pair your active session.</p>
+        <button id="pair-cookie-btn" class="btn btn-primary" type="button">Connect from Open Web App</button>
+      </div>
+
+      <form id="login-form" class="card">
+        <div class="section-title">Or Sign In with Password</div>
+        <label class="label" for="email-input">Email</label>
+        <input id="email-input" class="input" type="email" required placeholder="ca@firm.com" />
+        <label class="label" for="password-input">Password</label>
+        <input id="password-input" class="input" type="password" required placeholder="Password" />
+        <button id="login-submit-btn" class="btn btn-outline" type="submit">Sign In &amp; Connect</button>
+      </form>
+    </div>
+
+    <div id="logged-in-view" class="hidden">
+      <div class="card">
+        <div class="row-between">
+          <div class="section-title">Active Client Workspace</div>
+          <button id="logout-btn" class="link-btn" type="button">Disconnect</button>
+        </div>
+        <select id="workspace-select" class="select"></select>
+        <div id="portal-user-line" class="hint"></div>
+        <button id="sync-gst-cookies-btn" class="btn btn-outline btn-sm" type="button">
+          Sync GST Portal Session (3B RPA)
+        </button>
+        <div id="portal-cookie-line" class="hint"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div class="section-title">Saved Officer Notices (<span id="notice-count">0</span>)</div>
+          <button id="reload-notices-btn" class="link-btn" type="button">Refresh</button>
+        </div>
+        <div id="notices-list" class="list"></div>
+      </div>
+    </div>
+
+    <div id="status-box" class="status hidden"></div>
+  </div>
+  <script src="url-utils.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
+

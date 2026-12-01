@@ -1,3 +1,4 @@
+const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const Session = require('../models/Session');
@@ -6,7 +7,8 @@ const WorkspaceMember = require('../models/WorkspaceMember');
 const AuditLog = require('../models/AuditLog');
 const SessionService = require('../services/session.service');
 const ApiError = require('../utils/apiError');
-const { isProduction } = require('../config/env');
+const { clearSessionCache } = require('../middleware/auth');
+const { isProduction, JWT_SECRET } = require('../config/env');
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const CA_MEMBER_PERMISSIONS = [
@@ -339,6 +341,8 @@ exports.getWorkspaces = async (req, res, next) => {
         pincode: w.pincode || '',
         phone: w.phone || '',
         gstin: w.gstin || null,
+        gstPortalUsername: w.gstPortalCredentials?.username || '',
+        hasPortalPassword: Boolean(w.gstPortalCredentials?.passwordEnc),
         role: m?.subRole === 'CA' && m.role === 'MEMBER' ? 'CA' : (m?.role || 'MEMBER'),
         isCurrent: req.workspaceId ? req.workspaceId.toString() === w._id.toString() : false
       };
@@ -396,6 +400,7 @@ exports.switchWorkspace = async (req, res, next) => {
       req.session.gstTokenEnc = null;
     }
     await req.session.save();
+    clearSessionCache(req.session._id);
 
     await AuditLog.create({
       workspaceId: workspace._id,
@@ -469,6 +474,8 @@ exports.getMe = async (req, res, next) => {
         gstin: currentWorkspace.gstin,
         hasPortalSession,
         portalUsername: currentWorkspace.gstPortalSession?.username || null,
+        gstPortalUsername: currentWorkspace.gstPortalCredentials?.username || '',
+        hasPortalPassword: Boolean(currentWorkspace.gstPortalCredentials?.passwordEnc),
         status: currentWorkspace.status || 'ACTIVE',
         subscription: currentWorkspace.subscription || { plan: 'FREE', status: 'ACTIVE' },
         limits: currentWorkspace.limits || { maxClients: 1, maxInvoicesPerMonth: 50 },
@@ -528,8 +535,8 @@ exports.linkGstin = async (req, res, next) => {
       updateFields.name = name.trim();
     } else {
       try {
-        const FinaggService = require('../services/finagg.service');
-        const tp = await FinaggService.searchGstin(normGstin);
+        const { searchGstinCached } = require('../services/gstinLookup.service');
+        const tp = await searchGstinCached(normGstin);
         const autoName = tp?.tradeName || tp?.legalName;
         if (autoName && autoName !== 'Demo Traders' && autoName !== 'Demo Traders Pvt Ltd') {
           updateFields.name = autoName;
@@ -721,6 +728,34 @@ exports.createWorkspace = async (req, res, next) => {
   }
 };
 
+async function assertCanManageWorkspace(req, workspaceId) {
+  if (!workspaceId) {
+    throw ApiError.validationError('Workspace ID is required.');
+  }
+
+  if (
+    !req.isSuperAdmin &&
+    req.workspaceId &&
+    String(workspaceId) !== String(req.workspaceId)
+  ) {
+    if (!req.userId) {
+      throw ApiError.forbidden('You do not have permission to update another workspace.');
+    }
+    const targetMembership = await WorkspaceMember.findOne({
+      userId: req.userId,
+      workspaceId,
+      status: 'ACTIVE'
+    }).lean();
+    const targetRole = String(targetMembership?.role || '').toUpperCase();
+    const isAuthorizedTarget =
+      ['OWNER', 'ADMIN', 'CA'].includes(targetRole) ||
+      targetMembership?.subRole === 'CA';
+    if (!isAuthorizedTarget) {
+      throw ApiError.forbidden('You do not have permission to update this workspace.');
+    }
+  }
+}
+
 /**
  * Update organization/client workspace details (Name, Trade Name, Address, State Code, GSTIN, etc.)
  * PUT /api/auth/workspace
@@ -728,16 +763,24 @@ exports.createWorkspace = async (req, res, next) => {
 exports.updateWorkspace = async (req, res, next) => {
   try {
     const workspaceId = req.body.workspaceId || req.params.id || req.workspaceId;
-    if (!workspaceId) {
-      throw ApiError.validationError('Workspace ID is required.');
-    }
+    await assertCanManageWorkspace(req, workspaceId);
 
     const workspace = await Workspace.findById(workspaceId);
     if (!workspace) {
       throw ApiError.notFound('Workspace not found.');
     }
 
-    const { name, tradeName, gstin, address, stateCode, stateName, pincode, phone } = req.body;
+    const {
+      name, tradeName, gstin, address, stateCode, stateName, pincode, phone,
+      gstPortalUsername, gstPortalPassword, portalUsername, portalPassword
+    } = req.body;
+
+    const pUser = gstPortalUsername !== undefined ? gstPortalUsername : portalUsername;
+    const pPass = gstPortalPassword !== undefined ? gstPortalPassword : portalPassword;
+
+    if (pUser !== undefined || pPass !== undefined) {
+      workspace.setPortalCredentials(pUser, pPass);
+    }
 
     if (name !== undefined && typeof name === 'string' && name.trim()) {
       workspace.name = name.trim();
@@ -804,6 +847,8 @@ exports.updateWorkspace = async (req, res, next) => {
         pincode: workspace.pincode,
         phone: workspace.phone,
         gstin: workspace.gstin,
+        gstPortalUsername: workspace.gstPortalCredentials?.username || '',
+        hasPortalPassword: workspace.hasPortalCredentials()
       }
     });
   } catch (error) {
@@ -812,6 +857,146 @@ exports.updateWorkspace = async (req, res, next) => {
 };
 
 
+
+/**
+ * Issue a session-bound Bearer JWT and workspace catalog for the Chrome Extension.
+ * Reuses the active MongoDB session so server-side logout/expiry revokes extension access too.
+ * POST /api/auth/extension-token
+ */
+exports.getExtensionToken = async (req, res, next) => {
+  try {
+    if (!req.session?._id) {
+      throw ApiError.sessionExpired('Active authenticated session is required to pair extension.');
+    }
+
+    const token = jwt.sign(
+      {
+        sessionId: req.session._id,
+        ...(req.userId ? { userId: req.userId } : {}),
+        scope: 'chrome_extension'
+      },
+      JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
+    const userId = req.userId || req.session?.userId || null;
+    let workspaces = [];
+    if (userId) {
+      const memberships = await WorkspaceMember.find({ userId, status: 'ACTIVE' }).lean();
+      const workspaceIds = memberships.map((m) => m.workspaceId);
+      const wsDocs = await Workspace.find({ _id: { $in: workspaceIds }, status: 'ACTIVE' }).lean();
+      workspaces = wsDocs.map((w) => ({
+        id: w._id,
+        name: w.name || (w.gstin ? `GSTIN: ${w.gstin}` : 'Organization'),
+        gstin: w.gstin || '',
+        gstPortalUsername: w.gstPortalCredentials?.username || w.gstPortalSession?.username || '',
+        portalCookiesSynced: Boolean(Array.isArray(w.gstPortalSession?.cookies) && w.gstPortalSession.cookies.length > 0),
+        isCurrent: req.workspaceId ? req.workspaceId.toString() === w._id.toString() : false
+      }));
+    } else if (req.workspaceId) {
+      const w = req.workspace || (await Workspace.findById(req.workspaceId).lean());
+      if (w) {
+        workspaces = [{
+          id: w._id,
+          name: w.name || (w.gstin ? `GSTIN: ${w.gstin}` : 'Organization'),
+          gstin: w.gstin || '',
+          gstPortalUsername: w.gstPortalCredentials?.username || w.gstPortalSession?.username || req.username || '',
+          portalCookiesSynced: Boolean(Array.isArray(w.gstPortalSession?.cookies) && w.gstPortalSession.cookies.length > 0),
+          isCurrent: true
+        }];
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      token,
+      expiresAt: req.session.expiresAt || null,
+      user: {
+        id: req.user?._id || userId || null,
+        name: req.user?.name || req.username || 'Taxpayer',
+        email: req.user?.email || null
+      },
+      activeWorkspaceId: req.workspaceId ? String(req.workspaceId) : null,
+      activeGstin: req.gstin || null,
+      workspaces
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Sync authenticated gst.gov.in browser cookies from Chrome Extension into Workspace
+ * for headless/cloud Table 6.1 zero-tax GSTR-3B RPA fallback without CAPTCHA prompts.
+ * POST /api/auth/extension-portal-cookies
+ */
+exports.syncExtensionPortalCookies = async (req, res, next) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+
+    const workspace = await Workspace.findById(workspaceId).lean();
+    if (!workspace) {
+      throw ApiError.notFound('Workspace not found.');
+    }
+
+    const Gstr3bOffsetBot = require('../services/rpa/gstr3bOffsetBot');
+    const rawCookies = req.body?.cookies;
+    if (!Array.isArray(rawCookies) || rawCookies.length === 0) {
+      throw ApiError.validationError(
+        'No gst.gov.in session cookies were supplied. Please log into gst.gov.in in Chrome and retry.'
+      );
+    }
+
+    const gstOnlyRaw = rawCookies
+      .slice(0, 100)
+      .filter((c) => {
+        const d = String(c?.domain || '').trim().toLowerCase();
+        return d === 'gst.gov.in' || d.endsWith('.gst.gov.in');
+      });
+
+    const normalized = Gstr3bOffsetBot.normalizeCookies(gstOnlyRaw, '.gst.gov.in');
+
+    if (normalized.length === 0) {
+      throw ApiError.validationError(
+        'No valid gst.gov.in cookies found in payload. Ensure you are logged into services.gst.gov.in.'
+      );
+    }
+
+    const cleanPortalUsername =
+      typeof req.body?.portalUsername === 'string' && req.body.portalUsername.trim()
+        ? req.body.portalUsername.trim().slice(0, 100)
+        : '';
+
+    const updateSet = {
+      'gstPortalSession.cookies': normalized
+    };
+    if (cleanPortalUsername && !workspace.gstPortalSession?.username) {
+      updateSet['gstPortalSession.username'] = cleanPortalUsername;
+    }
+
+    await Workspace.findByIdAndUpdate(workspaceId, { $set: updateSet });
+
+    await AuditLog.create({
+      workspaceId: workspace._id,
+      userId: req.userId || null,
+      memberId: req.membership?._id || null,
+      gstin: workspace.gstin || null,
+      action: 'EXTENSION_PORTAL_COOKIES_SYNC',
+      status: 'SUCCESS',
+      metadata: { cookieCount: normalized.length }
+    }).catch(() => {});
+
+    res.status(200).json({
+      success: true,
+      cookieCount: normalized.length,
+      syncedAt: new Date().toISOString(),
+      message: `Synced ${normalized.length} GST Portal session cookies for GSTR-3B Table 6.1 automation.`
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
 /**
  * Switch or update active member role

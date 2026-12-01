@@ -1,4 +1,5 @@
 const FinaggService = require('../services/finagg.service');
+const { searchGstinCached } = require('../services/gstinLookup.service');
 const SessionService = require('../services/session.service');
 const Consent = require('../models/Consent');
 const OtpState = require('../models/OtpState');
@@ -143,14 +144,12 @@ exports.verifyOtp = async (req, res, next) => {
       if (existingSession.workspaceId) {
         let updateDoc = {
           gstin: normGstin,
-          gstPortalSession: {
-            username: normUsername,
-            gstTokenEnc,
-            expiresAt: new Date(Date.now() + SESSION_HOURS * 3600 * 1000)
-          }
+          'gstPortalSession.username': normUsername,
+          'gstPortalSession.gstTokenEnc': gstTokenEnc,
+          'gstPortalSession.expiresAt': new Date(Date.now() + SESSION_HOURS * 3600 * 1000)
         };
         try {
-          const tp = await FinaggService.searchGstin(normGstin);
+          const tp = await searchGstinCached(normGstin);
           const autoName = tp?.tradeName || tp?.legalName;
           if (autoName && autoName !== 'Demo Traders' && autoName !== 'Demo Traders Pvt Ltd') {
             updateDoc.name = autoName;

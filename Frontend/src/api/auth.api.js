@@ -1,4 +1,5 @@
 import client from './client';
+import { runDeduplicatedRequest } from './requestDedupe';
 import {
   isValidGstin,
   normalizeGstin,
@@ -220,9 +221,16 @@ function requireRole(value) {
 export const searchGstin = async (gstin) => {
   const normalizedGstin = requireGstin(gstin);
 
-  return client.post('/gstin/search', {
-    gstin: normalizedGstin
-  });
+  return runDeduplicatedRequest(
+    `gstin:${normalizedGstin}`,
+    () => client.post('/gstin/search', {
+      gstin: normalizedGstin
+    }),
+    {
+      ttlMs: 30 * 60 * 1000,
+      sessionKey: `api_cache_gstin_${normalizedGstin}`
+    }
+  );
 };
 
 /* -------------------------------------------------------------------------- */
@@ -549,6 +557,13 @@ export const updateWorkspace = async (payload = {}) => {
   }
 
   const body = compact({ ...payload });
+
+  // Preserve explicit empty-string clears for encrypted GST portal password removal.
+  for (const clearKey of ['gstPortalPassword', 'portalPassword']) {
+    if (payload[clearKey] === '') {
+      body[clearKey] = '';
+    }
+  }
 
   if (Object.keys(body).length === 0) {
     throw validationError('Workspace update payload cannot be empty.');

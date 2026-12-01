@@ -36,12 +36,14 @@ router.get('/workspaces', auth, userAuthController.getWorkspaces);
 router.post('/switch-workspace', auth, validate(switchWorkspaceSchema), userAuthController.switchWorkspace);
 router.post('/workspace/link-gstin', auth, validate(linkGstinSchema), userAuthController.linkGstin);
 router.post('/workspace/create', auth, userAuthController.createWorkspace);
-router.put('/workspace', auth, userAuthController.updateWorkspace);
-router.put('/workspace/:id', auth, userAuthController.updateWorkspace);
+router.put('/workspace', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.updateWorkspace);
+router.put('/workspace/:id', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.updateWorkspace);
 router.post('/workspace/switch-role', auth, validate(switchRoleSchema), userAuthController.switchRole);
 
-// Current Session Profile
+// Current Session Profile & Chrome Extension Pairing
 router.get('/me', auth, userAuthController.getMe);
+router.post('/extension-token', auth, userAuthController.getExtensionToken);
+router.post('/extension-portal-cookies', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.syncExtensionPortalCookies);
 
 router.post('/logout', auth, authController.logout);
 

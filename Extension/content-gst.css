@@ -1,0 +1,249 @@
+#candidtax-gst-assistant {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483000;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #0f172a;
+}
+
+#candidtax-gst-assistant * {
+  box-sizing: border-box;
+}
+
+.ct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid #312e81;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+  cursor: pointer;
+}
+
+.ct-pill:hover {
+  background: #4338ca;
+}
+
+.ct-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ct-dot-on {
+  background: #34d399;
+}
+
+.ct-dot-off {
+  background: #fbbf24;
+}
+
+.ct-badge {
+  background: rgba(255, 255, 255, 0.2);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.ct-card {
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.ct-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #1e1b4b;
+  color: #ffffff;
+}
+
+.ct-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ct-sub {
+  font-size: 11px;
+  color: #c7d2fe;
+  margin-top: 2px;
+  max-width: 245px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-header-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.ct-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: #ffffff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ct-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.ct-body {
+  padding: 12px;
+  max-height: 72vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ct-section {
+  padding: 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ct-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ct-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.ct-btn-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ct-btn {
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  width: 100%;
+}
+
+.ct-btn-primary {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.ct-btn-primary:hover {
+  background: #4338ca;
+}
+
+.ct-btn-success {
+  background: #059669;
+  color: #ffffff;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.ct-btn-outline {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+.ct-btn-outline:hover {
+  background: #f1f5f9;
+}
+
+.ct-select,
+.ct-input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.ct-draft-preview {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #312e81;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ct-alert,
+.ct-status {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ct-info {
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+
+.ct-success {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.ct-warn {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.ct-error {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.ct-inline-btn {
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #d97706;
+  background: #ffffff;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+

@@ -102,6 +102,12 @@ class SessionService {
   static async destroySession(sessionId) {
     if (!sessionId) return;
     await Session.findByIdAndDelete(sessionId);
+    try {
+      const auth = require('../middleware/auth');
+      if (typeof auth?.clearSessionCache === 'function') {
+        auth.clearSessionCache(sessionId);
+      }
+    } catch {}
   }
 }
 

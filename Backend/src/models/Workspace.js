@@ -84,12 +84,30 @@ const workspaceSchema = new mongoose.Schema(
       orderId: {
         type: String,
         default: ''
+      },
+      pendingOrder: {
+        orderId: { type: String, default: '' },
+        planId: { type: String, default: '' },
+        billingCycle: { type: String, default: '' },
+        amount: { type: Number, default: 0 },
+        createdAt: { type: Date, default: null }
       }
     },
     gstPortalSession: {
       username: { type: String, default: null },
       gstTokenEnc: { type: String, default: null },
-      expiresAt: { type: Date, default: null }
+      expiresAt: { type: Date, default: null },
+      cookies: { type: Array, default: [] }
+    },
+    gstPortalCredentials: {
+      username: { type: String, trim: true, default: '' },
+      passwordEnc: { type: String, default: null },
+      updatedAt: { type: Date, default: null }
+    },
+    einvoiceCredentials: {
+      username: { type: String, trim: true, default: '' },
+      passwordEnc: { type: String, default: null },
+      updatedAt: { type: Date, default: null }
     },
     limits: {
       maxClients: {
@@ -125,6 +143,59 @@ workspaceSchema.methods.isSubscriptionActive = function () {
     return false;
   }
   return true;
+};
+
+workspaceSchema.methods._setEncryptedCredentials = function (field, username, plainPassword) {
+  const { encrypt } = require('../utils/crypto');
+  if (!this[field]) {
+    this[field] = {};
+  }
+  if (username !== undefined) {
+    this[field].username = String(username).trim();
+  }
+  if (plainPassword !== undefined) {
+    if (plainPassword) {
+      this[field].passwordEnc = encrypt(String(plainPassword));
+    } else {
+      this[field].passwordEnc = undefined;
+    }
+    this[field].updatedAt = new Date();
+  }
+};
+
+workspaceSchema.methods._getDecryptedPassword = function (field) {
+  const { decrypt } = require('../utils/crypto');
+  const passwordEnc = this[field]?.passwordEnc;
+  if (!passwordEnc) return null;
+  try {
+    return decrypt(passwordEnc);
+  } catch {
+    return null;
+  }
+};
+
+workspaceSchema.methods.setPortalCredentials = function (username, plainPassword) {
+  this._setEncryptedCredentials('gstPortalCredentials', username, plainPassword);
+};
+
+workspaceSchema.methods.getPortalPassword = function () {
+  return this._getDecryptedPassword('gstPortalCredentials');
+};
+
+workspaceSchema.methods.hasPortalCredentials = function () {
+  return Boolean(this.gstPortalCredentials?.passwordEnc);
+};
+
+workspaceSchema.methods.setEinvoiceCredentials = function (username, plainPassword) {
+  this._setEncryptedCredentials('einvoiceCredentials', username, plainPassword);
+};
+
+workspaceSchema.methods.getEinvoicePassword = function () {
+  return this._getDecryptedPassword('einvoiceCredentials');
+};
+
+workspaceSchema.methods.hasEinvoiceCredentials = function () {
+  return Boolean(this.einvoiceCredentials?.username && this.einvoiceCredentials?.passwordEnc);
 };
 
 module.exports = mongoose.model('Workspace', workspaceSchema);

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { linkGstin, updateWorkspace } from '../api/auth.api';
+import { updateWorkspace } from '../api/auth.api';
 import { isValidGstin } from '../utils/validators';
 
 export default function SettingsPage() {
@@ -14,6 +14,14 @@ export default function SettingsPage() {
   const [invoicePrefix, setInvoicePrefix] = useState('INV-YYYYMM-');
   const [paymentTerms, setPaymentTerms] = useState('Due on Receipt');
 
+  // GST Portal RPA Credentials
+  const [portalUsernameInput, setPortalUsernameInput] = useState('');
+  const [portalPasswordInput, setPortalPasswordInput] = useState('');
+  const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [savingPortal, setSavingPortal] = useState(false);
+  const [portalSuccessMsg, setPortalSuccessMsg] = useState(null);
+  const [portalErrorMsg, setPortalErrorMsg] = useState(null);
+
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
@@ -21,15 +29,24 @@ export default function SettingsPage() {
   // Tab navigation state
   const [settingsTab, setSettingsTab] = useState('profile');
 
-  useEffect(() => {
-    if (user) {
-      if (user.gstin) setGstinInput(user.gstin);
-      if (user.workspaceName || user.name) setOrgName(user.workspaceName || user.name);
-      if (user.tradeName) setTradeNameInput(user.tradeName);
-      if (user.address) setAddressInput(user.address);
-      if (user.stateCode) setStateCodeInput(user.stateCode);
+  const userSyncKey = user
+    ? `${user.workspaceId || ''}|${user.gstin || ''}|${user.workspaceName || user.name || ''}|${user.tradeName || ''}|${user.address || ''}|${user.stateCode || ''}|${user.gstPortalUsername || ''}`
+    : '';
+  const [prevUserSyncKey, setPrevUserSyncKey] = useState('');
+  if (user && userSyncKey !== prevUserSyncKey) {
+    setPrevUserSyncKey(userSyncKey);
+    if (user.gstin) setGstinInput(user.gstin);
+    if (user.workspaceName || user.name) setOrgName(user.workspaceName || user.name);
+    if (user.tradeName) setTradeNameInput(user.tradeName);
+    if (user.address) setAddressInput(user.address);
+    if (user.stateCode) setStateCodeInput(user.stateCode);
+
+    if (user.gstPortalUsername) {
+      setPortalUsernameInput(user.gstPortalUsername);
+    } else if (user.gstin) {
+      setPortalUsernameInput(user.gstin);
     }
-  }, [user]);
+  }
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -58,6 +75,52 @@ export default function SettingsPage() {
       setErrorMsg(err.message || 'Failed to update organization details.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSavePortalCredentials = async (e) => {
+    e.preventDefault();
+    setPortalErrorMsg(null);
+    setPortalSuccessMsg(null);
+
+    const cleanUsername = portalUsernameInput.trim();
+    if (!cleanUsername) {
+      setPortalErrorMsg('GST Portal username or GSTIN is required.');
+      return;
+    }
+
+    setSavingPortal(true);
+    try {
+      await updateWorkspace({
+        gstPortalUsername: cleanUsername,
+        gstPortalPassword: portalPasswordInput ? portalPasswordInput : undefined,
+      });
+      setPortalSuccessMsg('GST Portal automation credentials saved & encrypted with AES-256-GCM successfully.');
+      setPortalPasswordInput('');
+      await checkAuth().catch(() => {});
+    } catch (err) {
+      setPortalErrorMsg(err.message || 'Failed to update portal credentials.');
+    } finally {
+      setSavingPortal(false);
+    }
+  };
+
+  const handleClearPortalPassword = async () => {
+    if (!window.confirm('Are you sure you want to remove the saved GST portal password?')) return;
+    setPortalErrorMsg(null);
+    setPortalSuccessMsg(null);
+    setSavingPortal(true);
+    try {
+      await updateWorkspace({
+        gstPortalPassword: '',
+      });
+      setPortalSuccessMsg('Saved GST Portal password removed.');
+      setPortalPasswordInput('');
+      await checkAuth().catch(() => {});
+    } catch (err) {
+      setPortalErrorMsg(err.message || 'Failed to clear portal password.');
+    } finally {
+      setSavingPortal(false);
     }
   };
 
@@ -140,6 +203,20 @@ export default function SettingsPage() {
             onClick={() => setSettingsTab('subscriptions')}
           >
             <span>💳</span> Subscriptions & Plan Quotas
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm px-3.5 py-1.5 rounded-pill fw-semibold shadow-xs d-flex align-items-center gap-1.5 ${
+              settingsTab === 'portal_rpa' ? 'btn-primary' : 'btn-light border text-secondary'
+            }`}
+            onClick={() => setSettingsTab('portal_rpa')}
+          >
+            <span>🤖</span> GST Portal Automation (RPA)
+            {user?.hasPortalPassword && (
+              <span className="badge bg-success text-white ms-1" style={{ fontSize: '0.65rem' }}>
+                Active
+              </span>
+            )}
           </button>
         </div>
 
@@ -388,6 +465,128 @@ export default function SettingsPage() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* GST Portal Automation (RPA) Section */}
+        {settingsTab === 'portal_rpa' && (
+          <div className="card border shadow-sm bg-white p-4 mb-4" id="portal-rpa-section">
+            <div className="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom flex-wrap gap-2">
+              <div>
+                <h2 className="fs-6 fw-bold text-dark mb-0.5">🤖 GST Portal Automation & RPA Credentials</h2>
+                <p className="text-muted small mb-0">
+                  Save your official gst.gov.in credentials securely to enable fully automatic Table 6.1 ITC ledger offset.
+                </p>
+              </div>
+              <span className="badge bg-dark-subtle text-dark border px-2.5 py-1.5 rounded-pill fw-semibold">
+                🔒 AES-256-GCM Vault
+              </span>
+            </div>
+
+            {portalSuccessMsg && (
+              <div className="alert alert-success d-flex align-items-center gap-2 py-2.5 px-3 mb-3 rounded-3 shadow-xs">
+                <span className="fs-5">✅</span>
+                <div className="small fw-semibold">{portalSuccessMsg}</div>
+              </div>
+            )}
+
+            {portalErrorMsg && (
+              <div className="alert alert-danger d-flex align-items-center gap-2 py-2.5 px-3 mb-3 rounded-3 shadow-xs">
+                <span className="fs-5">⚠️</span>
+                <div className="small fw-semibold">{portalErrorMsg}</div>
+              </div>
+            )}
+
+            <div className="alert alert-info py-2.5 px-3 mb-4 rounded-3 small">
+              <div className="fw-bold mb-1">💡 Zero-Touch GSTR-3B Automation</div>
+              When filing GSTR-3B with ₹0 cash liability and positive Input Tax Credit (ITC), the GST Portal requires posting credit to the ledger in Table 6.1 before filing can succeed (otherwise returning error <code>RT-3BAS1109</code>). By saving credentials here, our Playwright RPA engine automatically logs in, handles the offset on gst.gov.in, and caches session cookies so you never need to visit the portal manually.
+            </div>
+
+            <form onSubmit={handleSavePortalCredentials}>
+              <div className="row g-3">
+                <div className="col-12 col-md-6">
+                  <label className="form-label small fw-semibold text-secondary">
+                    GST Portal Username / Login ID
+                  </label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="e.g. Mahinder_Pal or 06AHYPC8543R1ZC"
+                    value={portalUsernameInput}
+                    onChange={(e) => setPortalUsernameInput(e.target.value)}
+                    required
+                  />
+                  <div className="form-text small text-muted">
+                    Your login ID used on the official gst.gov.in portal.
+                  </div>
+                </div>
+
+                <div className="col-12 col-md-6">
+                  <label className="form-label small fw-semibold text-secondary">
+                    GST Portal Password
+                  </label>
+                  <div className="input-group">
+                    <input
+                      type={showPortalPassword ? 'text' : 'password'}
+                      className="form-control font-monospace"
+                      placeholder={user?.hasPortalPassword ? '•••••••••••• (Password configured & encrypted)' : 'Enter gst.gov.in portal password'}
+                      value={portalPasswordInput}
+                      onChange={(e) => setPortalPasswordInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary"
+                      onClick={() => setShowPortalPassword(!showPortalPassword)}
+                      title={showPortalPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPortalPassword ? '🙈' : '👁️'}
+                    </button>
+                  </div>
+                  <div className="form-text small text-muted">
+                    {user?.hasPortalPassword
+                      ? '✓ Password is saved and encrypted with AES-256-GCM. Enter a new password only to change it.'
+                      : 'Enter password to enable automatic zero-tax Table 6.1 offset.'}
+                  </div>
+                </div>
+
+                <div className="col-12">
+                  <div className="p-3 bg-light rounded-3 border">
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                      <div>
+                        <div className="small fw-bold text-dark">Enterprise Security & Encryption Guarantee</div>
+                        <div className="small text-secondary">
+                          Your password is encrypted with 256-bit AES-GCM before writing to the database. Plaintext passwords are never stored or transmitted in API responses.
+                        </div>
+                      </div>
+                      <span className={`badge px-2.5 py-1.5 rounded-pill ${user?.hasPortalPassword ? 'bg-success text-white' : 'bg-warning-subtle text-dark border border-warning'}`}>
+                        {user?.hasPortalPassword ? '✓ Password Configured' : '⚠️ Password Not Configured'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 pt-3 border-top d-flex justify-content-between align-items-center flex-wrap gap-2">
+                {user?.hasPortalPassword ? (
+                  <button
+                    type="button"
+                    className="btn btn-outline-danger btn-sm px-3"
+                    onClick={handleClearPortalPassword}
+                    disabled={savingPortal}
+                  >
+                    Remove Saved Password
+                  </button>
+                ) : <span />}
+
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm px-4 fw-semibold shadow-xs"
+                  disabled={savingPortal}
+                >
+                  {savingPortal ? 'Encrypting & Saving...' : 'Save & Encrypt Credentials'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </div>
