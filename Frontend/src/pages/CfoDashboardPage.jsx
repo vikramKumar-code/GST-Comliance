@@ -6,11 +6,7 @@ import {
   Inbox,
   Coins,
   Printer,
-  CheckCircle2,
-  AlertTriangle,
   ArrowRight,
-  ShieldCheck,
-  FileCheck,
 } from 'lucide-react';
 import { getDashboard } from '../api/returns.api';
 import { getGstrComparison } from '../api/reports.api';
@@ -24,12 +20,11 @@ import {
   Card,
   CardHeader,
   CardTitle,
-  CardDescription,
   CardContent,
   Button,
   Badge,
 } from '../components/ui';
-import { formatCurrency, formatPeriod } from '../utils/format';
+import { formatCurrency } from '../utils/format';
 import DrcAuditSimulator from '../components/compliance/DrcAuditSimulator';
 
 export default function CfoDashboardPage() {
@@ -62,7 +57,13 @@ export default function CfoDashboardPage() {
   }, []);
 
   useEffect(() => {
-    fetchCfoData(period);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchCfoData(period);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [period, fetchCfoData]);
 
   // Derived financial & compliance metrics from real API data

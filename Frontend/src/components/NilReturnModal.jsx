@@ -31,8 +31,7 @@ import {
   MessageSquare,
   ExternalLink,
   Clock,
-  AlertTriangle,
-  Info
+  AlertTriangle
 } from "lucide-react";
 import Button from "./ui/Button";
 import Badge from "./ui/Badge";
@@ -52,7 +51,6 @@ const STEPS = {
 };
 
 const PERIOD_REGEX = /^(0[1-9]|1[0-2])(19|20)\d{2}$/;
-const NIL_RETURN_TYPES = ["GSTR1", "GSTR3B"];
 
 const INVALID_OTP_ERROR_CODES = new Set([
   "RETFILE01",
@@ -151,7 +149,7 @@ function getInitialPanFromGstin(gstinVal) {
         localStorage.getItem("last_signatory_pan") ||
         ""
       );
-    } catch (_) {
+    } catch {
       return "";
     }
   }
@@ -578,6 +576,55 @@ export default function NilReturnModal({
   /* Effects                                                                  */
   /* ------------------------------------------------------------------------ */
 
+  const [prevOpen, setPrevOpen] = useState(false);
+  const [prevInitialType, setPrevInitialType] = useState(initialType);
+  const [prevInitialPeriod, setPrevInitialPeriod] = useState(initialPeriod);
+  const [prevActiveGstin, setPrevActiveGstin] = useState(activeGstin);
+
+  if (initialType !== prevInitialType) {
+    setPrevInitialType(initialType);
+    if (initialType) {
+      setReturnType(normalizeReturnType(initialType));
+    }
+  }
+
+  if (initialPeriod !== prevInitialPeriod) {
+    setPrevInitialPeriod(initialPeriod);
+    const ip = String(initialPeriod || '').trim();
+    if (isValidPeriod(ip) && !isFuturePeriod(ip)) {
+      setPeriod(ip);
+    }
+  }
+
+  if (activeGstin !== prevActiveGstin) {
+    setPrevActiveGstin(activeGstin);
+    setPan(getInitialPanFromGstin(activeGstin));
+  }
+
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setStep(STEPS.FORM);
+      setOtpInput('');
+      setSendingOtp(false);
+      setFiling(false);
+      setError(null);
+      setErrorCode(null);
+      setErrorCd(null);
+      setRateLimitRetryAfter(null);
+      setOtpMessage(null);
+      setFilingResult(null);
+      setTimer(0);
+      setCopied(false);
+      setSmsCopied(false);
+      setShowCert(false);
+      setDeclaration(false);
+      setEligibility(null);
+      setChecking(false);
+      setPan(getInitialPanFromGstin(activeGstin));
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true;
 
@@ -589,27 +636,11 @@ export default function NilReturnModal({
 
   useEffect(() => {
     if (isOpen) {
-      resetInternalState();
+      clearPollTimer();
+      nilKeyRef.current = null;
+      statusAttemptsRef.current = 0;
     }
-  }, [isOpen, resetInternalState]);
-
-  useEffect(() => {
-    if (initialType) {
-      setReturnType(normalizeReturnType(initialType));
-    }
-  }, [initialType]);
-
-  useEffect(() => {
-    const ip = String(initialPeriod || "").trim();
-
-    if (isValidPeriod(ip) && !isFuturePeriod(ip)) {
-      setPeriod(ip);
-    }
-  }, [initialPeriod]);
-
-  useEffect(() => {
-    setPan(getInitialPanFromGstin(activeGstin));
-  }, [activeGstin]);
+  }, [isOpen, clearPollTimer]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -714,7 +745,7 @@ export default function NilReturnModal({
             if (statusRes?.arn) {
               arn = statusRes.arn;
             }
-          } catch (_) {
+          } catch {
             // Status endpoint may be unavailable. Fall back to summary lookup.
           }
         }
@@ -922,7 +953,7 @@ export default function NilReturnModal({
         try {
           localStorage.setItem(`signatory_pan_${activeGstin}`, cleanPan);
           localStorage.setItem("last_signatory_pan", cleanPan);
-        } catch (_) {
+        } catch {
           // Ignore storage failures.
         }
       }
@@ -1180,16 +1211,17 @@ export default function NilReturnModal({
   /* Copy / download                                                          */
   /* ------------------------------------------------------------------------ */
 
+  const filingArn = filingResult?.arn;
   const handleCopyArn = useCallback(async () => {
-    if (!filingResult?.arn) return;
+    if (!filingArn) return;
 
     try {
-      await navigator.clipboard.writeText(filingResult.arn);
+      await navigator.clipboard.writeText(filingArn);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (_) {
+    } catch {
       const textArea = document.createElement("textarea");
-      textArea.value = filingResult.arn;
+      textArea.value = filingArn;
       document.body.appendChild(textArea);
       textArea.select();
       document.execCommand("copy");
@@ -1197,7 +1229,7 @@ export default function NilReturnModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  }, [filingResult?.arn]);
+  }, [filingArn]);
 
   const handleCopySms = useCallback(() => {
     const smsText = `NIL ${returnType === "GSTR1" ? "R1" : "3B"} ${activeGstin} ${period}`;
@@ -1206,7 +1238,7 @@ export default function NilReturnModal({
       navigator.clipboard?.writeText(smsText);
       setSmsCopied(true);
       setTimeout(() => setSmsCopied(false), 2000);
-    } catch (_) {
+    } catch {
       const textArea = document.createElement("textarea");
       textArea.value = smsText;
       document.body.appendChild(textArea);

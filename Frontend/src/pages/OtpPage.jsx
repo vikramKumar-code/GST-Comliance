@@ -6,8 +6,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   Smartphone,
-  Lock,
-  Building2
+  Lock
 } from 'lucide-react';
 import Badge from '../components/ui/Badge';
 

@@ -1,7 +1,7 @@
 /**
  * Reusable StatusBadge component supporting GST invoices, E-Invoices, roles, and plan statuses
  */
-export default function StatusBadge({ status, type = 'default', size = 'sm', className = '' }) {
+export default function StatusBadge({ status, size = 'sm', className = '' }) {
   if (!status) return null;
 
   const raw = String(status).toUpperCase();

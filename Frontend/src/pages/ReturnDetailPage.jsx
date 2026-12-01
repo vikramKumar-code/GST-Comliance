@@ -17,17 +17,14 @@ import {
   Zap,
   RefreshCw,
   Scale,
-  Download,
   CheckCircle2,
   AlertTriangle,
   Info,
-  Calendar,
-  Layers,
   FileSpreadsheet
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
-import Card, { CardHeader, CardTitle, CardContent } from '../components/ui/Card';
+import Card from '../components/ui/Card';
 import PageHeader from '../components/ui/PageHeader';
 
 export default function ReturnDetailPage() {

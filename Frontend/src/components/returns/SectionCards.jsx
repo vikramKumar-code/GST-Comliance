@@ -84,7 +84,9 @@ export function SectionCards({
               </p>
               <div className="mt-3.5 p-3 rounded-xl bg-slate-50/90 border border-slate-100/90 space-y-1.5 group-hover:bg-slate-50 transition-colors">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-medium">Taxable:</span>
+                  <span className="text-slate-500 font-medium">
+                    {section.key === 'nil' ? 'Nil / Exempt:' : 'Taxable:'}
+                  </span>
                   <span className="font-semibold text-slate-900 font-mono">
                     {formatCurrency(section.taxable)}
                   </span>

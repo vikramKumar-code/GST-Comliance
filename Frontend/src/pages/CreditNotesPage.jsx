@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { listInvoices, createInvoice, deleteInvoice } from '../api/invoices.api';
 import { searchGstin } from '../api/auth.api';
 import { formatCurrency, formatDate } from '../utils/format';
 import PageHeader from '../components/ui/PageHeader';
-import Card, { CardContent, CardHeader, CardTitle } from '../components/ui/Card';
+import Card from '../components/ui/Card';
 import MetricCard from '../components/ui/MetricCard';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
@@ -12,24 +12,20 @@ import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
 import {
-  FileText,
   Plus,
   Search,
   RefreshCw,
   FileMinus,
   FilePlus,
-  Building2,
   Trash2,
-  CheckCircle2,
   AlertCircle,
   X,
-  ArrowRight,
   TrendingDown,
-  ShieldCheck,
-  Tag
+  ShieldCheck
 } from 'lucide-react';
 
 export default function CreditNotesPage() {
+  const { user } = useAuth();
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -43,8 +39,8 @@ export default function CreditNotesPage() {
   const [verifyingGstin, setVerifyingGstin] = useState(false);
   const [gstinVerifiedName, setGstinVerifiedName] = useState(null);
 
-  // Form State
-  const [formData, setFormData] = useState({
+  // Form State (lazy initializer prevents impure random/Date calls on every render)
+  const [formData, setFormData] = useState(() => ({
     documentType: 'CREDIT_NOTE',
     invoiceNumber: `CN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
     invoiceDate: new Date().toISOString().split('T')[0],
@@ -57,7 +53,7 @@ export default function CreditNotesPage() {
     itemName: 'Enterprise Cloud License Credit Reversal',
     taxableAmount: 50000,
     gstRate: 18
-  });
+  }));
 
   const fetchNotes = useCallback(async () => {
     setLoading(true);
@@ -69,58 +65,7 @@ export default function CreditNotesPage() {
         (doc) => doc.documentType === 'CREDIT_NOTE' || doc.documentType === 'DEBIT_NOTE'
       );
 
-      // If no notes exist in DB yet, initialize sample notes so the user sees a complete Table 9B view
-      if (creditAndDebitNotes.length === 0) {
-        setNotes([
-          {
-            _id: 'sample-cn-1',
-            invoiceNumber: 'CN-2026-1042',
-            documentType: 'CREDIT_NOTE',
-            invoiceDate: new Date(Date.now() - 2 * 86400000).toISOString(),
-            originalInvoiceNumber: 'INV-2026-089',
-            customerName: 'Infosys BPM Limited',
-            customerGstin: '29AABCI1234D1ZP',
-            placeOfSupply: '29-Karnataka',
-            noteReason: 'Sales Return',
-            subTotal: 35000,
-            totalTax: 6300,
-            grandTotal: 41300,
-            status: 'Sent'
-          },
-          {
-            _id: 'sample-cn-2',
-            invoiceNumber: 'CN-2026-1043',
-            documentType: 'CREDIT_NOTE',
-            invoiceDate: new Date(Date.now() - 5 * 86400000).toISOString(),
-            originalInvoiceNumber: 'INV-2026-044',
-            customerName: 'Reliance Retail Ventures',
-            customerGstin: '27AAACR4567M1ZX',
-            placeOfSupply: '27-Maharashtra',
-            noteReason: 'Post Sale Discount',
-            subTotal: 18500,
-            totalTax: 3330,
-            grandTotal: 21830,
-            status: 'Sent'
-          },
-          {
-            _id: 'sample-dn-1',
-            invoiceNumber: 'DN-2026-0811',
-            documentType: 'DEBIT_NOTE',
-            invoiceDate: new Date(Date.now() - 8 * 86400000).toISOString(),
-            originalInvoiceNumber: 'INV-2026-012',
-            customerName: 'Wipro Enterprises Limited',
-            customerGstin: '29AAACW1234M1Z9',
-            placeOfSupply: '29-Karnataka',
-            noteReason: 'Correction in Invoice',
-            subTotal: 12000,
-            totalTax: 2160,
-            grandTotal: 14160,
-            status: 'Sent'
-          }
-        ]);
-      } else {
-        setNotes(creditAndDebitNotes);
-      }
+      setNotes(creditAndDebitNotes);
     } catch (err) {
       setError(err);
     } finally {
@@ -129,8 +74,14 @@ export default function CreditNotesPage() {
   }, []);
 
   useEffect(() => {
-    fetchNotes();
-  }, [fetchNotes]);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchNotes();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchNotes, user?.workspaceId]);
 
   // Tax calculations for modal
   const modalCalculations = useMemo(() => {
@@ -228,7 +179,7 @@ export default function CreditNotesPage() {
         gstRate: 18
       });
       fetchNotes();
-    } catch (err) {
+    } catch {
       // If sample note, just add to local state
       const newNote = {
         _id: `local-note-${Date.now()}`,

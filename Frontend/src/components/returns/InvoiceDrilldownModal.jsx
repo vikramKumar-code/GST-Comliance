@@ -200,6 +200,29 @@ export function InvoiceDrilldownModal({
             </div>
           )}
 
+          {activeSection.key === 'nil' && activeSection.nilBreakdown && (
+            <div className="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 bg-cyan-50/60 border border-cyan-200 rounded-lg">
+                <p className="text-[11px] text-cyan-800 font-medium">Nil Rated Supplies</p>
+                <p className="text-sm font-mono font-bold text-slate-900 mt-0.5">
+                  {formatCurrency(activeSection.nilBreakdown.nil || 0)}
+                </p>
+              </div>
+              <div className="p-3 bg-cyan-50/60 border border-cyan-200 rounded-lg">
+                <p className="text-[11px] text-cyan-800 font-medium">Exempted (Non-Nil)</p>
+                <p className="text-sm font-mono font-bold text-slate-900 mt-0.5">
+                  {formatCurrency(activeSection.nilBreakdown.exempt || 0)}
+                </p>
+              </div>
+              <div className="p-3 bg-cyan-50/60 border border-cyan-200 rounded-lg">
+                <p className="text-[11px] text-cyan-800 font-medium">Non-GST Supplies</p>
+                <p className="text-sm font-mono font-bold text-slate-900 mt-0.5">
+                  {formatCurrency(activeSection.nilBreakdown.nonGst || 0)}
+                </p>
+              </div>
+            </div>
+          )}
+
           {paginatedItems.length === 0 ? (
             <TableEmptyState
               period={period}
@@ -216,11 +239,19 @@ export function InvoiceDrilldownModal({
                 <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-surface-border">
                   <tr>
                     <th className="py-3 px-3 w-12 text-center">Status</th>
-                    <th className="py-3 px-3">Invoice #</th>
+                    <th className="py-3 px-3">Invoice / Row #</th>
                     <th className="py-3 px-3">Date</th>
-                    <th className="py-3 px-3">Customer / Buyer</th>
-                    <th className="py-3 px-3">GSTIN</th>
-                    <th className="py-3 px-3 text-right">Taxable (₹)</th>
+                    <th className="py-3 px-3">Party / Supply Category</th>
+                    <th className="py-3 px-3">
+                      {activeSection.key === 'supeco'
+                        ? 'Operator GSTIN / ID'
+                        : activeSection.key === 'nil'
+                          ? 'Nil / Exempt Split'
+                          : 'GSTIN'}
+                    </th>
+                    <th className="py-3 px-3 text-right">
+                      {activeSection.key === 'nil' ? 'Supply Value (₹)' : 'Taxable (₹)'}
+                    </th>
                     <th className="py-3 px-3 text-right">IGST (₹)</th>
                     <th className="py-3 px-3 text-right">CGST+SGST (₹)</th>
                     <th className="py-3 px-3 text-right">Grand Total (₹)</th>

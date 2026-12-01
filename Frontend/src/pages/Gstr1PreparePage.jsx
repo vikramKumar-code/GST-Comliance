@@ -65,7 +65,13 @@ export default function Gstr1PreparePage() {
 
   // Fetches data when active period or excluded invoice IDs change
   useEffect(() => {
-    fetchPrepare(period, excludedIds);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchPrepare(period, excludedIds);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [period, excludedIds, fetchPrepare]);
 
   const handlePeriodChange = (newPeriod) => {
@@ -110,6 +116,7 @@ export default function Gstr1PreparePage() {
   const fetchPortalData = useCallback(async () => {
     setPortalLoading(true);
     setPortalError(null);
+    setPortalData(null);
     try {
       const res = await getGstr1(period);
       setPortalData(res);
@@ -122,10 +129,14 @@ export default function Gstr1PreparePage() {
 
   // Refetches fresh portal data when switching to portal mode or changing period
   useEffect(() => {
-    if (viewMode === 'portal') {
-      setPortalData(null);
-      fetchPortalData();
-    }
+    if (viewMode !== 'portal') return undefined;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchPortalData();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [viewMode, fetchPortalData]);
 
   // ✅ Stable references taaki SECTION_CARDS ka useMemo effective rahe
@@ -137,6 +148,9 @@ export default function Gstr1PreparePage() {
     exp: [],
     cdnr: [],
     cdnur: [],      // CDNUR section included
+    nil: [],
+    supeco: [],
+    ecom: [],
     hsn: [],
     docIssue: null  // Document issued summary object
   }, [prepareData]);
@@ -273,6 +287,19 @@ export default function Gstr1PreparePage() {
       color: 'purple'
     },
     {
+      key: 'nil',
+      tableCode: 'Table 8',
+      title: 'Nil / Exempt / Non-GST',
+      subtitle: 'Nil-rated, exempted & non-GST outward supplies',
+      icon: '🚫',
+      count: summary.sections?.nilCount ?? sectionDetails.nil?.length ?? 0,
+      included: summary.sections?.nilIncluded ?? sectionDetails.nil?.filter((i) => !i.isExcluded).length ?? 0,
+      taxable: summary.sections?.nilTaxable ?? 0,
+      tax: 0,
+      items: sectionDetails.nil || [],
+      color: 'cyan'
+    },
+    {
       key: 'hsn',
       tableCode: 'Table 12',
       title: 'HSN Summary',
@@ -304,6 +331,32 @@ export default function Gstr1PreparePage() {
         isDocRow: true
       }] : [],
       color: 'rose'
+    },
+    {
+      key: 'supeco',
+      tableCode: 'Table 14',
+      title: 'Supplies via E-Com',
+      subtitle: 'Outward supplies through e-commerce operators (TCS / 9(5))',
+      icon: '🛒',
+      count: summary.sections?.supecoCount ?? sectionDetails.supeco?.length ?? 0,
+      included: summary.sections?.supecoIncluded ?? sectionDetails.supeco?.filter((i) => !i.isExcluded).length ?? 0,
+      taxable: summary.sections?.supecoTaxable ?? 0,
+      tax: summary.sections?.supecoTax ?? 0,
+      items: sectionDetails.supeco || [],
+      color: 'violet'
+    },
+    {
+      key: 'ecom',
+      tableCode: 'Table 15',
+      title: 'E-Com Supplies u/s 9(5)',
+      subtitle: 'Supplies liable to tax u/s 9(5) by e-commerce operator',
+      icon: '🌐',
+      count: summary.sections?.ecomCount ?? sectionDetails.ecom?.length ?? 0,
+      included: summary.sections?.ecomIncluded ?? sectionDetails.ecom?.filter((i) => !i.isExcluded).length ?? 0,
+      taxable: summary.sections?.ecomTaxable ?? 0,
+      tax: summary.sections?.ecomTax ?? 0,
+      items: sectionDetails.ecom || [],
+      color: 'sky'
     }
   ], [summary, sectionDetails, combinedHsnItems, b2clLimit]);
 
@@ -354,7 +407,7 @@ export default function Gstr1PreparePage() {
                 }`}
               onClick={() => setViewMode('prepare')}
             >
-              📋 Section Preparation (8 Cards)
+              📋 Section Preparation (11 Cards)
             </button>
             <button
               type="button"
@@ -484,7 +537,7 @@ export default function Gstr1PreparePage() {
             {/* Proceed to EVC Filing CTA */}
             {!saveResult.dryRun && (
               <Link
-                to={`/returns/gstr1/file?period=${period}`}
+                to={`/returns/gstr1?period=${period}`}
                 className="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-xs"
               >
                 Proceed to EVC Filing →
@@ -604,7 +657,7 @@ export default function Gstr1PreparePage() {
 
                   <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>Taxable Value:</span>
+                      <span>{section.key === 'nil' ? 'Nil / Exempt Value:' : 'Taxable Value:'}</span>
                       <span className="font-semibold text-slate-900 font-mono">
                         {formatCurrency(section.taxable)}
                       </span>

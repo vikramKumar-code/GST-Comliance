@@ -15,7 +15,34 @@ import { formatDate } from '../utils/format';
 /* Constants / helpers                                                        */
 /* -------------------------------------------------------------------------- */
 
-const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
+function getSessionCacheKey(workspaceId, period, returnType) {
+  const ws = workspaceId || 'default';
+  return `gst_cache_${returnType.toLowerCase()}_${ws}_${period}`;
+}
+
+function getReturnSessionCache(workspaceId, period, returnType) {
+  if (typeof window === 'undefined' || !window.sessionStorage || !period) return null;
+  try {
+    const raw = sessionStorage.getItem(getSessionCacheKey(workspaceId, period, returnType));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setReturnSessionCache(workspaceId, period, returnType, data) {
+  if (typeof window === 'undefined' || !window.sessionStorage || !period) return;
+  try {
+    const key = getSessionCacheKey(workspaceId, period, returnType);
+    if (data) {
+      sessionStorage.setItem(key, JSON.stringify(data));
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore quota/disabled errors
+  }
+}
 
 function normalizeSet(value) {
   if (value === undefined || value === null) return new Set();
@@ -124,21 +151,6 @@ function isNotFound(err) {
   );
 }
 
-function isRetryableError(err) {
-  return Boolean(
-    err &&
-    (
-      err.code === 'RATE_LIMITED' ||
-      err.code === 'REQUEST_TIMEOUT' ||
-      err.code === 'TIMEOUT' ||
-      err.code === 'NETWORK_ERROR' ||
-      err.status === 429 ||
-      err.status === 504 ||
-      (err.status >= 500 && err.status < 600)
-    )
-  );
-}
-
 function normalizeReturnType(type) {
   return String(type || '')
     .toUpperCase()
@@ -242,6 +254,7 @@ function extractFilings(summary) {
  */
 export function useReturnData(period, externalExcludedIds) {
   const { user } = useAuth();
+  const workspaceId = user?.workspaceId;
 
   const isExternalExclusions = externalExcludedIds !== undefined;
 
@@ -303,11 +316,13 @@ export function useReturnData(period, externalExcludedIds) {
   /* GSTR-2B / GSTR-3B state                                                  */
   /* ------------------------------------------------------------------------ */
 
-  const [gstr2bData, setGstr2bData] = useState(null);
-  const [gstr3bData, setGstr3bData] = useState(null);
-  const [otherReturnsLoading, setOtherReturnsLoading] = useState(
-    Boolean(user?.hasPortalSession)
+  const [gstr2bData, setGstr2bData] = useState(() =>
+    getReturnSessionCache(user?.workspaceId, period, 'gstr2b')
   );
+  const [gstr3bData, setGstr3bData] = useState(() =>
+    getReturnSessionCache(user?.workspaceId, period, 'gstr3b')
+  );
+  const [otherReturnsLoading, setOtherReturnsLoading] = useState(false);
   const [otherReturnsError, setOtherReturnsError] = useState(null);
 
   /* ------------------------------------------------------------------------ */
@@ -327,6 +342,7 @@ export function useReturnData(period, externalExcludedIds) {
   const periodRef = useRef(period);
   const viewModeRef = useRef(gstr1ViewMode);
   const portalSessionRef = useRef(Boolean(user?.hasPortalSession));
+  const lastGstr1FetchKeyRef = useRef('');
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -482,14 +498,18 @@ export function useReturnData(period, externalExcludedIds) {
 
       if (res2b.status === 'fulfilled') {
         setGstr2bData(res2b.value || null);
+        setReturnSessionCache(workspaceId, p, 'gstr2b', res2b.value || null);
       } else {
         setGstr2bData(null);
+        setReturnSessionCache(workspaceId, p, 'gstr2b', null);
       }
 
       if (res3b.status === 'fulfilled') {
         setGstr3bData(res3b.value || null);
+        setReturnSessionCache(workspaceId, p, 'gstr3b', res3b.value || null);
       } else {
         setGstr3bData(null);
+        setReturnSessionCache(workspaceId, p, 'gstr3b', null);
       }
 
       const failures = results
@@ -520,7 +540,7 @@ export function useReturnData(period, externalExcludedIds) {
         setOtherReturnsLoading(false);
       }
     }
-  }, []);
+  }, [workspaceId]);
 
   // Individual on-demand fetchers so clicking GSTR-2B only hits GSTR-2B
   // and clicking GSTR-3B only hits GSTR-3B (saves paid GST API credits).
@@ -540,6 +560,7 @@ export function useReturnData(period, externalExcludedIds) {
       }
 
       setGstr2bData(data || null);
+      setReturnSessionCache(workspaceId, targetPeriod, 'gstr2b', data || null);
       setOtherReturnsError(null);
       return data || null;
     } catch (err) {
@@ -549,6 +570,7 @@ export function useReturnData(period, externalExcludedIds) {
 
       const normalized = makeApiError(err);
       setGstr2bData(null);
+      setReturnSessionCache(workspaceId, targetPeriod, 'gstr2b', null);
 
       if (!isNotFound(normalized)) {
         setOtherReturnsError(normalized);
@@ -561,7 +583,7 @@ export function useReturnData(period, externalExcludedIds) {
         setOtherReturnsLoading(false);
       }
     }
-  }, []);
+  }, [workspaceId]);
 
   const fetchGstr3bData = useCallback(async (p) => {
     const targetPeriod = p || periodRef.current;
@@ -579,6 +601,7 @@ export function useReturnData(period, externalExcludedIds) {
       }
 
       setGstr3bData(data || null);
+      setReturnSessionCache(workspaceId, targetPeriod, 'gstr3b', data || null);
       setOtherReturnsError(null);
       return data || null;
     } catch (err) {
@@ -588,6 +611,7 @@ export function useReturnData(period, externalExcludedIds) {
 
       const normalized = makeApiError(err);
       setGstr3bData(null);
+      setReturnSessionCache(workspaceId, targetPeriod, 'gstr3b', null);
 
       if (!isNotFound(normalized)) {
         setOtherReturnsError(normalized);
@@ -600,7 +624,7 @@ export function useReturnData(period, externalExcludedIds) {
         setOtherReturnsLoading(false);
       }
     }
-  }, []);
+  }, [workspaceId]);
 
   /* ------------------------------------------------------------------------ */
   /* Refresh helpers                                                          */
@@ -747,33 +771,53 @@ export function useReturnData(period, externalExcludedIds) {
 
   // GSTR-1 fetch on period / exclusion / view-mode / portal-session change.
   useEffect(() => {
+    let cancelled = false;
     if (!period) {
-      setGstr1Loading(false);
-      return;
+      Promise.resolve().then(() => {
+        if (!cancelled) setGstr1Loading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const fetchLive =
       gstr1ViewMode === 'taxpro' && Boolean(user?.hasPortalSession);
+    const effectKey = `${user?.workspaceId || ''}|${period}|${excludedIdsKey}|${gstr1ViewMode}|${fetchLive}`;
+    if (!fetchLive && lastGstr1FetchKeyRef.current === effectKey) {
+      return undefined;
+    }
+    lastGstr1FetchKeyRef.current = effectKey;
 
-    fetchGstr1Data(period, undefined, fetchLive).catch(() => {
-      // Error state is handled inside fetchGstr1Data.
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        fetchGstr1Data(period, undefined, fetchLive).catch(() => {
+          // Error state is handled inside fetchGstr1Data.
+        });
+      }
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     period,
     excludedIdsKey,
     gstr1ViewMode,
     user?.hasPortalSession,
+    user?.workspaceId,
     fetchGstr1Data
   ]);
 
-  // Reset GSTR-2B / GSTR-3B data on period or portal session change.
-  // Do NOT auto-fetch from Govt Portal — user must explicitly click the Fetch button to save API credits.
-  useEffect(() => {
-    setGstr2bData(null);
-    setGstr3bData(null);
+  const otherReturnsSyncKey = `${user?.workspaceId || ''}:${period || ''}`;
+  const [prevOtherReturnsSyncKey, setPrevOtherReturnsSyncKey] = useState(otherReturnsSyncKey);
+  if (otherReturnsSyncKey !== prevOtherReturnsSyncKey) {
+    setPrevOtherReturnsSyncKey(otherReturnsSyncKey);
+    setGstr2bData(getReturnSessionCache(user?.workspaceId, period, 'gstr2b'));
+    setGstr3bData(getReturnSessionCache(user?.workspaceId, period, 'gstr3b'));
     setOtherReturnsLoading(false);
     setOtherReturnsError(null);
-  }, [period, user?.hasPortalSession]);
+  }
 
   /* ------------------------------------------------------------------------ */
   /* Derived GSTR-1 local prepare data                                        */
@@ -846,8 +890,12 @@ export function useReturnData(period, externalExcludedIds) {
           (Array.isArray(liveGstr1Data.exp) && liveGstr1Data.exp.length > 0) ||
           (Array.isArray(liveGstr1Data.cdnr) && liveGstr1Data.cdnr.length > 0) ||
           (Array.isArray(liveGstr1Data.cdnur) && liveGstr1Data.cdnur.length > 0) ||
+          liveGstr1Data.nil ||
+          liveGstr1Data.supeco ||
+          liveGstr1Data.ecom ||
           liveGstr1Data.hsn ||
           liveGstr1Data.doc_issue ||
+          (Array.isArray(liveGstr1Data.sec_sum) && liveGstr1Data.sec_sum.length > 0) ||
           liveGstr1Data.fetchedAt
         )
       ),
@@ -1100,6 +1148,9 @@ export function useReturnData(period, externalExcludedIds) {
 
     const hsnData =
       liveGstr1Data.hsn?.data ||
+      ((liveGstr1Data.hsn?.hsn_b2b || liveGstr1Data.hsn?.hsn_b2c)
+        ? [...(liveGstr1Data.hsn.hsn_b2b || []), ...(liveGstr1Data.hsn.hsn_b2c || [])]
+        : null) ||
       (Array.isArray(liveGstr1Data.hsn) ? liveGstr1Data.hsn : null);
 
     if (!Array.isArray(hsnData) || hsnData.length === 0) return [];
@@ -1191,6 +1242,304 @@ export function useReturnData(period, externalExcludedIds) {
     return rows;
   }, [liveGstr1Data, sectionDetails]);
 
+  const portalNilItems = useMemo(() => {
+    if (!liveGstr1Data) return [];
+
+    const NIL_SUPPLY_LABELS = {
+      INTRAB2B: 'Intra-State Registered (B2B)',
+      INTRAB2C: 'Intra-State Unregistered (B2C)',
+      INTRB2B: 'Inter-State Registered (B2B)',
+      INTRB2C: 'Inter-State Unregistered (B2C)'
+    };
+
+    const rawInv = Array.isArray(liveGstr1Data.nil?.inv)
+      ? liveGstr1Data.nil.inv
+      : (Array.isArray(liveGstr1Data.nil) ? liveGstr1Data.nil : []);
+
+    const mapped = rawInv
+      .map((entry, idx) => {
+        const nilAmt = n(entry?.nil_amt);
+        const exptAmt = n(entry?.expt_amt);
+        const ngsupAmt = n(entry?.ngsup_amt);
+        const total = round2(nilAmt + exptAmt + ngsupAmt);
+        if (total === 0) return null;
+
+        const splyTy = String(entry?.sply_ty || `NIL-${idx + 1}`).toUpperCase();
+        return {
+          _id: `portal-nil-${splyTy}-${idx}`,
+          invoiceNumber: splyTy,
+          customerName: NIL_SUPPLY_LABELS[splyTy] || splyTy,
+          customerGstin: `Nil: ₹${round2(nilAmt)} | Exempt: ₹${round2(exptAmt)} | Non-GST: ₹${round2(ngsupAmt)}`,
+          invoiceDate: liveGstr1Data.fetchedAt,
+          dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+          nilAmount: round2(nilAmt),
+          exptAmount: round2(exptAmt),
+          ngsupAmount: round2(ngsupAmt),
+          taxableAmount: total,
+          igst: 0,
+          cgst: 0,
+          sgst: 0,
+          cess: 0,
+          grandTotal: total,
+          isNilRow: true,
+          isPortal: true
+        };
+      })
+      .filter(Boolean);
+
+    if (mapped.length > 0) return mapped;
+
+    // Summary-only RETSUM fallback for Table 8
+    const nilSec = Array.isArray(liveGstr1Data.sec_sum)
+      ? liveGstr1Data.sec_sum.find((s) => String(s?.sec_nm || '').toUpperCase() === 'NIL')
+      : null;
+
+    if (nilSec) {
+      const nilAmt = n(nilSec.ttl_nilsup ?? nilSec.ttl_nilsup_amt);
+      const exptAmt = n(nilSec.ttl_expt ?? nilSec.ttl_expt_amt);
+      const ngsupAmt = n(nilSec.ttl_ngsup ?? nilSec.ttl_ngsup_amt);
+      const total = round2(nilAmt + exptAmt + ngsupAmt);
+      if (total > 0) {
+        return [{
+          _id: 'portal-nil-retsum',
+          invoiceNumber: 'NIL-RETSUM',
+          customerName: 'Nil / Exempt / Non-GST Summary (Portal)',
+          customerGstin: `Nil: ₹${round2(nilAmt)} | Exempt: ₹${round2(exptAmt)} | Non-GST: ₹${round2(ngsupAmt)}`,
+          invoiceDate: liveGstr1Data.fetchedAt,
+          dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+          nilAmount: round2(nilAmt),
+          exptAmount: round2(exptAmt),
+          ngsupAmount: round2(ngsupAmt),
+          taxableAmount: total,
+          igst: 0,
+          cgst: 0,
+          sgst: 0,
+          cess: 0,
+          grandTotal: total,
+          isNilRow: true,
+          isPortal: true
+        }];
+      }
+    }
+
+    return [];
+  }, [liveGstr1Data]);
+
+  const portalSupecoItems = useMemo(() => {
+    if (!liveGstr1Data) return [];
+
+    const items = [];
+    const supeco = liveGstr1Data.supeco || {};
+
+    const appendGroup = (rows, subType, badgeLabel, descLabel) => {
+      if (!Array.isArray(rows)) return;
+      rows.forEach((row, idx) => {
+        const suppval = n(row?.suppval ?? row?.txval ?? row?.ttl_val);
+        const igst = n(row?.igst ?? row?.iamt);
+        const cgst = n(row?.cgst ?? row?.camt);
+        const sgst = n(row?.sgst ?? row?.samt);
+        const cess = n(row?.cess ?? row?.csamt);
+        const tax = round2(igst + cgst + sgst + cess);
+
+        items.push({
+          _id: `portal-supeco-${subType}-${row?.etin || idx}-${idx}`,
+          invoiceNumber: badgeLabel,
+          customerName: row?.trdnm || descLabel,
+          customerGstin: row?.etin || 'E-Commerce Operator',
+          invoiceDate: liveGstr1Data.fetchedAt,
+          dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+          taxableAmount: round2(suppval),
+          igst: round2(igst),
+          cgst: round2(cgst),
+          sgst: round2(sgst),
+          cess: round2(cess),
+          grandTotal: round2(suppval + tax),
+          ecomSubSection: subType,
+          isSupecoRow: true,
+          isPortal: true
+        });
+      });
+    };
+
+    appendGroup(supeco.clttx, 'clttx', '14(a) Sec 52 TCS', 'Supplies liable to TCS u/s 52');
+    appendGroup(supeco.paytx, 'paytx', '14(b) u/s 9(5)', 'Supplies u/s 9(5) through E-Com');
+
+    if (items.length > 0) return items;
+
+    // Summary-only RETSUM fallback for Table 14
+    const supecoSecs = Array.isArray(liveGstr1Data.sec_sum)
+      ? liveGstr1Data.sec_sum.filter((s) => String(s?.sec_nm || '').toUpperCase().startsWith('SUPECO'))
+      : [];
+
+    supecoSecs.forEach((sec, idx) => {
+      const suppval = n(sec?.ttl_val ?? sec?.ttl_txval);
+      const igst = n(sec?.ttl_igst);
+      const cgst = n(sec?.ttl_cgst);
+      const sgst = n(sec?.ttl_sgst);
+      const cess = n(sec?.ttl_cess);
+      const tax = round2(igst + cgst + sgst + cess || n(sec?.ttl_tax));
+      const recCount = n(sec?.ttl_rec);
+      if (suppval === 0 && tax === 0 && recCount === 0) return;
+
+      items.push({
+        _id: `portal-supeco-retsum-${sec?.sec_nm || idx}`,
+        invoiceNumber: sec?.sec_nm || 'SUPECOM',
+        customerName: `Table 14 Portal Summary (${recCount || 1} record${recCount === 1 ? '' : 's'})`,
+        customerGstin: 'RETSUM Summary',
+        invoiceDate: liveGstr1Data.fetchedAt,
+        dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+        taxableAmount: round2(suppval),
+        igst: round2(igst),
+        cgst: round2(cgst),
+        sgst: round2(sgst),
+        cess: round2(cess),
+        grandTotal: round2(suppval + tax),
+        isSupecoRow: true,
+        isPortal: true
+      });
+    });
+
+    return items;
+  }, [liveGstr1Data]);
+
+  const portalEcomItems = useMemo(() => {
+    if (!liveGstr1Data) return [];
+
+    const items = [];
+    const ecom = liveGstr1Data.ecom || {};
+
+    const sumItmDet = (itms = []) => {
+      let taxable = 0;
+      let igst = 0;
+      let cgst = 0;
+      let sgst = 0;
+      let cess = 0;
+      itms.forEach((itm) => {
+        const det = itm?.itm_det || itm || {};
+        taxable += n(det.txval);
+        igst += n(det.iamt ?? det.igst);
+        cgst += n(det.camt ?? det.cgst);
+        sgst += n(det.samt ?? det.sgst);
+        cess += n(det.csamt ?? det.cess);
+      });
+      return { taxable, igst, cgst, sgst, cess };
+    };
+
+    const appendInvBuckets = (buckets, prefix, isRegisteredSupplier) => {
+      if (!Array.isArray(buckets)) return;
+      buckets.forEach((group, gIdx) => {
+        const invList = Array.isArray(group?.inv) ? group.inv : [];
+        invList.forEach((inv, invIdx) => {
+          const { taxable, igst, cgst, sgst, cess } = sumItmDet(inv?.itms || []);
+          const tax = round2(igst + cgst + sgst + cess);
+          const rawDate = inv?.idt || liveGstr1Data.fetchedAt;
+          const rtin = group?.rtin || 'Registered Buyer';
+          const stin = group?.stin || '';
+
+          items.push({
+            _id: `portal-ecom-${prefix}-${gIdx}-${invIdx}`,
+            invoiceNumber: inv?.inum || `ECOM-${prefix.toUpperCase()}-${items.length + 1}`,
+            customerName: isRegisteredSupplier
+              ? `15(i) B2B • Supplier: ${stin || '-'}`
+              : '15(ii) URP2B • Unregistered Supplier',
+            customerGstin: rtin,
+            invoiceDate: rawDate,
+            dateFormatted: formatDate(rawDate),
+            taxableAmount: round2(taxable),
+            igst: round2(igst),
+            cgst: round2(cgst),
+            sgst: round2(sgst),
+            cess: round2(cess),
+            grandTotal: round2(n(inv?.val) || taxable + tax),
+            pos: inv?.pos,
+            ecomSupplierGstin: stin,
+            isEcomRow: true,
+            isPortal: true
+          });
+        });
+      });
+    };
+
+    appendInvBuckets(ecom.b2b, 'b2b', true);
+    appendInvBuckets(ecom.urp2b, 'urp2b', false);
+
+    const appendB2cBuckets = (rows, prefix, isRegisteredSupplier) => {
+      if (!Array.isArray(rows)) return;
+      rows.forEach((row, idx) => {
+        const taxable = n(row?.txval);
+        const igst = n(row?.iamt ?? row?.igst);
+        const cgst = n(row?.camt ?? row?.cgst);
+        const sgst = n(row?.samt ?? row?.sgst);
+        const cess = n(row?.csamt ?? row?.cess);
+        const tax = round2(igst + cgst + sgst + cess);
+        const pos = row?.pos || '00';
+        const rt = row?.rt ?? 0;
+
+        items.push({
+          _id: `portal-ecom-${prefix}-${idx}`,
+          invoiceNumber: `15(${isRegisteredSupplier ? 'iii' : 'iv'})-${row?.sply_ty || 'INTRA'}-POS-${pos}-RT-${rt}`,
+          customerName: isRegisteredSupplier
+            ? `15(iii) B2C • Supplier: ${row?.stin || '-'} (POS ${pos}, ${rt}%)`
+            : `15(iv) URP2C • Unregistered (POS ${pos}, ${rt}%)`,
+          customerGstin: row?.stin || 'Unregistered',
+          invoiceDate: liveGstr1Data.fetchedAt,
+          dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+          taxableAmount: round2(taxable),
+          igst: round2(igst),
+          cgst: round2(cgst),
+          sgst: round2(sgst),
+          cess: round2(cess),
+          grandTotal: round2(taxable + tax),
+          pos,
+          rate: rt,
+          ecomSupplierGstin: row?.stin || '',
+          isEcomRow: true,
+          isPortal: true
+        });
+      });
+    };
+
+    appendB2cBuckets(ecom.b2c, 'b2c', true);
+    appendB2cBuckets(ecom.urp2c, 'urp2c', false);
+
+    if (items.length > 0) return items;
+
+    // Summary-only RETSUM fallback for Table 15
+    const ecomSecs = Array.isArray(liveGstr1Data.sec_sum)
+      ? liveGstr1Data.sec_sum.filter((s) => String(s?.sec_nm || '').toUpperCase().startsWith('ECOM'))
+      : [];
+
+    ecomSecs.forEach((sec, idx) => {
+      const taxable = n(sec?.ttl_val ?? sec?.ttl_txval);
+      const igst = n(sec?.ttl_igst);
+      const cgst = n(sec?.ttl_cgst);
+      const sgst = n(sec?.ttl_sgst);
+      const cess = n(sec?.ttl_cess);
+      const tax = round2(igst + cgst + sgst + cess || n(sec?.ttl_tax));
+      const recCount = n(sec?.ttl_rec);
+      if (taxable === 0 && tax === 0 && recCount === 0) return;
+
+      items.push({
+        _id: `portal-ecom-retsum-${sec?.sec_nm || idx}`,
+        invoiceNumber: sec?.sec_nm || 'ECOM',
+        customerName: `Table 15 Portal Summary (${recCount || 1} record${recCount === 1 ? '' : 's'})`,
+        customerGstin: 'RETSUM Summary',
+        invoiceDate: liveGstr1Data.fetchedAt,
+        dateFormatted: formatDate(liveGstr1Data.fetchedAt),
+        taxableAmount: round2(taxable),
+        igst: round2(igst),
+        cgst: round2(cgst),
+        sgst: round2(sgst),
+        cess: round2(cess),
+        grandTotal: round2(taxable + tax),
+        isEcomRow: true,
+        isPortal: true
+      });
+    });
+
+    return items;
+  }, [liveGstr1Data]);
+
   const portalInvoiceItems = useMemo(
     () => [
       ...portalB2bItems,
@@ -1198,7 +1547,8 @@ export function useReturnData(period, externalExcludedIds) {
       ...portalB2csItems,
       ...portalExpItems,
       ...portalCdnrItems,
-      ...portalCdnurItems
+      ...portalCdnurItems,
+      ...portalEcomItems
     ],
     [
       portalB2bItems,
@@ -1206,17 +1556,20 @@ export function useReturnData(period, externalExcludedIds) {
       portalB2csItems,
       portalExpItems,
       portalCdnrItems,
-      portalCdnurItems
+      portalCdnurItems,
+      portalEcomItems
     ]
   );
 
   const portalAllRows = useMemo(
     () => [
       ...portalInvoiceItems,
+      ...portalNilItems,
+      ...portalSupecoItems,
       ...portalHsnItems,
       ...portalDocItems
     ],
-    [portalInvoiceItems, portalHsnItems, portalDocItems]
+    [portalInvoiceItems, portalNilItems, portalSupecoItems, portalHsnItems, portalDocItems]
   );
 
   /* ------------------------------------------------------------------------ */
@@ -1376,6 +1729,31 @@ export function useReturnData(period, externalExcludedIds) {
     [portalHsnItems]
   );
 
+  const portalNilAmount = useMemo(
+    () => sumField(portalNilItems, 'taxableAmount'),
+    [portalNilItems]
+  );
+
+  const portalSupecoTaxable = useMemo(
+    () => sumField(portalSupecoItems, 'taxableAmount'),
+    [portalSupecoItems]
+  );
+
+  const portalSupecoTax = useMemo(
+    () => sumTaxRows(portalSupecoItems),
+    [portalSupecoItems]
+  );
+
+  const portalEcomTaxable = useMemo(
+    () => sumField(portalEcomItems, 'taxableAmount'),
+    [portalEcomItems]
+  );
+
+  const portalEcomTax = useMemo(
+    () => sumTaxRows(portalEcomItems),
+    [portalEcomItems]
+  );
+
   /* ------------------------------------------------------------------------ */
   /* Filing records                                                           */
   /* ------------------------------------------------------------------------ */
@@ -1481,7 +1859,7 @@ export function useReturnData(period, externalExcludedIds) {
   const g3bOutwardRows = useMemo(
     () =>
       g3bRows.filter((row) =>
-        /^3\.1(?:\(|\s|$)/i.test(String(row?.label || ''))
+        /^3\.1(?!\(d\))(?:\(|\s|$)/i.test(String(row?.label || ''))
       ),
     [g3bRows]
   );
@@ -1494,9 +1872,22 @@ export function useReturnData(period, externalExcludedIds) {
     [g3bRows]
   );
 
+  const g3bRcmRows = useMemo(
+    () =>
+      g3bRows.filter((row) =>
+        /^3\.1\(d\)(?:\s|$)/i.test(String(row?.label || ''))
+      ),
+    [g3bRows]
+  );
+
   const outwardLiability = useMemo(
     () => (g3bOutwardRows.length ? totalTaxForRows(g3bOutwardRows) : null),
     [g3bOutwardRows]
+  );
+
+  const rcmLiability = useMemo(
+    () => (g3bRcmRows.length ? totalTaxForRows(g3bRcmRows) : null),
+    [g3bRcmRows]
   );
 
   const outwardTaxableTurnover = useMemo(
@@ -1573,6 +1964,9 @@ export function useReturnData(period, externalExcludedIds) {
     portalCdnrItems,
     portalCdnurItems,
     portalExpItems,
+    portalNilItems,
+    portalSupecoItems,
+    portalEcomItems,
     portalHsnItems,
     portalDocItems,
     portalInvoiceItems,
@@ -1587,6 +1981,11 @@ export function useReturnData(period, externalExcludedIds) {
     portalCdnrTax,
     portalExpTaxable,
     portalExpTax,
+    portalNilAmount,
+    portalSupecoTaxable,
+    portalSupecoTax,
+    portalEcomTaxable,
+    portalEcomTax,
     portalHsnTaxable,
     portalHsnTax,
 
@@ -1615,8 +2014,10 @@ export function useReturnData(period, externalExcludedIds) {
     fetchGstr3bData,
     g3bRows,
     g3bOutwardRows,
+    g3bRcmRows,
     g3bItcRows,
     outwardLiability,
+    rcmLiability,
     outwardTaxableTurnover,
     g3bItcAvailable,
 

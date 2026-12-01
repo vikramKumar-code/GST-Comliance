@@ -2,6 +2,21 @@ import client, {
   makeIdempotencyKey,
   filingRequestConfig
 } from './client';
+import { runDeduplicatedRequest, invalidateRequestCache } from './requestDedupe';
+
+function invalidateReturnReadCaches({ includeLedger = false } = {}) {
+  invalidateRequestCache('summary:');
+  invalidateRequestCache('dashboard:');
+  if (includeLedger) {
+    invalidateRequestCache('cashLedger:');
+  }
+}
+
+async function postReturnMutation(url, body, config, opts = {}) {
+  const res = await client.post(url, body, config);
+  invalidateReturnReadCaches(opts);
+  return res;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Constants                                                                  */
@@ -13,7 +28,7 @@ const EVC_OTP_REGEX = /^[A-Za-z0-9]{4,8}$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 
 const NIL_RETURN_TYPES = ['GSTR1', 'GSTR3B'];
-const OFFSET_PAYLOAD_KEYS = ['pdcash', 'pditc', 'pdnls'];
+const OFFSET_PAYLOAD_KEYS = ['pdcash', 'pditc', 'pdnls', 'nettaxpay'];
 
 /* -------------------------------------------------------------------------- */
 /* Internal helpers                                                           */
@@ -224,14 +239,24 @@ export function createReturnIdempotencyKey(action, period, userId) {
  * Fetch summary of filed returns and available periods.
  * Period is optional for backend /returns/summary.
  */
-export const getReturnsSummary = async (period) => {
+export const getReturnsSummary = async (period, options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: false });
+  const forceSync = Boolean(options?.forceSync);
 
-  return client.get('/returns/summary', {
-    params: compact({
-      period: normalizedPeriod
-    })
-  });
+  if (forceSync) {
+    invalidateRequestCache(`summary:${normalizedPeriod || 'ALL'}`);
+  }
+
+  return runDeduplicatedRequest(
+    `summary:${normalizedPeriod || 'ALL'}`,
+    () => client.get('/returns/summary', {
+      params: compact({
+        period: normalizedPeriod,
+        forceSync: forceSync ? 'true' : undefined
+      })
+    }),
+    { ttlMs: forceSync ? 0 : 30 * 1000 }
+  );
 };
 
 /**
@@ -282,11 +307,15 @@ export const getGstr3b = async (period, options = {}) => {
 export const getDashboard = async (period) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
 
-  return client.get('/dashboard', {
-    params: compact({
-      period: normalizedPeriod
-    })
-  });
+  return runDeduplicatedRequest(
+    `dashboard:${normalizedPeriod}`,
+    () => client.get('/dashboard', {
+      params: compact({
+        period: normalizedPeriod
+      })
+    }),
+    { ttlMs: 10 * 1000 }
+  );
 };
 
 /**
@@ -374,7 +403,7 @@ export const saveGstr1 = async (period, excludedInvoiceIds = [], options = {}) =
     options.idempotencyKey
   );
 
-  return client.post('/returns/gstr1/save', body, config);
+  return postReturnMutation('/returns/gstr1/save', body, config);
 };
 
 /**
@@ -431,7 +460,7 @@ export const saveGstr3b = async (period, options = {}) => {
     options.idempotencyKey
   );
 
-  return client.post('/returns/gstr3b/save', body, config);
+  return postReturnMutation('/returns/gstr3b/save', body, config);
 };
 
 /**
@@ -455,7 +484,141 @@ export const offsetGstr3b = async (period, offsetPayload, options = {}) => {
     options.idempotencyKey
   );
 
-  return client.post('/returns/gstr3b/offset', body, config);
+  return postReturnMutation('/returns/gstr3b/offset', body, config, { includeLedger: true });
+};
+
+/**
+ * Fetch Live Cash & ITC balance from GST Portal
+ * GET /returns/gstr3b/cash-ledger
+ */
+export const getCashLedgerBalance = async (period, options = {}) => {
+  const forceSync = Boolean(options?.forceSync);
+  const cacheKey = `cashLedger:${period || 'ALL'}`;
+  if (forceSync) {
+    invalidateRequestCache(cacheKey);
+  }
+  const params = {};
+  if (period) params.period = period;
+  if (forceSync) params.forceSync = 'true';
+
+  return runDeduplicatedRequest(
+    cacheKey,
+    () => client.get('/returns/gstr3b/cash-ledger', { params }),
+    { ttlMs: forceSync ? 0 : 30 * 1000 }
+  );
+};
+
+/**
+ * Generate Form GST PMT-06 Challan (CPIN)
+ * POST /returns/gstr3b/challan
+ */
+export const generateChallan = async (challanData) => {
+  return postReturnMutation('/returns/gstr3b/challan', challanData, undefined, { includeLedger: true });
+};
+
+/**
+ * Get ITC Liability Auto Calc Details (AUTOLIAB)
+ * GET /returns/gstr3b/auto-liab
+ */
+export const getGstr3bAutoLiab = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.get('/returns/gstr3b/auto-liab', {
+    params: { period: normalizedPeriod }
+  });
+};
+
+/**
+ * Get System Calculated Interest (RETINT)
+ * GET /returns/gstr3b/ret-int
+ */
+export const getGstr3bRetInt = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.get('/returns/gstr3b/ret-int', {
+    params: { period: normalizedPeriod }
+  });
+};
+
+/**
+ * Validate GSTR3B against AutoCalculated data (VALID)
+ * POST /returns/gstr3b/validate-auto
+ */
+export const validateGstr3bAutoCalculated = async (period, payload = {}) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post('/returns/gstr3b/validate-auto', {
+    period: normalizedPeriod,
+    payload
+  });
+};
+
+/**
+ * Re-compute interest (CMPINT)
+ * POST /returns/gstr3b/recompute-interest
+ */
+export const recomputeGstr3bInterest = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post('/returns/gstr3b/recompute-interest', {
+    period: normalizedPeriod
+  });
+};
+
+/**
+ * Get ITC Reversal Balance (CLOSINGBAL)
+ * GET /returns/gstr3b/closing-balance
+ */
+export const getGstr3bClosingBalance = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.get('/returns/gstr3b/closing-balance', {
+    params: { period: normalizedPeriod }
+  });
+};
+
+/**
+ * Get Opening Balance For Credit Reversal and Re-claimed Details (OPENINGBAL)
+ * GET /returns/gstr3b/opening-balance
+ */
+export const getGstr3bOpeningBalance = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.get('/returns/gstr3b/opening-balance', {
+    params: { period: normalizedPeriod }
+  });
+};
+
+/**
+ * Get Latest RCM Balance (RCM)
+ * GET /returns/gstr3b/rcm-balance
+ */
+export const getGstr3bLatestRcmBalance = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.get('/returns/gstr3b/rcm-balance', {
+    params: { period: normalizedPeriod }
+  });
+};
+
+/**
+ * Save Opening Balance For Credit Reversal and Re-claimed Details (SAVEOB)
+ * POST /returns/gstr3b/save-opening-balance
+ */
+export const saveGstr3bOpeningBalance = async (period, payload = {}, options = {}) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post('/returns/gstr3b/save-opening-balance', {
+    period: normalizedPeriod,
+    payload,
+    st: options.st || options.signType,
+    sid: options.sid || options.signId,
+    sign: options.sign
+  });
+};
+
+/**
+ * Save past liability breakup (RETBKP)
+ * PUT /returns/gstr3b/liability-breakup
+ */
+export const saveGstr3bLiabilityBreakup = async (period, payload = {}) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.put('/returns/gstr3b/liability-breakup', {
+    period: normalizedPeriod,
+    payload
+  });
 };
 
 /* -------------------------------------------------------------------------- */
@@ -539,7 +702,7 @@ export const fileGstr1WithEvc = async ({
     idempotencyKey
   );
 
-  return client.post('/returns/gstr1/file-evc', body, config);
+  return postReturnMutation('/returns/gstr1/file-evc', body, config);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -558,7 +721,11 @@ export const prepareGstr3bFiling = async (period, options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
 
   const body = compact({
-    period: normalizedPeriod
+    period: normalizedPeriod,
+    liabilityBreakup: options.liabilityBreakup || options.breakup,
+    recomputeInterest: options.recomputeInterest,
+    openingBalance: options.openingBalance,
+    cashLedger: options.cashLedger
   });
 
   const config = filingConfig(
@@ -568,7 +735,7 @@ export const prepareGstr3bFiling = async (period, options = {}) => {
     options.idempotencyKey
   );
 
-  return client.post('/returns/gstr3b/prepare-filing', body, config);
+  return postReturnMutation('/returns/gstr3b/prepare-filing', body, config, { includeLedger: true });
 };
 
 /**
@@ -581,7 +748,12 @@ export const fileGstr3bWithEvc = async ({
   alreadyPrepared = false,
   username,
   userId,
-  idempotencyKey
+  idempotencyKey,
+  liabilityBreakup,
+  breakup,
+  openingBalance,
+  recomputeInterest,
+  cashLedger
 }) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
   const normalizedOtp = assertEvcOtp(otp);
@@ -592,7 +764,11 @@ export const fileGstr3bWithEvc = async ({
     otp: normalizedOtp,
     pan: normalizedPan,
     alreadyPrepared: Boolean(alreadyPrepared),
-    username: normalizeUsername(username)
+    username: normalizeUsername(username),
+    liabilityBreakup: liabilityBreakup || breakup,
+    openingBalance,
+    recomputeInterest,
+    cashLedger
   });
 
   const config = filingConfig(
@@ -602,7 +778,7 @@ export const fileGstr3bWithEvc = async ({
     idempotencyKey
   );
 
-  return client.post('/returns/gstr3b/file-evc', body, config);
+  return postReturnMutation('/returns/gstr3b/file-evc', body, config, { includeLedger: true });
 };
 
 /* -------------------------------------------------------------------------- */
@@ -688,7 +864,7 @@ export const fileNilReturn = async ({
     idempotencyKey
   );
 
-  return client.post('/returns/nil-file', body, config);
+  return postReturnMutation('/returns/nil-file', body, config);
 };
 
 /* -------------------------------------------------------------------------- */

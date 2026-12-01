@@ -11,7 +11,9 @@ export function ReturnSelector({
   g2bCount = 0,
   g2bTotalTax = 0,
   isG1Filed = false,
-  isG3bFiled = false
+  isG3bFiled = false,
+  isG1Ready = false,
+  isG3bReady = false
 }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -57,12 +59,14 @@ export function ReturnSelector({
           className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg shrink-0 ml-2 transition-colors ${
             isG1Filed
               ? selectedReturn === 'gstr1' ? 'bg-emerald-500 text-white shadow-xs' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+              : isG1Ready
+              ? selectedReturn === 'gstr1' ? 'bg-amber-300 text-slate-900 shadow-xs' : 'bg-amber-100 text-amber-800 border border-amber-300'
               : selectedReturn === 'gstr1'
               ? 'bg-white text-indigo-700 shadow-xs'
               : 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
           }`}
         >
-          {isG1Filed ? 'Filed ✅' : `${g1InvoiceCount} Invoices`}
+          {isG1Filed ? 'Filed ✅' : isG1Ready ? 'Draft Saved 📋' : `${g1InvoiceCount} Invoices`}
         </span>
       </button>
 
@@ -157,12 +161,14 @@ export function ReturnSelector({
           className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg shrink-0 ml-2 transition-colors ${
             isG3bFiled
               ? selectedReturn === 'gstr3b' ? 'bg-emerald-500 text-white shadow-xs' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+              : isG3bReady
+              ? selectedReturn === 'gstr3b' ? 'bg-amber-300 text-slate-900 shadow-xs' : 'bg-amber-100 text-amber-800 border border-amber-300'
               : selectedReturn === 'gstr3b'
               ? 'bg-white text-purple-800 shadow-xs'
               : 'bg-purple-50 text-purple-700 border border-purple-200/80'
           }`}
         >
-          {isG3bFiled ? 'Filed ✅' : 'Net: Not available'}
+          {isG3bFiled ? 'Filed ✅' : isG3bReady ? 'Offset Done 📋' : 'Net: Not available'}
         </span>
       </button>
     </div>

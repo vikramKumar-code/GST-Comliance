@@ -87,7 +87,7 @@ export function Gstr2bView({
               GSTR-2B Data Not Fetched Yet ({formatPeriod(period)})
             </h4>
             <p className="text-xs text-slate-500">
-              To save GST API usage, GSTR-2B is only fetched when you click the button below.
+              To save GST API usage and portal sessions, GSTR-2B is only fetched when you click the button below. Once fetched, the data stays visible in your workspace session until you logout.
             </p>
           </div>
           <div className="pt-1">

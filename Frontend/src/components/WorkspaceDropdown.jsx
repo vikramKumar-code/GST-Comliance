@@ -12,8 +12,7 @@ import {
   Briefcase,
   Search,
   Edit3,
-  MapPin,
-  Building2
+  MapPin
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -187,19 +186,35 @@ export default function WorkspaceDropdown() {
     }
   };
 
+  const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
+
   const activeGstin = user?.gstin || '';
   const hasGstin = Boolean(activeGstin);
+
+  const activeWsRecord = workspaces.find(
+    (w) => String(w.gstin || '').trim().toUpperCase() === activeGstin.trim().toUpperCase()
+  );
+  const resolvedWsName =
+    activeWsRecord?.tradeName ||
+    (activeWsRecord?.name &&
+    !/^My Organization$/i.test(activeWsRecord.name) &&
+    !/^Client\s*\(/i.test(activeWsRecord.name) &&
+    !/^GSTIN:/i.test(activeWsRecord.name)
+      ? activeWsRecord.name
+      : null);
 
   const [taxpayerLookup, setTaxpayerLookup] = useState(null);
   const cachedTaxpayerName = activeGstin
     ? sessionStorage.getItem(`taxpayer_name_${activeGstin}`)
     : null;
-  const liveTaxpayerName = taxpayerLookup?.gstin === activeGstin
-    ? taxpayerLookup.name
-    : cachedTaxpayerName;
+  const liveTaxpayerName =
+    (taxpayerLookup?.gstin === activeGstin ? taxpayerLookup.name : null) ||
+    cachedTaxpayerName ||
+    resolvedWsName;
 
   useEffect(() => {
-    if (!activeGstin || cachedTaxpayerName) return undefined;
+    if (!activeGstin || cachedTaxpayerName || resolvedWsName) return undefined;
+    if (user?.id && !workspacesLoaded) return undefined;
     let active = true;
     searchGstin(activeGstin)
       .then((data) => {
@@ -217,7 +232,7 @@ export default function WorkspaceDropdown() {
     return () => {
       active = false;
     };
-  }, [activeGstin, cachedTaxpayerName]);
+  }, [activeGstin, cachedTaxpayerName, resolvedWsName, user?.id, workspacesLoaded]);
 
   const fetchWorkspaces = useCallback(() => {
     if (user?.id) {
@@ -227,7 +242,10 @@ export default function WorkspaceDropdown() {
             setWorkspaces(res.workspaces);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          setWorkspacesLoaded(true);
+        });
     }
   }, [user?.id]);
 

@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { TrendingUp, Building2, FileText, RefreshCw, FileCode2, Zap, ShieldCheck, CheckCircle2, Sparkles } from 'lucide-react';
+import {
+  TrendingUp,
+  Building2,
+  FileText,
+  RefreshCw,
+  FileCode2,
+  Zap,
+  ShieldCheck,
+  CheckCircle2,
+  Sparkles,
+  UploadCloud
+} from 'lucide-react';
 import Button from '../ui/Button';
 import { formatDate } from '../../utils/format';
 import { generateSummary } from '../../api/returns.api';
@@ -18,6 +29,10 @@ import { generateSummary } from '../../api/returns.api';
  * @param {boolean} [props.canFileEvc]
  * @param {Object|null} [props.gstr1Filing]
  * @param {string} [props.period]
+ * @param {Function} [props.onSaveDraft]
+ * @param {boolean} [props.savingDraft]
+ * @param {boolean} [props.isDraftSaved]
+ * @param {string|null} [props.draftRefId]
  */
 export function ActionBar({
   isPortalGstr1Active = false,
@@ -31,6 +46,10 @@ export function ActionBar({
   onOpenNilModal,
   onOpenEvcModal,
   canFileEvc,
+  onSaveDraft,
+  savingDraft = false,
+  isDraftSaved = false,
+  draftRefId = null,
   // Backwards compatibility aliases
   onSwitchMode,
   onRefreshPortal,
@@ -209,21 +228,74 @@ export function ActionBar({
               variant="outline"
               size="sm"
               onClick={onOpenNilModal}
-              className="text-amber-800 border-amber-300 bg-amber-50/70 hover:bg-amber-100 hover:border-amber-400 font-semibold shadow-2xs"
+              disabled={Boolean((summary?.includedInvoices && summary?.includedInvoices > 0) || (summary?.totalTaxable && summary?.totalTaxable > 0))}
+              title={
+                (summary?.includedInvoices && summary?.includedInvoices > 0) || (summary?.totalTaxable && summary?.totalTaxable > 0)
+                  ? 'Cannot file Nil return: Outward supplies / invoices exist for this period. Please file regular return.'
+                  : 'File statutory Nil Return under Rule 67A'
+              }
+              className="text-amber-800 border-amber-300 bg-amber-50/70 hover:bg-amber-100 hover:border-amber-400 font-semibold shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Zap className="w-3.5 h-3.5 mr-1.5 text-amber-600 fill-amber-500" />
               <span>File Nil Return</span>
             </Button>
 
+            {/* Step 1: Save Draft to Portal (RETSAVE) */}
+            {onSaveDraft && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onSaveDraft}
+                disabled={savingDraft || gstr1Loading || (!isPortalGstr1Active && summary?.includedInvoices === 0)}
+                className={`text-xs font-semibold shadow-2xs transition-all ${
+                  isDraftSaved
+                    ? 'bg-emerald-50/90 border-emerald-300 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400'
+                    : 'bg-indigo-50/80 border-indigo-200 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300'
+                }`}
+                title={
+                  isDraftSaved
+                    ? `Draft already uploaded on portal (Ref: ${draftRefId || 'Ready'}). Click to re-upload updated draft.`
+                    : 'Upload and save draft to GST Portal (RETSAVE) to preview invoices before final filing'
+                }
+              >
+                {savingDraft ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin text-indigo-600" />
+                    <span>Saving to Portal...</span>
+                  </>
+                ) : isDraftSaved ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
+                    <span>✓ Re-Save Draft</span>
+                  </>
+                ) : (
+                  <>
+                    <UploadCloud className="w-3.5 h-3.5 mr-1.5 text-indigo-600" />
+                    <span>1. Save Draft to Portal</span>
+                  </>
+                )}
+              </Button>
+            )}
+
+            {/* Step 2: Final File with EVC */}
             <Button
               variant="fintech"
               size="sm"
               onClick={onOpenEvcModal}
               disabled={isEvcDisabled}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-xs"
+              className={`text-xs font-semibold shadow-xs transition-all ${
+                isDraftSaved
+                  ? 'bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 ring-2 ring-emerald-500/20 text-white'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+              title={
+                isDraftSaved
+                  ? 'Draft previewed on portal! Click to request OTP and finalize return filing with ARN.'
+                  : 'File GSTR-1 with EVC (Aadhaar/PAN OTP)'
+              }
             >
               <ShieldCheck className="w-4 h-4 mr-1.5" />
-              <span>File with EVC (Aadhaar/PAN)</span>
+              <span>{isDraftSaved ? '2. File with EVC OTP (Final)' : 'File with EVC (Aadhaar/PAN)'}</span>
             </Button>
           </>
         )}

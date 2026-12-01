@@ -13,6 +13,7 @@ import {
   logout as logoutApi,
   switchWorkspace as switchWorkspaceApi
 } from '../api/auth.api';
+import { invalidateRequestCache } from '../api/requestDedupe';
 
 import { normalizeGstin } from '../utils/validators';
 
@@ -198,6 +199,20 @@ function formatUserData(raw, previous = null) {
     previous?.portalUsername
   );
 
+  const gstPortalUsername = normalizeUsername(
+    data.gstPortalUsername ||
+    currentWs?.gstPortalUsername ||
+    previous?.gstPortalUsername ||
+    ''
+  );
+
+  const hasPortalPassword = Boolean(
+    data.hasPortalPassword ??
+    currentWs?.hasPortalPassword ??
+    previous?.hasPortalPassword ??
+    false
+  );
+
   const hasPortalSession = Boolean(
     data.hasPortalSession ??
     currentWs?.hasPortalSession ??
@@ -256,6 +271,8 @@ function formatUserData(raw, previous = null) {
 
     hasPortalSession,
     portalUsername,
+    gstPortalUsername,
+    hasPortalPassword,
 
     workspaceId,
 
@@ -308,6 +325,7 @@ export function AuthProvider({ children }) {
    * immediate UI update after AuthScreen OTP verification.
    */
   const [portalSession, setPortalSession] = useState(null);
+  const [sessionNowMs, setSessionNowMs] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
   const userRef = useRef(null);
@@ -325,10 +343,19 @@ export function AuthProvider({ children }) {
   const applyUser = useCallback((nextUser) => {
     userRef.current = nextUser;
     setUserState(nextUser);
+    if (typeof window !== 'undefined') {
+      const wsId = nextUser?.workspaceId || nextUser?.currentWorkspace?.id || nextUser?.currentWorkspace?._id;
+      if (wsId) {
+        localStorage.setItem('active_workspace_id', String(wsId));
+      } else if (nextUser === null) {
+        localStorage.removeItem('active_workspace_id');
+      }
+    }
   }, []);
 
   const applyPortalSession = useCallback((nextSession) => {
     setPortalSession(nextSession);
+    setSessionNowMs(Date.now());
   }, []);
 
   const syncPortalSessionFromUser = useCallback(
@@ -816,6 +843,8 @@ export function AuthProvider({ children }) {
         setWorkspaceEpoch((e) => e + 1);
 
         if (typeof window !== 'undefined') {
+          invalidateRequestCache('');
+          sessionStorage.clear();
           window.dispatchEvent(
             new CustomEvent('auth:workspace-switched', {
               detail: {
@@ -869,6 +898,7 @@ export function AuthProvider({ children }) {
          * Clear session-scoped caches.
          * Do not clear localStorage blindly because app preferences may live there.
          */
+        invalidateRequestCache('');
         sessionStorage.clear();
 
         window.dispatchEvent(
@@ -925,8 +955,6 @@ export function AuthProvider({ children }) {
       setIsOnline(false);
     };
 
-    setIsOnline(navigator.onLine);
-
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
@@ -936,26 +964,32 @@ export function AuthProvider({ children }) {
     };
   }, [checkAuth]);
 
+  const portalSessionExpiresAtMs = toDateMs(user?.expiresAt);
+
+  useEffect(() => {
+    if (!portalSessionExpiresAtMs) return undefined;
+    const id = setInterval(() => {
+      setSessionNowMs(Date.now());
+    }, 30000);
+    return () => clearInterval(id);
+  }, [portalSessionExpiresAtMs]);
+
   /* ------------------------------------------------------------------------ */
   /* Derived values                                                           */
   /* ------------------------------------------------------------------------ */
-
-  const portalSessionExpiresAtMs = toDateMs(user?.expiresAt);
 
   const portalSessionActive = Boolean(
     user?.hasPortalSession &&
     (
       !portalSessionExpiresAtMs ||
-      portalSessionExpiresAtMs > Date.now()
+      portalSessionExpiresAtMs > sessionNowMs
     )
   );
 
+  const userSubscription = user?.subscription;
   const subscriptionValid = useMemo(
-    () =>
-      user?.subscription
-        ? isSubscriptionValid(user.subscription)
-        : false,
-    [user?.subscription]
+    () => (userSubscription ? isSubscriptionValid(userSubscription) : false),
+    [userSubscription]
   );
 
   /* ------------------------------------------------------------------------ */

@@ -12,7 +12,9 @@ import usePagination from '../hooks/usePagination';
 import {
   getDueDateDisplay,
   totalTaxForRows,
-  buildSectionCards
+  buildSectionCards,
+  computeGstr3bOffsetPreview,
+  sumGstr3bTaxHeads
 } from '../utils/returnHelpers';
 import {
   isValidPeriod,
@@ -53,6 +55,9 @@ import EmptyStates from '../components/returns/EmptyStates';
 import NilReturnModal from '../components/NilReturnModal';
 import ItcReconciliationModal from '../components/ItcReconciliationModal';
 import Gstr1EvcModal from '../components/Gstr1EvcModal';
+import PreFilingReviewModal from '../components/returns/PreFilingReviewModal';
+import ChallanModal from '../components/returns/ChallanModal';
+import { prepareGstr1Filing } from '../api/returns.api';
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -273,6 +278,14 @@ export default function GstReturnHubPage() {
   const [isJsonModalOpen, setIsJsonModalOpen] = useState(false);
   const [isReconcileModalOpen, setIsReconcileModalOpen] = useState(false);
   const [isEvcModalOpen, setIsEvcModalOpen] = useState(false);
+  const [isPreFilingReviewOpen, setIsPreFilingReviewOpen] = useState(false);
+  const [isHubChallanOpen, setIsHubChallanOpen] = useState(false);
+  const [challanShortfallOverride, setChallanShortfallOverride] = useState(null);
+  const [preFilingTargetType, setPreFilingTargetType] = useState('GSTR1');
+  const [preFilingExtra, setPreFilingExtra] = useState(null);
+
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [savedDraftRefId, setSavedDraftRefId] = useState(null);
 
   const [evcReturnType, setEvcReturnType] = useState('GSTR1');
   const [nilReturnType, setNilReturnType] = useState('GSTR1');
@@ -282,7 +295,9 @@ export default function GstReturnHubPage() {
     isJsonModalOpen ||
     isNilModalOpen ||
     isReconcileModalOpen ||
-    isEvcModalOpen
+    isEvcModalOpen ||
+    isPreFilingReviewOpen ||
+    isHubChallanOpen
   );
 
   const closeAllModals = useCallback(() => {
@@ -291,6 +306,8 @@ export default function GstReturnHubPage() {
     setIsNilModalOpen(false);
     setIsReconcileModalOpen(false);
     setIsEvcModalOpen(false);
+    setIsPreFilingReviewOpen(false);
+    setIsHubChallanOpen(false);
   }, []);
 
   const modalContainerRef = useFocusTrap(anyModalOpen, closeAllModals);
@@ -327,6 +344,9 @@ export default function GstReturnHubPage() {
     portalB2csItems,
     portalCdnrItems,
     portalExpItems,
+    portalNilItems,
+    portalSupecoItems,
+    portalEcomItems,
     portalHsnItems,
     portalDocItems,
     portalAllInvoices,
@@ -338,6 +358,11 @@ export default function GstReturnHubPage() {
     portalCdnrTax,
     portalExpTaxable,
     portalExpTax,
+    portalNilAmount,
+    portalSupecoTaxable,
+    portalSupecoTax,
+    portalEcomTaxable,
+    portalEcomTax,
     portalHsnTaxable,
     portalHsnTax,
     g1Taxable,
@@ -354,21 +379,21 @@ export default function GstReturnHubPage() {
     // GSTR-3B state
     gstr3bData,
     g3bOutwardRows,
+    g3bRcmRows,
     g3bItcRows,
     outwardLiability,
+    rcmLiability,
     outwardTaxableTurnover,
     g3bItcAvailable,
 
     // Other returns status
     otherReturnsLoading,
     otherReturnsError,
-    setOtherReturnsError,
 
     // Actions
     fetchGstr1Data,
     fetchGstr2bData,
     fetchGstr3bData,
-    fetchOtherReturns,
 
     // Exclusions
     excludedIds,
@@ -384,7 +409,6 @@ export default function GstReturnHubPage() {
     handleSeedSampleInvoices,
 
     // Filing history/status
-    filings,
     gstr1Filing,
     gstr3bFiling,
     gstr1ReadyFiling,
@@ -427,6 +451,7 @@ export default function GstReturnHubPage() {
     setAuthSuccessMsg(null);
     setAuthErrorMsg(null);
     setSaveResult(null);
+    setSavedDraftRefId(null);
     setFilingPending(null);
     setNotice(null);
     clearExclusions();
@@ -467,6 +492,7 @@ export default function GstReturnHubPage() {
       setPeriod(p);
       clearExclusions();
       setSaveResult(null);
+      setSavedDraftRefId(null);
       setFilingPending(null);
       setActiveSectionKey(null);
       setNotice(null);
@@ -501,12 +527,25 @@ export default function GstReturnHubPage() {
         undefined,
         gstr1ViewMode === 'taxpro' && isVerified
       );
+
+      // If a GSTR-3B was filed, also refresh GSTR-3B data and clear stale state/caches
+      if (filingType === 'GSTR3B') {
+        setPreFilingExtra(null);
+        fetchGstr3bData(period);
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          const staleKeys = Object.keys(sessionStorage).filter(
+            (k) => k.startsWith('gst_cache_gstr3b_') || k.startsWith('gst_cache_cash_ledger_')
+          );
+          staleKeys.forEach((k) => sessionStorage.removeItem(k));
+        }
+      }
     },
     [
       period,
       gstr1ViewMode,
       isVerified,
-      fetchGstr1Data
+      fetchGstr1Data,
+      fetchGstr3bData
     ]
   );
 
@@ -610,6 +649,14 @@ export default function GstReturnHubPage() {
   /* Modal open handlers                                                      */
   /* ------------------------------------------------------------------------ */
 
+  const openPreFilingReview = useCallback((type = 'GSTR1', extra = null) => {
+    const resolved = normalizeReturnType(type);
+    setPreFilingTargetType(resolved);
+    setPreFilingExtra(extra);
+    setIsPreFilingReviewOpen(true);
+    setNotice(null);
+  }, []);
+
   const openEvcModal = useCallback((type = 'GSTR1') => {
     setEvcReturnType(normalizeReturnType(type));
     setIsEvcModalOpen(true);
@@ -630,6 +677,49 @@ export default function GstReturnHubPage() {
   );
 
   /* ------------------------------------------------------------------------ */
+  /* GSTR-1 Draft Save (RETSAVE) Handler                                      */
+  /* ------------------------------------------------------------------------ */
+
+  const isG1DraftSaved = Boolean(gstr1ReadyFiling) || Boolean(savedDraftRefId);
+  const g1DraftRefId = gstr1ReadyFiling?.referenceId || savedDraftRefId || null;
+
+  const handleSaveDraft = useCallback(async () => {
+    if (!period) return;
+    setSavingDraft(true);
+    setNotice(null);
+    try {
+      const res = await prepareGstr1Filing(period, Array.from(excludedIds));
+      const refId = res?.reference_id || res?.referenceId || res?.ref_id || null;
+      setSavedDraftRefId(refId);
+
+      setSaveResult({
+        message: 'GSTR-1 Draft saved to GST Portal (RETSAVE)! Live portal data loaded for review below.',
+        ref_id: refId,
+        gstin: authGstin,
+        isDraft: true
+      });
+
+      // Switch to Govt Portal view so user reviews live portal data
+      setGstr1ViewMode('taxpro');
+
+      // Fetch live portal data (forceSync) and update filings status from GSTN/backend
+      await fetchGstr1Data(period, excludedIds, true);
+
+      setNotice({
+        type: 'success',
+        message: 'GSTR-1 Draft successfully saved on GST Portal! Please inspect the cards and invoices below in Govt Portal view. When satisfied, click "2. File with EVC OTP (Final)" to submit OTP.'
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        message: err?.message || 'Failed to save GSTR-1 draft on GST Portal.'
+      });
+    } finally {
+      setSavingDraft(false);
+    }
+  }, [period, excludedIds, authGstin, setSaveResult, setGstr1ViewMode, fetchGstr1Data]);
+
+  /* ------------------------------------------------------------------------ */
   /* Memoized section cards                                                   */
   /* ------------------------------------------------------------------------ */
 
@@ -642,6 +732,9 @@ export default function GstReturnHubPage() {
         portalB2csItems,
         portalCdnrItems,
         portalExpItems,
+        portalNilItems,
+        portalSupecoItems,
+        portalEcomItems,
         portalHsnItems,
         portalDocItems,
         portalAllInvoices,
@@ -653,6 +746,11 @@ export default function GstReturnHubPage() {
         portalCdnrTax,
         portalExpTaxable,
         portalExpTax,
+        portalNilAmount,
+        portalSupecoTaxable,
+        portalSupecoTax,
+        portalEcomTaxable,
+        portalEcomTax,
         portalHsnTaxable,
         portalHsnTax,
         summary,
@@ -668,6 +766,9 @@ export default function GstReturnHubPage() {
       portalB2csItems,
       portalCdnrItems,
       portalExpItems,
+      portalNilItems,
+      portalSupecoItems,
+      portalEcomItems,
       portalHsnItems,
       portalDocItems,
       portalAllInvoices,
@@ -679,6 +780,11 @@ export default function GstReturnHubPage() {
       portalCdnrTax,
       portalExpTaxable,
       portalExpTax,
+      portalNilAmount,
+      portalSupecoTaxable,
+      portalSupecoTax,
+      portalEcomTaxable,
+      portalEcomTax,
       portalHsnTaxable,
       portalHsnTax,
       summary,
@@ -691,7 +797,7 @@ export default function GstReturnHubPage() {
 
   const { paginatedItems: paginatedSectionCards } = usePagination(
     sectionCards,
-    10
+    12
   );
 
   const activeSection = sectionCards.find((c) => c.key === activeSectionKey);
@@ -1128,7 +1234,7 @@ export default function GstReturnHubPage() {
           fetchGstr1Data={fetchGstr1Data}
           onOpenNilModal={() => openNilModal('GSTR1')}
           onOpenJsonModal={() => setIsJsonModalOpen(true)}
-          onOpenEvcModal={() => openEvcModal('GSTR1')}
+          onOpenEvcModal={() => openPreFilingReview('GSTR1')}
           saveResult={saveResult}
           summary={summary}
           sectionDetails={sectionDetails}
@@ -1147,6 +1253,10 @@ export default function GstReturnHubPage() {
           EmptyStatesComponent={EmptyStates}
           gstr1Filing={gstr1Filing}
           gstr1ReadyFiling={gstr1ReadyFiling}
+          onSaveDraft={handleSaveDraft}
+          savingDraft={savingDraft}
+          isDraftSaved={isG1DraftSaved}
+          draftRefId={g1DraftRefId}
         />
       )}
 
@@ -1169,12 +1279,17 @@ export default function GstReturnHubPage() {
       {selectedReturn === 'gstr3b' && (
         <Gstr3bView
           period={period}
+          gstin={authGstin}
           gstr3bData={gstr3bData}
+          g3bOutwardRows={g3bOutwardRows}
+          g3bRcmRows={g3bRcmRows}
+          g3bItcRows={g3bItcRows}
           otherReturnsLoading={otherReturnsLoading}
           fetchGstr3bData={fetchGstr3bData}
           onOpenNilModal={(type = 'GSTR3B') => openNilModal(type)}
-          onOpenEvcModal={(type = 'GSTR3B') => openEvcModal(type)}
+          onOpenEvcModal={(type = 'GSTR3B', extra = null) => openPreFilingReview(type, extra)}
           outwardLiability={outwardLiability}
+          rcmLiability={rcmLiability}
           g3bItcAvailable={g3bItcAvailable}
           gstr3bFiling={gstr3bFiling}
           gstr3bReadyFiling={gstr3bReadyFiling}
@@ -1183,6 +1298,130 @@ export default function GstReturnHubPage() {
 
       {/* Modals Container rendered at the end */}
       <div ref={modalContainerRef}>
+        {/* Pre-Filing Summary Review Modal */}
+        <PreFilingReviewModal
+          isOpen={isPreFilingReviewOpen}
+          onClose={() => setIsPreFilingReviewOpen(false)}
+          returnType={preFilingTargetType}
+          period={period}
+          gstin={authGstin}
+          gstr1Summary={summary}
+          sectionDetails={sectionDetails}
+          validationIssues={validationIssues}
+          g3bOutwardRows={g3bOutwardRows}
+          g3bRcmRows={g3bRcmRows}
+          g3bItcRows={g3bItcRows}
+          outwardLiability={outwardLiability}
+          rcmLiability={rcmLiability}
+          outwardTaxableTurnover={outwardTaxableTurnover}
+          g3bItcAvailable={g3bItcAvailable}
+          cashLedger={preFilingExtra?.cashLedger || null}
+          onOpenChallan={() => setIsHubChallanOpen(true)}
+          onConfirmAndProceed={() => openEvcModal(preFilingTargetType)}
+        />
+
+        {/* In-App PMT-06 Challan Generation Modal */}
+        {(() => {
+          const hubOutHeads = g3bOutwardRows?.length
+            ? sumGstr3bTaxHeads(g3bOutwardRows)
+            : {
+              igst: 0,
+              cgst: outwardLiability ? Math.round(outwardLiability / 2) : 0,
+              sgst: outwardLiability ? Math.round(outwardLiability / 2) : 0,
+              cess: 0
+            };
+          const hubRcmHeads = g3bRcmRows?.length
+            ? sumGstr3bTaxHeads(g3bRcmRows)
+            : {
+              igst: 0,
+              cgst: rcmLiability ? Math.round(rcmLiability / 2) : 0,
+              sgst: rcmLiability ? Math.round(rcmLiability / 2) : 0,
+              cess: 0
+            };
+          const hubItcHeads = g3bItcRows?.length
+            ? sumGstr3bTaxHeads(g3bItcRows)
+            : {
+              igst: 0,
+              cgst: g3bItcAvailable ? Math.round(g3bItcAvailable / 2) : 0,
+              sgst: g3bItcAvailable ? Math.round(g3bItcAvailable / 2) : 0,
+              cess: 0
+            };
+          const activeHubLedger = preFilingExtra?.cashLedger || null;
+          const hubOffset = computeGstr3bOffsetPreview({
+            igstLiability: hubOutHeads.igst,
+            cgstLiability: hubOutHeads.cgst,
+            sgstLiability: hubOutHeads.sgst,
+            cessLiability: hubOutHeads.cess,
+            rcmIgstLiability: hubRcmHeads.igst,
+            rcmCgstLiability: hubRcmHeads.cgst,
+            rcmSgstLiability: hubRcmHeads.sgst,
+            rcmCessLiability: hubRcmHeads.cess,
+            igstTable4Itc: hubItcHeads.igst,
+            cgstTable4Itc: hubItcHeads.cgst,
+            sgstTable4Itc: hubItcHeads.sgst,
+            cessTable4Itc: hubItcHeads.cess,
+            cashLedger: activeHubLedger
+          });
+          const overrideHeads = challanShortfallOverride?.shortfallHeads || null;
+          const overrideTotal = Number(challanShortfallOverride?.totalShortfall || 0);
+          return (
+            <ChallanModal
+              isOpen={isHubChallanOpen}
+              onClose={() => {
+                setIsHubChallanOpen(false);
+                setChallanShortfallOverride(null);
+              }}
+              gstin={authGstin}
+              period={period}
+              outwardLiability={hubOffset.totalLiability}
+              cashShortage={
+                overrideTotal > 0
+                  ? overrideTotal
+                  : (activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded)
+              }
+              taxBreakdown={
+                overrideHeads
+                  ? {
+                    cgst: Number(overrideHeads.cgst?.tx || 0),
+                    sgst: Number(overrideHeads.sgst?.tx || 0),
+                    igst: Number(overrideHeads.igst?.tx || 0),
+                    cess: Number(overrideHeads.cess?.tx || 0),
+                    total: overrideTotal,
+                    shortfallHeads: overrideHeads
+                  }
+                  : {
+                    cgst: activeHubLedger ? hubOffset.cgstShortage : hubOffset.netCgstNeeded,
+                    sgst: activeHubLedger ? hubOffset.sgstShortage : hubOffset.netSgstNeeded,
+                    igst: activeHubLedger ? hubOffset.igstShortage : hubOffset.netIgstNeeded,
+                    cess: activeHubLedger ? hubOffset.cessShortage : hubOffset.netCessNeeded,
+                    total: activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded
+                  }
+              }
+              onBalanceUpdated={(fresh) => {
+                const data = fresh?.data || fresh;
+                setPreFilingExtra((prev) => ({ ...(prev || {}), cashLedger: data }));
+                setChallanShortfallOverride(null);
+                if (typeof window !== 'undefined' && window.sessionStorage && period && data) {
+                  try {
+                    sessionStorage.setItem(
+                      `gst_cache_cash_ledger_${authGstin || 'default'}_${period}`,
+                      JSON.stringify(data)
+                    );
+                  } catch {
+                    // Non-critical session cache sync
+                  }
+                }
+                fetchGstr3bData(period);
+              }}
+              onProceedToFile={() => {
+                setIsHubChallanOpen(false);
+                setChallanShortfallOverride(null);
+                openEvcModal('GSTR3B');
+              }}
+            />
+          );
+        })()}
+
         {/* Invoice Drilldown Modal */}
         <InvoiceDrilldownModal
           activeSection={activeSection}
@@ -1236,14 +1475,26 @@ export default function GstReturnHubPage() {
           summary={
             evcReturnType === 'GSTR3B'
               ? {
-                totalTaxable: outwardTaxableTurnover,
-                totalTax: outwardLiability
+                totalTaxable: outwardTaxableTurnover ?? 0,
+                totalTax: Math.round(((outwardLiability ?? 0) + (rcmLiability ?? 0)) * 100) / 100,
+                eligibleItc: g3bItcAvailable ?? 0,
+                netCashPayable:
+                  preFilingExtra?.netCashPayable ??
+                  Math.max(0, Math.round((((outwardLiability || 0) - (g3bItcAvailable || 0)) + (rcmLiability || 0)) * 100) / 100)
               }
               : summary
           }
           excludedInvoiceIds={excludedIds}
-          requiresOffset={evcReturnType === 'GSTR3B'}
-          alreadyPrepared={false}
+          requiresOffset={
+            evcReturnType === 'GSTR3B' &&
+            (Number(outwardLiability || 0) > 0 || Number(rcmLiability || 0) > 0 || Number(g3bItcAvailable || 0) > 0)
+          }
+          alreadyPrepared={evcReturnType === 'GSTR1' ? isG1DraftSaved : Boolean(gstr3bReadyFiling)}
+          preparedReferenceId={evcReturnType === 'GSTR1' ? g1DraftRefId : (gstr3bReadyFiling?.referenceId || null)}
+          onOpenChallan={(details) => {
+            setChallanShortfallOverride(details || null);
+            setIsHubChallanOpen(true);
+          }}
           onSuccess={handleEvcSuccess}
           onPending={handleEvcPending}
         />

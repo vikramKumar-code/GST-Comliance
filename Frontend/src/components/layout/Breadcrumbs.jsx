@@ -16,6 +16,7 @@ const PATH_TITLES = {
   returns: 'GST Returns',
   summary: 'Annual Summary',
   'filing-history': 'Filing History',
+  notices: 'Notices & Communications',
   gstr1: 'GSTR-1 Hub',
   prepare: 'Prepare',
   'excel-import': 'Excel Ingestion',

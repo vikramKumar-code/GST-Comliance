@@ -10,19 +10,14 @@ import EmptyState from '../components/EmptyState';
 import { formatCurrency, formatPeriod } from '../utils/format';
 import NilReturnModal from '../components/NilReturnModal';
 import {
-  FileText,
-  Layers,
   Zap,
-  TrendingUp,
-  CheckCircle2,
   ArrowRight,
-  Clock,
   Scale,
   Calendar
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
-import Card, { CardHeader, CardTitle, CardContent } from '../components/ui/Card';
+import Card, { CardHeader, CardTitle } from '../components/ui/Card';
 import PageHeader from '../components/ui/PageHeader';
 import {
   Table,

@@ -251,6 +251,34 @@ function mapProviderErrorMessage(errorData, fallbackMessage) {
     return 'GST Portal Notice (GSTNBadRequest): The government portal rejected the request. Please verify that the return period is open, the return summary has been generated on the portal, and the designated signatory PAN is registered for this GSTIN.';
   }
 
+  if (errCd === 'EXEC2003' || errCd === 'GSTN-EXEC2003') {
+    return 'GST Portal Notice (GSTN-EXEC2003): The government portal encountered a temporary execution glitch or server timeout. Please wait 1-2 minutes, reconnect your GST portal session, and retry.';
+  }
+
+  const preserveSpecificOffsetMessage = new Set([
+    'RT-3BAS1029',
+    'RT-3BAS1069',
+    'RT-3BAS1070',
+    'RT-3BAS1079',
+    'RT-3BAS1108',
+    'RT-3BAS1109',
+    'RT-3BGC-9017',
+    'LG9017',
+    'CASH_LEDGER_SHORTFALL',
+    'ITC_LEDGER_SHORTFALL',
+    'OFFSET_LIABILITY_MISMATCH',
+    'RULE_88A_VIOLATION',
+    'RULE_86A_BLOCKED_ITC'
+  ]);
+
+  if (errCd && preserveSpecificOffsetMessage.has(String(errCd)) && providerMessage && providerMessage !== genericProviderMessage) {
+    return providerMessage;
+  }
+
+  if (errCd && (String(errCd).startsWith('RT-3BAS') || String(errCd).startsWith('RT-3BGC'))) {
+    return `GST Portal Notice (${errCd}): The government portal encountered an internal application error during GSTR-3B offset/filing. Please wait 1-2 minutes, verify that tax offset is settled on the portal, and retry filing.`;
+  }
+
   if (errCd) {
     return providerMessage && providerMessage !== genericProviderMessage
       ? providerMessage
@@ -293,7 +321,19 @@ client.interceptors.request.use(
       config.headers['X-Request-Id'] = newRequestId();
     }
 
-    // 2. Optional X-Idempotency-Key from custom axios config.
+    // 2. Attach active workspace ID for strict multi-tenant isolation
+    if (!config.headers['X-Workspace-Id']) {
+      try {
+        const activeWs = typeof window !== 'undefined' ? localStorage.getItem('active_workspace_id') : null;
+        if (activeWs && activeWs !== 'undefined' && activeWs !== 'null') {
+          config.headers['X-Workspace-Id'] = String(activeWs).trim();
+        }
+      } catch {
+        // Local storage unavailable in restricted browser context
+      }
+    }
+
+    // 3. Optional X-Idempotency-Key from custom axios config.
     //
     // Usage:
     // client.post('/returns/gstr1/file-evc', body, {
@@ -477,6 +517,7 @@ client.interceptors.response.use(
       requestId,
       rateLimit,
       validationDetails: errorData?.validationDetails || null,
+      details: errorData?.details || null,
       errorCd: errorData?.error_cd || errorData?.errorCd || null,
       pending: false
     });

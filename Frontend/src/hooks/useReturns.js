@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { getDashboard, getReturnsSummary } from '../api/returns.api';
 
 /* -------------------------------------------------------------------------- */
@@ -191,6 +192,8 @@ function nowMs() {
  * - normalize 404 empty-state vs retryable errors
  */
 export default function useReturns(initialPeriod) {
+  const { user } = useAuth();
+  const workspaceId = user?.workspaceId || user?.currentWorkspace?.id;
   const [period, setPeriodState] = useState(() => getInitialPeriod(initialPeriod));
   const [availablePeriods, setAvailablePeriods] = useState([]);
   const [dashboardData, setDashboardData] = useState(null);
@@ -423,12 +426,38 @@ export default function useReturns(initialPeriod) {
   /* ------------------------------------------------------------------------ */
 
   useEffect(() => {
-    if (!period) return;
+    if (!period) return undefined;
 
-    fetchPeriod(period, { force: false }).catch(() => {
-      // Error state is already handled inside fetchPeriod.
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        fetchPeriod(period, { force: false }).catch(() => {
+          // Error state is already handled inside fetchPeriod.
+        });
+      }
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [period, fetchPeriod]);
+
+  // Invalidate cache and re-fetch dashboard when active workspace switches
+  useEffect(() => {
+    periodCacheRef.current.clear();
+    if (!periodRef.current) return undefined;
+
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled && periodRef.current) {
+        fetchPeriod(periodRef.current, { force: true }).catch(() => {});
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, fetchPeriod]);
 
   /* ------------------------------------------------------------------------ */
   /* Public actions                                                           */

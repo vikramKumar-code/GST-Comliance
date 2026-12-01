@@ -14,9 +14,7 @@ import {
   ShieldCheck,
   Building2,
   Sparkles,
-  AlertCircle,
-  CheckCircle2,
-  Check
+  AlertCircle
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import useFocusTrap from '../hooks/useFocusTrap';
 import { useAuth } from '../context/AuthContext';
@@ -16,7 +16,8 @@ import {
   ExternalLink,
   Clock,
   AlertTriangle,
-  Info
+  Info,
+  CreditCard
 } from 'lucide-react';
 import { requestEvcOtp } from '../api/auth.api';
 import {
@@ -196,7 +197,8 @@ export default function Gstr1EvcModal({
   onPending,
   requiresOffset = false,
   alreadyPrepared = false,
-  preparedReferenceId = null
+  preparedReferenceId = null,
+  onOpenChallan = null
 }) {
   const auth = useAuth();
   const userId =
@@ -222,6 +224,7 @@ export default function Gstr1EvcModal({
   const [error, setError] = useState(null);
   const [errorCode, setErrorCode] = useState(null);
   const [errorCd, setErrorCd] = useState(null);
+  const [shortfallDetails, setShortfallDetails] = useState(null);
   const [rateLimitRetryAfter, setRateLimitRetryAfter] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [filingResult, setFilingResult] = useState(null);
@@ -229,9 +232,36 @@ export default function Gstr1EvcModal({
   const [copied, setCopied] = useState(false);
   const [showCert, setShowCert] = useState(false);
 
+  const [forceRePrepare, setForceRePrepare] = useState(false);
   const [prepareCompleted, setPrepareCompleted] = useState(Boolean(alreadyPrepared));
-  const [offsetDone, setOffsetDone] = useState(Boolean(alreadyPrepared));
+  const [, setOffsetDone] = useState(Boolean(alreadyPrepared));
   const [prepareReferenceId, setPrepareReferenceId] = useState(preparedReferenceId || null);
+  const [prevIsOpen, setPrevIsOpen] = useState(false);
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setStep(STEPS.FORM);
+      setOtpInput('');
+      setLoading(false);
+      setError(null);
+      setErrorCode(null);
+      setErrorCd(null);
+      setShortfallDetails(null);
+      setRateLimitRetryAfter(null);
+      setSuccessMsg(null);
+      setFilingResult(null);
+      setTimer(0);
+      setCopied(false);
+      setShowCert(false);
+      setForceRePrepare(false);
+      setPrepareCompleted(Boolean(alreadyPrepared));
+      setOffsetDone(Boolean(alreadyPrepared));
+      setPrepareReferenceId(preparedReferenceId || null);
+      setPan(defaultPan);
+      setDeclaration(false);
+    }
+  }
 
   // Refs for focus management
   const otpInputRef = useRef(null);
@@ -276,6 +306,7 @@ export default function Gstr1EvcModal({
     setCopied(false);
     setShowCert(false);
 
+    setForceRePrepare(false);
     setPrepareCompleted(Boolean(alreadyPrepared));
     setOffsetDone(Boolean(alreadyPrepared));
     setPrepareReferenceId(preparedReferenceId || null);
@@ -323,9 +354,12 @@ export default function Gstr1EvcModal({
 
   useEffect(() => {
     if (isOpen) {
-      resetInternalState();
+      clearPollTimer();
+      prepareKeyRef.current = null;
+      fileKeyRef.current = null;
+      statusAttemptsRef.current = 0;
     }
-  }, [isOpen, resetInternalState]);
+  }, [isOpen, clearPollTimer]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -436,6 +470,10 @@ export default function Gstr1EvcModal({
       return 'The government portal rejected the request. Please verify that the return period is open, return summary is generated, and signatory PAN is registered for this GSTIN.';
     }
 
+    if (cdUpper && cdUpper.startsWith('RTN-3BRCLM')) {
+      return `GST Portal Notice (${cdUpper}): Reclaimed ITC in Table 4(D)(1) exceeds the balance available in your Electronic Credit Reversal and Re-claimed Statement, or the Reclaim opening balance is un-initialized. Please check Services > Ledgers > Electronic Credit Reversal Statement on gst.gov.in or adjust Table 4(D)(1).`;
+    }
+
     if (cdUpper) {
       return message && message !== 'Could not complete the request. Please try again.'
         ? message
@@ -458,7 +496,7 @@ export default function Gstr1EvcModal({
   /* ------------------------------------------------------------------------ */
 
   const ensurePrepared = useCallback(async () => {
-    if (alreadyPrepared || prepareCompleted) {
+    if (!forceRePrepare && (alreadyPrepared || prepareCompleted)) {
       return {
         alreadyPrepared: true,
         referenceId: prepareReferenceId || null
@@ -492,10 +530,32 @@ export default function Gstr1EvcModal({
     let res;
 
     if (normalizedReturnType === 'GSTR3B') {
+      let cachedLedger = null;
+      if (typeof window !== 'undefined' && window.sessionStorage && period) {
+        try {
+          const raw = sessionStorage.getItem(`gst_cache_cash_ledger_${gstin || 'default'}_${period}`);
+          cachedLedger = raw ? JSON.parse(raw) : null;
+        } catch {
+          cachedLedger = null;
+        }
+      }
+
       res = await prepareGstr3bFiling(period, {
         userId,
-        idempotencyKey: prepareKeyRef.current
+        idempotencyKey: prepareKeyRef.current,
+        cashLedger: cachedLedger
       });
+
+      if (typeof window !== 'undefined' && window.sessionStorage && period && res?.cashLedger) {
+        try {
+          sessionStorage.setItem(
+            `gst_cache_cash_ledger_${gstin || 'default'}_${period}`,
+            JSON.stringify(res.cashLedger)
+          );
+        } catch {
+          // Non-critical cache sync
+        }
+      }
     } else {
       res = await prepareGstr1Filing(period, ids, {
         userId,
@@ -509,6 +569,7 @@ export default function Gstr1EvcModal({
       res?.ref_id ||
       null;
 
+    setForceRePrepare(false);
     setPrepareCompleted(true);
     setOffsetDone(true);
     setPrepareReferenceId(refId);
@@ -518,10 +579,12 @@ export default function Gstr1EvcModal({
       referenceId: refId
     };
   }, [
+    forceRePrepare,
     alreadyPrepared,
     prepareCompleted,
     prepareReferenceId,
     period,
+    gstin,
     userId,
     normalizedReturnType,
     excludedInvoiceIds
@@ -562,13 +625,13 @@ export default function Gstr1EvcModal({
           if (statusRes?.arn) {
             arn = statusRes.arn;
           }
-        } catch (_) {
+        } catch {
           // Status endpoint may be unavailable. Fall back to summary lookup.
         }
       }
 
       if (!arn && period) {
-        const summaryRes = await getReturnsSummary(period);
+        const summaryRes = await getReturnsSummary(period, { forceSync: true });
         const filings = extractFilings(summaryRes);
 
         const found = filings.find((f) => {
@@ -585,8 +648,9 @@ export default function Gstr1EvcModal({
           );
         });
 
-        if (found?.arn) {
-          arn = found.arn;
+        const foundArn = found?.arn || found?.ARN || found?.acknowledgement_number || null;
+        if (foundArn) {
+          arn = foundArn;
         }
       }
 
@@ -639,7 +703,9 @@ export default function Gstr1EvcModal({
     }
   }
 
-  checkStatusRef.current = handleCheckStatus;
+  useEffect(() => {
+    checkStatusRef.current = handleCheckStatus;
+  });
 
   /* ------------------------------------------------------------------------ */
   /* STEP 1: Prepare + request EVC OTP                                        */
@@ -697,6 +763,7 @@ export default function Gstr1EvcModal({
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
+    setShortfallDetails(null);
     setRateLimitRetryAfter(null);
 
     try {
@@ -727,15 +794,24 @@ export default function Gstr1EvcModal({
       );
     } catch (err) {
       const msg = getErrorMessage(err);
+      const cd =
+        err?.errorCd ||
+        err?.error_cd ||
+        err?.data?.error_cd ||
+        null;
 
       // Deterministic validation failure: allow fresh prepare key after user fixes data.
       if (err?.code === 'VALIDATION_ERROR' || err?.status === 400) {
         prepareKeyRef.current = null;
+        setForceRePrepare(true);
         setPrepareCompleted(false);
         setOffsetDone(false);
       }
 
       setError(msg);
+      setErrorCode(err?.code || null);
+      setErrorCd(cd || null);
+      setShortfallDetails(err?.details || err?.data?.details || null);
     } finally {
       setLoading(false);
     }
@@ -764,7 +840,7 @@ export default function Gstr1EvcModal({
       return;
     }
 
-    if (!prepareCompleted && !alreadyPrepared) {
+    if (!prepareCompleted && (!alreadyPrepared || forceRePrepare)) {
       setError('Filing preparation is required before EVC filing. Please go back and prepare filing again.');
       setErrorCode('VALIDATION_ERROR');
       setStep(STEPS.FORM);
@@ -792,7 +868,17 @@ export default function Gstr1EvcModal({
             `${normalizedReturnType.toLowerCase()}-file-evc`,
             period,
             userId
-          )
+          ),
+        ...(normalizedReturnType === 'GSTR3B' && typeof window !== 'undefined' && window.sessionStorage
+          ? (() => {
+            try {
+              const raw = sessionStorage.getItem(`gst_cache_cash_ledger_${gstin || 'default'}_${period}`);
+              return raw ? { cashLedger: JSON.parse(raw) } : {};
+            } catch {
+              return {};
+            }
+          })()
+          : {})
       };
 
       const res =
@@ -880,6 +966,9 @@ export default function Gstr1EvcModal({
 
       setStep(STEPS.FAILED);
       setError(msg);
+      setErrorCode(err?.code || null);
+      setErrorCd(cd || null);
+      setShortfallDetails(err?.details || err?.data?.details || null);
 
       // Invalid/expired OTP => next submission should use a new file idempotency key.
       if (isInvalidOtpErrorCode(cd)) {
@@ -901,7 +990,7 @@ export default function Gstr1EvcModal({
       await navigator.clipboard.writeText(filingResult.arn);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (_) {
+    } catch {
       const textArea = document.createElement('textarea');
       textArea.value = filingResult.arn;
       document.body.appendChild(textArea);
@@ -945,16 +1034,27 @@ export default function Gstr1EvcModal({
       return;
     }
 
+    const msgLower = String(error || '').toLowerCase();
+    const isPrepareDrift =
+      errorCode === 'VALIDATION_ERROR' &&
+      (msgLower.includes('prepare') || msgLower.includes('changed after') || msgLower.includes('mismatch'));
+
     setStep(STEPS.FORM);
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
     setRateLimitRetryAfter(null);
 
-    // If form-level validation failed, allow fresh prepare key.
+    // If form-level validation or prepare-state check failed, allow fresh prepare-filing.
     prepareKeyRef.current = null;
-    setPrepareCompleted(Boolean(alreadyPrepared));
-    setOffsetDone(Boolean(alreadyPrepared));
+    if (isPrepareDrift || forceRePrepare) {
+      setForceRePrepare(true);
+      setPrepareCompleted(false);
+      setOffsetDone(false);
+    } else {
+      setPrepareCompleted(Boolean(alreadyPrepared));
+      setOffsetDone(Boolean(alreadyPrepared));
+    }
   };
 
   /* ------------------------------------------------------------------------ */
@@ -969,19 +1069,29 @@ export default function Gstr1EvcModal({
   const displayTaxable =
     summary?.totalTaxable ??
     summary?.outwardTaxable ??
-    null;
+    summary?.outwardTaxableTurnover ??
+    0;
 
   const displayTotalTax =
     summary?.totalTax ??
     summary?.outwardTax ??
+    summary?.totalTaxLiability ??
     summary?.netCashPayable ??
+    0;
+
+  const displayEligibleItc =
+    summary?.eligibleItc ??
+    summary?.totalAvailableItc ??
+    summary?.itcTotal ??
     null;
+
+  const hasValidPrepare = !forceRePrepare && Boolean(alreadyPrepared);
 
   const showOffsetWarning =
     normalizedReturnType === 'GSTR3B' &&
     requiresOffset &&
     !prepareCompleted &&
-    !alreadyPrepared;
+    !hasValidPrepare;
 
   const isRateLimited =
     errorCode === 'RATE_LIMITED' ||
@@ -1076,7 +1186,16 @@ export default function Gstr1EvcModal({
                   </span>
                 </div>
 
-                {(alreadyPrepared || prepareCompleted) && (
+                {normalizedReturnType === 'GSTR3B' && displayEligibleItc != null && (
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>Eligible ITC (Table 4):</span>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {formatCurrency(displayEligibleItc)}
+                    </span>
+                  </div>
+                )}
+
+                {(hasValidPrepare || prepareCompleted) && (
                   <div className="pt-2 border-t border-indigo-200/80 flex items-center gap-2 text-[11px] text-emerald-700">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>
@@ -1167,6 +1286,28 @@ export default function Gstr1EvcModal({
                         Retry after: {rateLimitRetryAfter}s
                       </div>
                     )}
+                    {normalizedReturnType === 'GSTR3B' &&
+                      (errorCd === 'CASH_LEDGER_SHORTFALL' || errorCd === 'RT-3BGC-9017') &&
+                      typeof onOpenChallan === 'function' && (
+                        <div className="mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleClose();
+                              onOpenChallan(shortfallDetails || null);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition-colors shadow-xs cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>
+                              Pay Shortfall via Challan (PMT-06)
+                              {shortfallDetails?.totalShortfall > 0
+                                ? ` • ${formatCurrency(shortfallDetails.totalShortfall)}`
+                                : ''}
+                            </span>
+                          </button>
+                        </div>
+                      )}
                   </div>
                   <button
                     type="button"
@@ -1195,7 +1336,7 @@ export default function Gstr1EvcModal({
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin mr-2" />
                     <span>
-                      {prepareCompleted || alreadyPrepared
+                      {prepareCompleted || hasValidPrepare
                         ? 'Requesting EVC from GSTN...'
                         : 'Preparing filing & requesting EVC...'}
                     </span>
@@ -1203,7 +1344,7 @@ export default function Gstr1EvcModal({
                 ) : (
                   <>
                     <span>
-                      {prepareCompleted || alreadyPrepared
+                      {prepareCompleted || hasValidPrepare
                         ? 'Send EVC OTP to Registered Mobile'
                         : 'Prepare Filing & Send EVC OTP'}
                     </span>
@@ -1552,15 +1693,32 @@ export default function Gstr1EvcModal({
               </div>
 
               <div className="flex gap-2 pt-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleFailedTryAgain}
-                  disabled={loading || isRateLimited}
-                  className="flex-1"
-                >
-                  Try Again
-                </Button>
+                {normalizedReturnType === 'GSTR3B' &&
+                  (errorCd === 'CASH_LEDGER_SHORTFALL' || errorCd === 'RT-3BGC-9017') &&
+                  typeof onOpenChallan === 'function' ? (
+                    <Button
+                      variant="fintech"
+                      size="sm"
+                      onClick={() => {
+                        handleClose();
+                        onOpenChallan(shortfallDetails || null);
+                      }}
+                      className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
+                    >
+                      <CreditCard className="w-3.5 h-3.5 mr-1" />
+                      <span>Pay Challan (PMT-06)</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleFailedTryAgain}
+                      disabled={loading || isRateLimited}
+                      className="flex-1"
+                    >
+                      Try Again
+                    </Button>
+                  )}
                 <Button
                   variant="fintech"
                   size="sm"

@@ -16,7 +16,6 @@ import {
   ChevronDown,
   ChevronRight,
   X,
-  ShieldCheck,
   ChevronLeft,
   Crown,
 } from 'lucide-react';
@@ -290,6 +289,9 @@ export default function Sidebar({ isOpen, onClose }) {
                       </NavLink>
                       <NavLink to="/returns/filing-history" className={subNavLinkClasses}>
                         Filing History
+                      </NavLink>
+                      <NavLink to="/notices" className={subNavLinkClasses}>
+                        Notices & Alerts
                       </NavLink>
                     </div>
                   )}

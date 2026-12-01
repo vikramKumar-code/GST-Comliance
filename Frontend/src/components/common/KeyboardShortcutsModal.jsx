@@ -1,4 +1,4 @@
-import { X, Command, Keyboard } from 'lucide-react';
+import { X, Keyboard } from 'lucide-react';
 import Button from '../ui/Button';
 
 export default function KeyboardShortcutsModal({ isOpen, onClose }) {

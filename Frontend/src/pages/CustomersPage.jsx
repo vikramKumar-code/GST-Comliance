@@ -1,13 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   Users,
   Plus,
   Search,
-  Building2,
-  Phone,
-  Mail,
-  MapPin,
   Edit2,
   Trash2,
   CheckCircle2,
@@ -25,19 +22,9 @@ import { searchGstin } from '../api/auth.api';
 import Loader from '../components/common/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import ConfirmDialog from '../components/common/ConfirmDialog';
-import StatusBadge from '../components/common/StatusBadge';
 import {
   PageHeader,
   Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
   Button,
   Input,
   Select,
@@ -61,6 +48,7 @@ const INITIAL_FORM = {
 };
 
 export default function CustomersPage() {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -155,7 +143,7 @@ export default function CustomersPage() {
     return () => {
       isMounted = false;
     };
-  }, [fetchCustomers, searchQuery]);
+  }, [fetchCustomers, searchQuery, user?.workspaceId]);
 
   // Open modal if URL has ?action=new
   useEffect(() => {

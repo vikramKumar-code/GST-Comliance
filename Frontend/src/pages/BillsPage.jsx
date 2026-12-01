@@ -1,16 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   ShoppingCart,
   Plus,
   Search,
   Scale,
   Trash2,
-  Calendar,
   CheckCircle2,
   Clock,
-  Building2,
-  Filter,
 } from 'lucide-react';
 import {
   listBills,
@@ -21,7 +19,6 @@ import {
 import Loader from '../components/common/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import ConfirmDialog from '../components/common/ConfirmDialog';
-import StatusBadge from '../components/common/StatusBadge';
 import ItcReconciliationModal from '../components/ItcReconciliationModal';
 import {
   PageHeader,
@@ -50,6 +47,7 @@ const INITIAL_BILL = {
 };
 
 export default function BillsPage() {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [bills, setBills] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -93,7 +91,7 @@ export default function BillsPage() {
     return () => {
       isMounted = false;
     };
-  }, [fetchBills, searchQuery, categoryFilter]);
+  }, [fetchBills, searchQuery, categoryFilter, user?.workspaceId]);
 
   useEffect(() => {
     let isMounted = true;

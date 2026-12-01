@@ -4,8 +4,11 @@ import {
   ShoppingBag,
   FileEdit,
   Plane,
+  Ban,
   Tag,
-  Files
+  Files,
+  ShoppingCart,
+  Globe
 } from 'lucide-react';
 import { formatDate } from './format.js';
 
@@ -322,6 +325,24 @@ export const SECTION_COLOR_CONFIG = {
     badge: 'bg-rose-50 text-rose-700 border-rose-200/80',
     border: 'hover:border-rose-400',
     tax: 'text-rose-600'
+  },
+  cyan: {
+    icon: 'bg-cyan-50 text-cyan-600 border-cyan-100 group-hover:bg-cyan-600 group-hover:text-white',
+    badge: 'bg-cyan-50 text-cyan-700 border-cyan-200/80',
+    border: 'hover:border-cyan-400',
+    tax: 'text-cyan-600'
+  },
+  violet: {
+    icon: 'bg-violet-50 text-violet-600 border-violet-100 group-hover:bg-violet-600 group-hover:text-white',
+    badge: 'bg-violet-50 text-violet-700 border-violet-200/80',
+    border: 'hover:border-violet-400',
+    tax: 'text-violet-600'
+  },
+  sky: {
+    icon: 'bg-sky-50 text-sky-600 border-sky-100 group-hover:bg-sky-600 group-hover:text-white',
+    badge: 'bg-sky-50 text-sky-700 border-sky-200/80',
+    border: 'hover:border-sky-400',
+    tax: 'text-sky-600'
   }
 };
 
@@ -335,6 +356,9 @@ export function buildSectionCards({
   portalB2csItems = [],
   portalCdnrItems = [],
   portalExpItems = [],
+  portalNilItems = [],
+  portalSupecoItems = [],
+  portalEcomItems = [],
   portalHsnItems = [],
   portalDocItems = [],
   portalAllInvoices = [],
@@ -346,6 +370,11 @@ export function buildSectionCards({
   portalCdnrTax = 0,
   portalExpTaxable = 0,
   portalExpTax = 0,
+  portalNilAmount = 0,
+  portalSupecoTaxable = 0,
+  portalSupecoTax = 0,
+  portalEcomTaxable = 0,
+  portalEcomTax = 0,
   portalHsnTaxable = 0,
   portalHsnTax = 0,
   summary = {},
@@ -355,6 +384,34 @@ export function buildSectionCards({
   g1TotalTax = 0
 }) {
   const sections = summary.sections || {};
+  const b2clThreshold = Number(summary?.b2clThreshold || 100000);
+  const b2clThresholdLabel = b2clThreshold === 100000
+    ? '₹1 Lakh'
+    : `₹${Number((b2clThreshold / 100000).toFixed(2))} Lakhs`;
+  const payloadHsn = prepareData?.payload?.hsn || {};
+  const rawLocalHsnRows =
+    payloadHsn.hsn_b2b || payloadHsn.hsn_b2c
+      ? [...(payloadHsn.hsn_b2b || []), ...(payloadHsn.hsn_b2c || [])]
+      : (Array.isArray(payloadHsn.data) && payloadHsn.data.length > 0
+          ? payloadHsn.data
+          : (Array.isArray(sectionDetails.hsn) ? sectionDetails.hsn : []));
+  const localHsnItems = rawLocalHsnRows.map((h, idx) => ({
+    _id: `hsn-${h.num || idx + 1}-${h.hsn_sc || idx}`,
+    invoiceNumber: h.hsn_sc || 'HSN',
+    customerName: h.desc || 'General Goods/Services',
+    customerGstin: `Qty: ${Number(h.qty || 0)} ${h.uqc || 'NOS'}`,
+    taxableAmount: Number(h.txval ?? h.val ?? 0),
+    igst: Number(h.iamt || 0),
+    cgst: Number(h.camt || 0),
+    sgst: Number(h.samt || 0),
+    grandTotal:
+      Number(h.txval ?? h.val ?? 0) +
+      Number(h.iamt || 0) +
+      Number(h.camt || 0) +
+      Number(h.samt || 0) +
+      Number(h.csamt || 0),
+    isHsnRow: true
+  }));
   const sumLocalItems = (items) => {
     const active = (items || []).filter((i) => !i.isExcluded);
     const taxable = active.reduce((s, i) => s + Number(i.taxableAmount || 0), 0);
@@ -391,8 +448,8 @@ export function buildSectionCards({
       tableCode: 'Table 5',
       title: 'B2C (Large)',
       subtitle: isPortalGstr1Active
-        ? 'Inter-state consumer supplies > ₹2.5L (Portal)'
-        : 'Inter-state supplies to consumers > ₹2.5 Lakhs',
+        ? `Inter-state consumer supplies > ${b2clThresholdLabel} (Portal)`
+        : `Inter-state supplies to consumers > ${b2clThresholdLabel}`,
       icon: Store,
       count: isPortalGstr1Active
         ? portalB2clItems.length
@@ -479,6 +536,47 @@ export function buildSectionCards({
       color: 'purple'
     },
     {
+      key: 'nil',
+      tableCode: 'Table 8',
+      title: 'Nil / Exempt / Non-GST',
+      subtitle: isPortalGstr1Active
+        ? 'Nil-rated, exempted & non-GST outward supplies (Portal)'
+        : 'Nil-rated, exempted & non-GST outward supplies',
+      icon: Ban,
+      count: isPortalGstr1Active
+        ? portalNilItems.length
+        : (sections.nilCount ?? sectionDetails.nil?.length ?? 0),
+      included: isPortalGstr1Active
+        ? portalNilItems.length
+        : (sections.nilIncluded ?? sectionDetails.nil?.filter((i) => !i.isExcluded).length ?? 0),
+      taxable: isPortalGstr1Active
+        ? portalNilAmount
+        : (sections.nilTaxable ?? sumLocalItems(sectionDetails.nil).taxable),
+      tax: 0,
+      nilBreakdown: {
+        nil: isPortalGstr1Active
+          ? portalNilItems.reduce((s, i) => s + Number(i.nilAmount || 0), 0)
+          : Number(
+              sections.nilAmount ??
+              (sectionDetails.nil || []).filter((i) => !i.isExcluded).reduce((s, i) => s + Number(i.nilAmount || 0), 0)
+            ),
+        exempt: isPortalGstr1Active
+          ? portalNilItems.reduce((s, i) => s + Number(i.exptAmount || 0), 0)
+          : Number(
+              sections.exptAmount ??
+              (sectionDetails.nil || []).filter((i) => !i.isExcluded).reduce((s, i) => s + Number(i.exptAmount || 0), 0)
+            ),
+        nonGst: isPortalGstr1Active
+          ? portalNilItems.reduce((s, i) => s + Number(i.ngsupAmount || 0), 0)
+          : Number(
+              sections.ngsupAmount ??
+              (sectionDetails.nil || []).filter((i) => !i.isExcluded).reduce((s, i) => s + Number(i.ngsupAmount || 0), 0)
+            )
+      },
+      items: isPortalGstr1Active ? portalNilItems : (sectionDetails.nil || []),
+      color: 'cyan'
+    },
+    {
       key: 'hsn',
       tableCode: 'Table 12',
       title: 'HSN Summary',
@@ -488,10 +586,10 @@ export function buildSectionCards({
       icon: Tag,
       count: isPortalGstr1Active
         ? (portalHsnItems.length || (g1Taxable > 0 ? 1 : 0))
-        : (sections.hsnCount ?? (sectionDetails.hsn?.length || prepareData?.payload?.hsn?.data?.length || 0)),
+        : (sections.hsnCount ?? localHsnItems.length),
       included: isPortalGstr1Active
         ? (portalHsnItems.length || (g1Taxable > 0 ? 1 : 0))
-        : (sections.hsnCount ?? (sectionDetails.hsn?.length || prepareData?.payload?.hsn?.data?.length || 0)),
+        : (sections.hsnCount ?? localHsnItems.length),
       taxable: isPortalGstr1Active
         ? (portalHsnTaxable || calculatePortalTaxable(portalHsnItems) || g1Taxable)
         : (summary.totalTaxable ?? 0),
@@ -500,19 +598,7 @@ export function buildSectionCards({
         : (summary.totalTax ?? 0),
       items: isPortalGstr1Active
         ? portalHsnItems
-        : (prepareData?.payload?.hsn?.data && prepareData.payload.hsn.data.length > 0
-            ? prepareData.payload.hsn.data.map((h, idx) => ({
-                _id: `hsn-${h.num || idx + 1}`,
-                invoiceNumber: h.hsn_sc || 'HSN',
-                customerName: h.desc || 'General Goods/Services',
-                taxableAmount: Number(h.txval || 0),
-                igst: Number(h.iamt || 0),
-                cgst: Number(h.camt || 0),
-                sgst: Number(h.samt || 0),
-                grandTotal: Number(h.txval || 0) + Number(h.iamt || 0) + Number(h.camt || 0) + Number(h.samt || 0),
-                isHsnRow: true
-              }))
-            : (sectionDetails.hsn || [])),
+        : localHsnItems,
       color: 'emerald'
     },
     {
@@ -556,6 +642,348 @@ export function buildSectionCards({
           }
         : (sections.docRange || sectionDetails.docIssue || null),
       color: 'rose'
+    },
+    {
+      key: 'supeco',
+      tableCode: 'Table 14',
+      title: 'Supplies via E-Com',
+      subtitle: isPortalGstr1Active
+        ? '14(a) TCS Sec 52 & 14(b) u/s 9(5) filed on portal'
+        : 'Outward supplies made through e-commerce operators',
+      icon: ShoppingCart,
+      count: isPortalGstr1Active
+        ? portalSupecoItems.length
+        : (sections.supecoCount ?? sectionDetails.supeco?.length ?? 0),
+      included: isPortalGstr1Active
+        ? portalSupecoItems.length
+        : (sections.supecoIncluded ?? sectionDetails.supeco?.filter((i) => !i.isExcluded).length ?? 0),
+      taxable: isPortalGstr1Active
+        ? portalSupecoTaxable
+        : (sections.supecoTaxable ?? sumLocalItems(sectionDetails.supeco).taxable),
+      tax: isPortalGstr1Active
+        ? portalSupecoTax
+        : (sections.supecoTax ?? sumLocalItems(sectionDetails.supeco).tax),
+      items: isPortalGstr1Active ? portalSupecoItems : (sectionDetails.supeco || []),
+      color: 'violet'
+    },
+    {
+      key: 'ecom',
+      tableCode: 'Table 15',
+      title: 'E-Com Supplies u/s 9(5)',
+      subtitle: isPortalGstr1Active
+        ? 'E-commerce supplies taxed u/s 9(5) on portal'
+        : 'Supplies liable to tax u/s 9(5) by e-commerce operator',
+      icon: Globe,
+      count: isPortalGstr1Active
+        ? portalEcomItems.length
+        : (sections.ecomCount ?? sectionDetails.ecom?.length ?? 0),
+      included: isPortalGstr1Active
+        ? portalEcomItems.length
+        : (sections.ecomIncluded ?? sectionDetails.ecom?.filter((i) => !i.isExcluded).length ?? 0),
+      taxable: isPortalGstr1Active
+        ? portalEcomTaxable
+        : (sections.ecomTaxable ?? sumLocalItems(sectionDetails.ecom).taxable),
+      tax: isPortalGstr1Active
+        ? portalEcomTax
+        : (sections.ecomTax ?? sumLocalItems(sectionDetails.ecom).tax),
+      items: isPortalGstr1Active ? portalEcomItems : (sectionDetails.ecom || []),
+      color: 'sky'
     }
   ];
+}
+
+function roundCurrency(value) {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+export function sumGstr3bTaxHeads(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { igst: 0, cgst: 0, sgst: 0, cess: 0, taxable: 0, totalTax: 0 };
+  }
+
+  let igst = 0;
+  let cgst = 0;
+  let sgst = 0;
+  let cess = 0;
+  let taxable = 0;
+
+  for (const row of rows) {
+    igst += Number(row?.iamt ?? row?.igst ?? 0) || 0;
+    cgst += Number(row?.camt ?? row?.cgst ?? 0) || 0;
+    sgst += Number(row?.samt ?? row?.sgst ?? 0) || 0;
+    cess += Number(row?.csamt ?? row?.cess ?? 0) || 0;
+    taxable += Number(row?.txval ?? row?.taxable ?? 0) || 0;
+  }
+
+  igst = roundCurrency(igst);
+  cgst = roundCurrency(cgst);
+  sgst = roundCurrency(sgst);
+  cess = roundCurrency(cess);
+  taxable = roundCurrency(taxable);
+
+  return {
+    igst,
+    cgst,
+    sgst,
+    cess,
+    taxable,
+    totalTax: roundCurrency(igst + cgst + sgst + cess)
+  };
+}
+
+/**
+ * Unwrap GST portal PMT-02 ITC and PMT-05 Electronic Cash Ledger balances
+ * across all TaxPro/GSTN envelope shapes (`cur_bal.*`, `data.cur_bal.*`, top-level).
+ */
+export function extractLedgerBalances(cashLedger) {
+  const itcBalObj =
+    cashLedger?.cur_bal?.itc_bal ||
+    cashLedger?.itc_bal ||
+    cashLedger?.data?.cur_bal?.itc_bal ||
+    cashLedger?.data?.itc_bal ||
+    cashLedger?.data ||
+    cashLedger ||
+    null;
+
+  const cashBalObj =
+    cashLedger?.cur_bal?.cash_bal ||
+    cashLedger?.cash_bal ||
+    cashLedger?.data?.cur_bal?.cash_bal ||
+    cashLedger?.data?.cash_bal ||
+    cashLedger?.data ||
+    cashLedger ||
+    null;
+
+  const openingCgstItc = Number(itcBalObj?.cgst_bal ?? itcBalObj?.cgst ?? 0) || 0;
+  const openingSgstItc = Number(itcBalObj?.sgst_bal ?? itcBalObj?.sgst ?? 0) || 0;
+  const openingIgstItc = Number(itcBalObj?.igst_bal ?? itcBalObj?.igst ?? 0) || 0;
+  const openingCessItc = Number(itcBalObj?.cess_bal ?? itcBalObj?.cess ?? 0) || 0;
+  const totalOpeningItc = roundCurrency(
+    openingCgstItc + openingSgstItc + openingIgstItc + openingCessItc
+  );
+
+  const cgstCashBal = Number(cashBalObj?.cgst?.tx ?? (typeof cashBalObj?.cgst === 'number' ? cashBalObj.cgst : 0)) || 0;
+  const sgstCashBal = Number(cashBalObj?.sgst?.tx ?? (typeof cashBalObj?.sgst === 'number' ? cashBalObj.sgst : 0)) || 0;
+  const igstCashBal = Number(cashBalObj?.igst?.tx ?? (typeof cashBalObj?.igst === 'number' ? cashBalObj.igst : 0)) || 0;
+  const cessCashBal = Number(cashBalObj?.cess?.tx ?? (typeof cashBalObj?.cess === 'number' ? cashBalObj.cess : 0)) || 0;
+
+  const cgstIntrBal = Number(cashBalObj?.cgst?.intr ?? cashBalObj?.cgst?.int ?? 0) || 0;
+  const sgstIntrBal = Number(cashBalObj?.sgst?.intr ?? cashBalObj?.sgst?.int ?? 0) || 0;
+  const igstIntrBal = Number(cashBalObj?.igst?.intr ?? cashBalObj?.igst?.int ?? 0) || 0;
+  const cessIntrBal = Number(cashBalObj?.cess?.intr ?? cashBalObj?.cess?.int ?? 0) || 0;
+  const cgstFeeBal = Number(cashBalObj?.cgst?.fee ?? 0) || 0;
+  const sgstFeeBal = Number(cashBalObj?.sgst?.fee ?? 0) || 0;
+  const totalCashBal = roundCurrency(cgstCashBal + sgstCashBal + igstCashBal + cessCashBal);
+
+  return {
+    openingCgstItc,
+    openingSgstItc,
+    openingIgstItc,
+    openingCessItc,
+    totalOpeningItc,
+    cgstCashBal,
+    sgstCashBal,
+    igstCashBal,
+    cessCashBal,
+    cgstIntrBal,
+    sgstIntrBal,
+    igstIntrBal,
+    cessIntrBal,
+    cgstFeeBal,
+    sgstFeeBal,
+    totalCashBal
+  };
+}
+
+/**
+ * Compute full CGST Rule 88A ITC cross-utilization (including CGST/SGST surplus -> IGST),
+ * Cess-only ITC utilization, Section 49(4) 100%-cash RCM liability, and Electronic Cash Ledger shortage preview,
+ * matching Backend `gstr3b.service.js`.
+ */
+export function computeGstr3bOffsetPreview({
+  igstLiability = 0,
+  cgstLiability = 0,
+  sgstLiability = 0,
+  cessLiability = 0,
+  rcmIgstLiability = 0,
+  rcmCgstLiability = 0,
+  rcmSgstLiability = 0,
+  rcmCessLiability = 0,
+  igstTable4Itc = 0,
+  cgstTable4Itc = 0,
+  sgstTable4Itc = 0,
+  cessTable4Itc = 0,
+  cashLedger = null
+}) {
+  const balances = extractLedgerBalances(cashLedger);
+
+  const cgstItcBal = roundCurrency(balances.openingCgstItc + Number(cgstTable4Itc || 0));
+  const sgstItcBal = roundCurrency(balances.openingSgstItc + Number(sgstTable4Itc || 0));
+  const igstItcBal = roundCurrency(balances.openingIgstItc + Number(igstTable4Itc || 0));
+  const cessItcBal = roundCurrency(balances.openingCessItc + Number(cessTable4Itc || 0));
+  const totalItcBal = roundCurrency(cgstItcBal + sgstItcBal + igstItcBal + cessItcBal);
+
+  let balLiabIgst = Math.max(0, Number(igstLiability || 0));
+  let balLiabCgst = Math.max(0, Number(cgstLiability || 0));
+  let balLiabSgst = Math.max(0, Number(sgstLiability || 0));
+  let balLiabCess = Math.max(0, Number(cessLiability || 0));
+
+  let remItcIgst = igstItcBal;
+  let remItcCgst = cgstItcBal;
+  let remItcSgst = sgstItcBal;
+  let remItcCess = cessItcBal;
+
+  // Step 1: IGST ITC -> IGST liability
+  const igstUsedForIgst = roundCurrency(Math.min(balLiabIgst, remItcIgst));
+  balLiabIgst = roundCurrency(balLiabIgst - igstUsedForIgst);
+  remItcIgst = roundCurrency(remItcIgst - igstUsedForIgst);
+
+  // Step 2: Remaining IGST ITC -> CGST/SGST shortfall beyond own ITC, then any remaining CGST/SGST liability (Rule 88A)
+  let igstUsedForCgst = 0;
+  let igstUsedForSgst = 0;
+  if (remItcIgst > 0) {
+    const cgstDeficit = Math.max(0, roundCurrency(balLiabCgst - remItcCgst));
+    const allocCgstDeficit = roundCurrency(Math.min(cgstDeficit, remItcIgst));
+    balLiabCgst = roundCurrency(balLiabCgst - allocCgstDeficit);
+    remItcIgst = roundCurrency(remItcIgst - allocCgstDeficit);
+    igstUsedForCgst = roundCurrency(igstUsedForCgst + allocCgstDeficit);
+
+    const sgstDeficit = Math.max(0, roundCurrency(balLiabSgst - remItcSgst));
+    const allocSgstDeficit = roundCurrency(Math.min(sgstDeficit, remItcIgst));
+    balLiabSgst = roundCurrency(balLiabSgst - allocSgstDeficit);
+    remItcIgst = roundCurrency(remItcIgst - allocSgstDeficit);
+    igstUsedForSgst = roundCurrency(igstUsedForSgst + allocSgstDeficit);
+
+    if (remItcIgst > 0 && balLiabCgst > 0) {
+      const alloc = roundCurrency(Math.min(balLiabCgst, remItcIgst));
+      balLiabCgst = roundCurrency(balLiabCgst - alloc);
+      remItcIgst = roundCurrency(remItcIgst - alloc);
+      igstUsedForCgst = roundCurrency(igstUsedForCgst + alloc);
+    }
+    if (remItcIgst > 0 && balLiabSgst > 0) {
+      const alloc = roundCurrency(Math.min(balLiabSgst, remItcIgst));
+      balLiabSgst = roundCurrency(balLiabSgst - alloc);
+      remItcIgst = roundCurrency(remItcIgst - alloc);
+      igstUsedForSgst = roundCurrency(igstUsedForSgst + alloc);
+    }
+  }
+
+  // Step 3: Own CGST ITC -> remaining CGST liability; SGST ITC -> remaining SGST liability; Cess ITC -> Cess liability only
+  const cgstUsedForCgst = roundCurrency(Math.min(balLiabCgst, remItcCgst));
+  balLiabCgst = roundCurrency(balLiabCgst - cgstUsedForCgst);
+  remItcCgst = roundCurrency(remItcCgst - cgstUsedForCgst);
+
+  const sgstUsedForSgst = roundCurrency(Math.min(balLiabSgst, remItcSgst));
+  balLiabSgst = roundCurrency(balLiabSgst - sgstUsedForSgst);
+  remItcSgst = roundCurrency(remItcSgst - sgstUsedForSgst);
+
+  const cessUsedForCess = roundCurrency(Math.min(balLiabCess, remItcCess));
+  balLiabCess = roundCurrency(balLiabCess - cessUsedForCess);
+  remItcCess = roundCurrency(remItcCess - cessUsedForCess);
+
+  // Step 4: Remaining CGST/SGST ITC -> remaining IGST liability (equal split first, then extra CGST, then extra SGST)
+  let cgstUsedForIgst = 0;
+  let sgstUsedForIgst = 0;
+  if (balLiabIgst > 0) {
+    const halfLiab = Math.floor(Math.round(balLiabIgst * 100) / 2) / 100;
+    const equalPortion = roundCurrency(Math.min(halfLiab, remItcCgst, remItcSgst));
+    if (equalPortion > 0) {
+      balLiabIgst = roundCurrency(balLiabIgst - equalPortion * 2);
+      remItcCgst = roundCurrency(remItcCgst - equalPortion);
+      remItcSgst = roundCurrency(remItcSgst - equalPortion);
+      cgstUsedForIgst = roundCurrency(cgstUsedForIgst + equalPortion);
+      sgstUsedForIgst = roundCurrency(sgstUsedForIgst + equalPortion);
+    }
+    if (balLiabIgst > 0 && remItcCgst > 0) {
+      const extraCgst = roundCurrency(Math.min(balLiabIgst, remItcCgst));
+      balLiabIgst = roundCurrency(balLiabIgst - extraCgst);
+      remItcCgst = roundCurrency(remItcCgst - extraCgst);
+      cgstUsedForIgst = roundCurrency(cgstUsedForIgst + extraCgst);
+    }
+    if (balLiabIgst > 0 && remItcSgst > 0) {
+      const extraSgst = roundCurrency(Math.min(balLiabIgst, remItcSgst));
+      balLiabIgst = roundCurrency(balLiabIgst - extraSgst);
+      remItcSgst = roundCurrency(remItcSgst - extraSgst);
+      sgstUsedForIgst = roundCurrency(sgstUsedForIgst + extraSgst);
+    }
+  }
+
+  // Step 5: RCM (Table 3.1(d)) must be paid 100% in Cash under Section 49(4) — ITC cannot offset RCM
+  const rcmCgst = Math.max(0, roundCurrency(rcmCgstLiability));
+  const rcmSgst = Math.max(0, roundCurrency(rcmSgstLiability));
+  const rcmIgst = Math.max(0, roundCurrency(rcmIgstLiability));
+  const rcmCess = Math.max(0, roundCurrency(rcmCessLiability));
+  const totalRcmLiability = roundCurrency(rcmCgst + rcmSgst + rcmIgst + rcmCess);
+
+  const totalCgstLiability = roundCurrency(Math.max(0, Number(cgstLiability || 0)) + rcmCgst);
+  const totalSgstLiability = roundCurrency(Math.max(0, Number(sgstLiability || 0)) + rcmSgst);
+  const totalIgstLiability = roundCurrency(Math.max(0, Number(igstLiability || 0)) + rcmIgst);
+  const totalCessLiability = roundCurrency(Math.max(0, Number(cessLiability || 0)) + rcmCess);
+  const totalLiability = roundCurrency(
+    totalCgstLiability + totalSgstLiability + totalIgstLiability + totalCessLiability
+  );
+
+  const cgstPaidViaItc = roundCurrency(cgstUsedForCgst + igstUsedForCgst);
+  const sgstPaidViaItc = roundCurrency(sgstUsedForSgst + igstUsedForSgst);
+  const igstPaidViaItc = roundCurrency(igstUsedForIgst + cgstUsedForIgst + sgstUsedForIgst);
+  const cessPaidViaItc = roundCurrency(cessUsedForCess);
+  const totalPaidViaItc = roundCurrency(cgstPaidViaItc + sgstPaidViaItc + igstPaidViaItc + cessPaidViaItc);
+
+  const netCgstNeeded = roundCurrency(balLiabCgst + rcmCgst);
+  const netSgstNeeded = roundCurrency(balLiabSgst + rcmSgst);
+  const netIgstNeeded = roundCurrency(balLiabIgst + rcmIgst);
+  const netCessNeeded = roundCurrency(balLiabCess + rcmCess);
+  const totalNetCashNeeded = roundCurrency(netCgstNeeded + netSgstNeeded + netIgstNeeded + netCessNeeded);
+
+  const cgstShortage = roundCurrency(Math.max(0, netCgstNeeded - balances.cgstCashBal));
+  const sgstShortage = roundCurrency(Math.max(0, netSgstNeeded - balances.sgstCashBal));
+  const igstShortage = roundCurrency(Math.max(0, netIgstNeeded - balances.igstCashBal));
+  const cessShortage = roundCurrency(Math.max(0, netCessNeeded - balances.cessCashBal));
+  const totalShortage = roundCurrency(cgstShortage + sgstShortage + igstShortage + cessShortage);
+
+  const surplusCgst = roundCurrency(remItcCgst);
+  const surplusSgst = roundCurrency(remItcSgst);
+  const surplusIgst = roundCurrency(remItcIgst);
+  const surplusCess = roundCurrency(remItcCess);
+  const totalSurplusItc = roundCurrency(surplusCgst + surplusSgst + surplusIgst + surplusCess);
+
+  return {
+    ...balances,
+    cgstItcBal,
+    sgstItcBal,
+    igstItcBal,
+    cessItcBal,
+    totalItcBal,
+    totalRcmLiability,
+    totalCgstLiability,
+    totalSgstLiability,
+    totalIgstLiability,
+    totalCessLiability,
+    totalLiability,
+    igstUsedForIgst,
+    igstUsedForCgst,
+    igstUsedForSgst,
+    cgstUsedForIgst,
+    sgstUsedForIgst,
+    cgstPaidViaItc,
+    sgstPaidViaItc,
+    igstPaidViaItc,
+    cessPaidViaItc,
+    totalPaidViaItc,
+    netCgstNeeded,
+    netSgstNeeded,
+    netIgstNeeded,
+    netCessNeeded,
+    totalNetCashNeeded,
+    cgstShortage,
+    sgstShortage,
+    igstShortage,
+    cessShortage,
+    totalShortage,
+    surplusCgst,
+    surplusSgst,
+    surplusIgst,
+    surplusCess,
+    totalSurplusItc
+  };
 }

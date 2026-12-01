@@ -12,7 +12,6 @@ import {
   ArrowRight,
   ShieldAlert,
   Crown,
-  CheckCircle2,
   Calendar,
 } from 'lucide-react';
 import useReturns from '../hooks/useReturns';
@@ -29,12 +28,6 @@ import {
   CardTitle,
   CardDescription,
   CardContent,
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
   Button,
   Badge,
 } from '../components/ui';
@@ -73,7 +66,6 @@ export default function DashboardPage() {
       : Math.max(0, salesReturnTax - itcAvailable);
 
   const hasGstin = Boolean(user?.gstin || dashboardData?.gstin);
-  const activeGstin = user?.gstin || dashboardData?.gstin || '';
 
   return (
     <div className="space-y-6">

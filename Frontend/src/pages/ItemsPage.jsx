@@ -1,13 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   Package,
   Plus,
   Search,
-  Tag,
   Edit2,
   Trash2,
-  Layers,
 } from 'lucide-react';
 import {
   listItems,
@@ -41,6 +40,7 @@ const INITIAL_ITEM = {
 };
 
 export default function ItemsPage() {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -85,7 +85,7 @@ export default function ItemsPage() {
     return () => {
       isMounted = false;
     };
-  }, [fetchItems, searchQuery, typeFilter]);
+  }, [fetchItems, searchQuery, typeFilter, user?.workspaceId]);
 
   useEffect(() => {
     let isMounted = true;

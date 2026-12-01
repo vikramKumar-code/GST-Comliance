@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 /**
  * Simple, Clean & Visually Attractive Error Banner Component
@@ -10,11 +10,13 @@ export default function ErrorMessage({ error, onRetry }) {
   const [copied, setCopied] = useState(false);
 
   // Reset dismissed state whenever error object changes
-  useEffect(() => {
+  const [prevError, setPrevError] = useState(error);
+  if (error !== prevError) {
+    setPrevError(error);
     setDismissed(false);
     setShowDetails(false);
     setCopied(false);
-  }, [error]);
+  }
 
   if (!error || dismissed) return null;
 
@@ -51,6 +53,9 @@ export default function ErrorMessage({ error, onRetry }) {
       userTip = 'API Access is disabled on gst.gov.in. Please login to the portal and enable API Access under My Profile > Manage API Access.';
     } else if (errorCd === 'RET01202') {
       userTip = 'The preceding tax period has not been filed yet. GSTN requires returns to be filed chronologically.';
+    } else if (errorCd && String(errorCd).toUpperCase().startsWith('RTN-3BRCLM')) {
+      errorTitle = 'GST Reclaim Ledger Error (' + errorCd + ')';
+      userTip = 'Reclaimed ITC in Table 4(D)(1) exceeds the balance in your Electronic Credit Reversal and Re-claimed Statement, or Opening Balance is not declared on gst.gov.in.';
     } else {
       userTip = 'The government GST portal rejected this request. Please verify your portal return status or reconnect session.';
     }

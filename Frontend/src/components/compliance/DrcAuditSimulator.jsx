@@ -1,4 +1,4 @@
-import { ShieldCheck, AlertTriangle, AlertCircle, Scale, CheckCircle2, Info } from 'lucide-react';
+import { ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { formatCurrency } from '../../utils/format';
 
 /**

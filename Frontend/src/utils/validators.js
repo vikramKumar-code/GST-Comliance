@@ -77,7 +77,7 @@ export const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9:_-]{8,128}$/;
  * 1-16 chars, allowed: letters, digits, slash, hyphen.
  * Must contain at least one letter or non-zero digit.
  */
-export const INVOICE_NUMBER_REGEX = /^[A-Za-z0-9\/-]{1,16}$/;
+export const INVOICE_NUMBER_REGEX = /^[A-Za-z0-9/-]{1,16}$/;
 
 /**
  * HSN/SAC code:

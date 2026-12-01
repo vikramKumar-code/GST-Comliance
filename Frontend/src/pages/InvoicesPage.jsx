@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   FileText,
   Plus,
@@ -15,11 +15,7 @@ import {
   Eye,
   AlertTriangle,
   CheckCircle2,
-  X,
-  XCircle,
-  Building2,
   Calendar,
-  Layers,
   ShieldCheck,
   RefreshCw
 } from 'lucide-react';
@@ -29,6 +25,7 @@ import {
   createInvoice,
   updateInvoice,
   deleteInvoice,
+  deleteAllInvoices,
   generateEInvoice,
   cancelEInvoice,
   generateEwayBill,
@@ -46,14 +43,11 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-  CardContent,
-  CardFooter,
   MetricCard,
   Button,
   Input,
   Select,
   Modal,
-  Tabs,
   Badge,
 } from '../components/ui';
 import {
@@ -73,6 +67,7 @@ const DEFAULT_LINE_ITEM = {
   quantity: 1,
   rate: 0,
   discount: 0,
+  taxPreference: 'TAXABLE',
   gstRate: 18,
 };
 
@@ -86,6 +81,7 @@ export default function InvoicesPage() {
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [totalCount, setTotalCount] = useState(0);
 
   // View / Modal state
   const [isCreating, setIsCreating] = useState(false);
@@ -118,6 +114,8 @@ export default function InvoicesPage() {
   // Confirm delete dialog
   const [deleteTargetId, setDeleteTargetId] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
 
   // Form state
   const [customerId, setCustomerId] = useState('');
@@ -127,6 +125,9 @@ export default function InvoicesPage() {
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState('');
+  const [ecomReportingTable, setEcomReportingTable] = useState('');
+  const [ecomOperatorGstin, setEcomOperatorGstin] = useState('');
+  const [ecomSupplierGstin, setEcomSupplierGstin] = useState('');
   const [lineItems, setLineItems] = useState([{ ...DEFAULT_LINE_ITEM }]);
   const [notes, setNotes] = useState('Thanks for your business.');
   const [status, setStatus] = useState('Draft');
@@ -167,8 +168,9 @@ export default function InvoicesPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await listInvoices({ q, status: st });
+      const res = await listInvoices({ q, status: st, limit: 1000 });
       setInvoices(res.data || []);
+      setTotalCount(res.pagination?.total ?? (res.data || []).length);
     } catch (err) {
       setError(err);
     } finally {
@@ -198,6 +200,9 @@ export default function InvoicesPage() {
     setInvoiceNumber('');
     setInvoiceDate(new Date().toISOString().slice(0, 10));
     setDueDate('');
+    setEcomReportingTable('');
+    setEcomOperatorGstin('');
+    setEcomSupplierGstin('');
     setLineItems([{ ...DEFAULT_LINE_ITEM }]);
     setStatus('Draft');
     setNotes('Thanks for your business.');
@@ -224,6 +229,9 @@ export default function InvoicesPage() {
         : new Date().toISOString().slice(0, 10)
     );
     setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : '');
+    setEcomReportingTable(inv.ecomReportingTable || (inv.isEcommerce ? 'SUPECOM_52' : ''));
+    setEcomOperatorGstin(inv.ecomOperatorGstin || '');
+    setEcomSupplierGstin(inv.ecomSupplierGstin || '');
     if (inv.lineItems && inv.lineItems.length > 0) {
       setLineItems(
         inv.lineItems.map((it) => ({
@@ -235,7 +243,11 @@ export default function InvoicesPage() {
           quantity: it.quantity != null ? it.quantity : 1,
           rate: it.rate != null ? it.rate : 0,
           discount: it.discount != null ? it.discount : 0,
-          gstRate: it.gstRate != null ? it.gstRate : 18,
+          taxPreference: it.taxPreference || 'TAXABLE',
+          gstRate:
+            (it.taxPreference && it.taxPreference !== 'TAXABLE')
+              ? 0
+              : (it.gstRate != null ? it.gstRate : 18),
         }))
       );
     } else {
@@ -288,13 +300,15 @@ export default function InvoicesPage() {
     const selected = availableItems.find((it) => it._id === itemId);
     const updated = [...lineItems];
     if (selected) {
+      const pref = selected.taxPreference || 'TAXABLE';
       updated[index] = {
         ...updated[index],
         itemId: selected._id,
         name: selected.name,
         hsnSac: selected.hsnSac || '',
         rate: selected.sellingPrice || 0,
-        gstRate: selected.gstRate !== undefined ? selected.gstRate : 18,
+        taxPreference: pref,
+        gstRate: pref === 'TAXABLE' ? (selected.gstRate !== undefined ? selected.gstRate : 18) : 0,
         unit: selected.unit || 'PCS',
       };
     } else {
@@ -305,7 +319,10 @@ export default function InvoicesPage() {
 
   const updateLineItem = (index, field, value) => {
     const updated = [...lineItems];
-    updated[index][field] = value;
+    updated[index] = { ...updated[index], [field]: value };
+    if (field === 'taxPreference' && value !== 'TAXABLE') {
+      updated[index].gstRate = 0;
+    }
     setLineItems(updated);
   };
 
@@ -328,7 +345,8 @@ export default function InvoicesPage() {
       const rate = Math.max(0, Number(item.rate) || 0);
       const discount = Math.max(0, Number(item.discount) || 0);
       const taxable = Math.max(0, qty * rate - discount);
-      const gstRate = Math.max(0, Number(item.gstRate) || 0);
+      const taxPreference = item.taxPreference || 'TAXABLE';
+      const gstRate = taxPreference === 'TAXABLE' ? Math.max(0, Number(item.gstRate) || 0) : 0;
 
       let cgst = 0;
       let sgst = 0;
@@ -346,6 +364,8 @@ export default function InvoicesPage() {
 
       return {
         ...item,
+        taxPreference,
+        gstRate,
         taxableAmount: taxable,
         cgstAmount: cgst,
         sgstAmount: sgst,
@@ -414,6 +434,10 @@ export default function InvoicesPage() {
     setSaving(true);
     setError(null);
 
+    const cleanEcomTable = ecomReportingTable || '';
+    const cleanEtin = ecomOperatorGstin.trim().toUpperCase();
+    const cleanStin = ecomSupplierGstin.trim().toUpperCase();
+
     const payload = {
       invoiceNumber: invoiceNumber.trim() || undefined,
       invoiceDate,
@@ -422,6 +446,11 @@ export default function InvoicesPage() {
       customerName: customerName.trim(),
       customerGstin: customerGstin.trim().toUpperCase(),
       placeOfSupply: placeOfSupply || sellerState,
+      isEcommerce: Boolean(cleanEcomTable),
+      ecomReportingTable: cleanEcomTable,
+      ecomOperatorGstin:
+        cleanEcomTable === 'SUPECOM_52' || cleanEcomTable === 'SUPECOM_95' ? cleanEtin : '',
+      ecomSupplierGstin: cleanEcomTable === 'ECOM_95' ? cleanStin : '',
       lineItems: invoiceCalculations.computedItems,
       status,
       notes,
@@ -462,6 +491,20 @@ export default function InvoicesPage() {
       setError(err);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleConfirmDeleteAll = async () => {
+    setIsDeletingAll(true);
+    try {
+      await deleteAllInvoices();
+      setShowDeleteAllModal(false);
+      setViewingInvoice(null);
+      fetchInvoices(searchQuery, statusFilter);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setIsDeletingAll(false);
     }
   };
 
@@ -656,7 +699,6 @@ export default function InvoicesPage() {
       : buyerDisplayGstin.length >= 2
         ? buyerDisplayGstin.slice(0, 2)
         : sellerDisplayStateCode;
-  const buyerDisplayStateName = getStateName(buyerDisplayStateCode);
   const posDisplayName = getStateName(viewingInvoice?.placeOfSupply || buyerDisplayStateCode);
 
   const buyerAddressDisplay = [
@@ -821,6 +863,46 @@ export default function InvoicesPage() {
                   onChange={(e) => setDueDate(e.target.value)}
                   disabled={saving}
                 />
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      E-Commerce / Table 14 &amp; 15 (Optional)
+                    </label>
+                    <select
+                      className="w-full text-xs rounded-lg border border-slate-200 px-2.5 py-2 bg-white text-slate-700 focus:border-indigo-600 focus:outline-hidden"
+                      value={ecomReportingTable}
+                      onChange={(e) => setEcomReportingTable(e.target.value)}
+                      disabled={saving}
+                    >
+                      <option value="">Regular Supply (Not E-Commerce)</option>
+                      <option value="SUPECOM_52">Table 14(a): Via E-Com Operator (TCS Sec 52)</option>
+                      <option value="SUPECOM_95">Table 14(b): Via E-Com Operator (u/s 9(5))</option>
+                      <option value="ECOM_95">Table 15: E-Com Operator Supply (u/s 9(5))</option>
+                    </select>
+                  </div>
+                  {(ecomReportingTable === 'SUPECOM_52' || ecomReportingTable === 'SUPECOM_95') && (
+                    <Input
+                      label="E-Com Operator GSTIN / TCS ID (ETIN) *"
+                      value={ecomOperatorGstin}
+                      onChange={(e) => setEcomOperatorGstin(e.target.value.toUpperCase())}
+                      placeholder="15-char Operator GSTIN / ETIN"
+                      maxLength={15}
+                      className="font-mono uppercase"
+                      disabled={saving}
+                    />
+                  )}
+                  {ecomReportingTable === 'ECOM_95' && (
+                    <Input
+                      label="Actual Supplier GSTIN (Blank if URP)"
+                      value={ecomSupplierGstin}
+                      onChange={(e) => setEcomSupplierGstin(e.target.value.toUpperCase())}
+                      placeholder="15-char Supplier GSTIN (optional)"
+                      maxLength={15}
+                      className="font-mono uppercase"
+                      disabled={saving}
+                    />
+                  )}
+                </div>
               </Card>
             </div>
 
@@ -855,6 +937,7 @@ export default function InvoicesPage() {
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider w-20">Qty</th>
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider w-24">Rate (₹)</th>
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider w-20">Disc (₹)</th>
+                      <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider w-24">Tax Pref</th>
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider w-20">GST %</th>
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-right w-28">Amount (₹)</th>
                       <th className="py-2.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-center w-12">✕</th>
@@ -950,10 +1033,30 @@ export default function InvoicesPage() {
                         </td>
                         <td className="py-2 px-3">
                           <select
-                            className="w-full text-xs rounded border border-slate-200 p-1 bg-white font-mono"
-                            value={item.gstRate}
-                            onChange={(e) => updateLineItem(idx, 'gstRate', Number(e.target.value))}
+                            className="w-full text-xs rounded border border-slate-200 p-1 bg-white"
+                            value={item.taxPreference || 'TAXABLE'}
+                            onChange={(e) => updateLineItem(idx, 'taxPreference', e.target.value)}
                             disabled={saving}
+                          >
+                            <option value="TAXABLE">Taxable</option>
+                            <option value="NIL">Nil Rated</option>
+                            <option value="EXEMPT">Exempted</option>
+                            <option value="NON_GST">Non-GST</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-3">
+                          <select
+                            className="w-full text-xs rounded border border-slate-200 p-1 bg-white font-mono"
+                            value={
+                              item.taxPreference && item.taxPreference !== 'TAXABLE'
+                                ? 0
+                                : item.gstRate
+                            }
+                            onChange={(e) => updateLineItem(idx, 'gstRate', Number(e.target.value))}
+                            disabled={
+                              saving ||
+                              (Boolean(item.taxPreference) && item.taxPreference !== 'TAXABLE')
+                            }
                           >
                             <option value={0}>0%</option>
                             <option value={5}>5%</option>
@@ -1091,14 +1194,26 @@ export default function InvoicesPage() {
           <PageHeader
             title="Sales Invoices"
             actions={
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={handleOpenCreate}
-                leftIcon={<Plus className="w-3.5 h-3.5" />}
-              >
-                New Invoice
-              </Button>
+              <div className="flex items-center gap-2">
+                {invoices.length > 0 && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setShowDeleteAllModal(true)}
+                    leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+                  >
+                    Delete All Invoices
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleOpenCreate}
+                  leftIcon={<Plus className="w-3.5 h-3.5" />}
+                >
+                  New Invoice
+                </Button>
+              </div>
             }
           />
 
@@ -1189,7 +1304,7 @@ export default function InvoicesPage() {
               </div>
 
               <div className="text-xs text-slate-500 font-medium">
-                Total <strong className="font-mono text-slate-700">{invoices.length}</strong> invoices
+                Total <strong className="font-mono text-slate-700">{totalCount || invoices.length}</strong> invoices
               </div>
             </div>
           </Card>
@@ -1714,6 +1829,19 @@ export default function InvoicesPage() {
         isLoading={isDeleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTargetId(null)}
+      />
+
+      {/* Delete All Invoices Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={showDeleteAllModal}
+        title="Delete All Invoices"
+        message={`Are you sure you want to delete all ${invoices.length} invoices in this client workspace? This action cannot be undone and will permanently remove all local invoices from your sales ledger and GSTR-1 calculation.`}
+        confirmLabel="Delete All Invoices"
+        cancelLabel="Cancel"
+        isDestructive={true}
+        isLoading={isDeletingAll}
+        onConfirm={handleConfirmDeleteAll}
+        onCancel={() => setShowDeleteAllModal(false)}
       />
     </div>
   );

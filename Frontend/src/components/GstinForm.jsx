@@ -3,7 +3,7 @@ import { searchGstin, requestOtp } from '../api/auth.api';
 import { isValidGstin } from '../utils/validators';
 import ConsentBox from './ConsentBox';
 import ErrorMessage from './ErrorMessage';
-import { Building2, ArrowRight, CheckCircle2, ShieldCheck, Loader2 } from 'lucide-react';
+import { Building2, ArrowRight, Loader2 } from 'lucide-react';
 import Button from './ui/Button';
 
 export default function GstinForm({ initialGstin = '', onOtpSent }) {

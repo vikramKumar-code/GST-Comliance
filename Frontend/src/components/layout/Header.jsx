@@ -10,8 +10,6 @@ import {
   ShoppingCart,
   LogOut,
   Settings,
-  ShieldCheck,
-  User,
   Crown
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
