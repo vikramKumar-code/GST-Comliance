@@ -1,6 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  ShieldAlert,
   Building2,
   Users,
   CreditCard,
@@ -11,25 +10,20 @@ import {
   RefreshCw,
   ExternalLink,
   Sparkles,
-  DollarSign,
   TrendingUp,
   FileText,
   Lock,
   Unlock,
   Sliders,
-  ChevronRight,
   Layers,
   Crown,
   Activity,
-  Clock,
-  Radio,
   FileCheck,
   Landmark,
   ArrowDownToLine,
   Receipt,
   Wallet,
   Banknote,
-  ArrowUpRight,
   Eye,
   Copy,
   Check
@@ -50,7 +44,7 @@ import {
 import Button from '../components/ui/Button';
 
 export default function SuperAdminPage() {
-  const { user, switchActiveWorkspace, checkAuth } = useAuth();
+  const { switchActiveWorkspace, checkAuth } = useAuth();
   const [activeTab, setActiveTab] = useState('financials'); // 'financials' | 'workspaces' | 'users' | 'plans' | 'activities'
   const [metrics, setMetrics] = useState(null);
   const [loadingMetrics, setLoadingMetrics] = useState(true);
@@ -103,7 +97,9 @@ export default function SuperAdminPage() {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  const loadMetrics = async () => {
+  const usersLoadedRef = useRef(false);
+
+  const loadMetrics = useCallback(async () => {
     setLoadingMetrics(true);
     setApiError(null);
     try {
@@ -117,16 +113,11 @@ export default function SuperAdminPage() {
     } finally {
       setLoadingMetrics(false);
     }
-  };
+  }, []);
 
-  const loadWorkspaces = async () => {
+  const fetchWorkspacesWithParams = useCallback(async (params = {}) => {
     setLoadingWorkspaces(true);
     try {
-      const params = {};
-      if (filterStatus !== 'ALL') params.status = filterStatus;
-      if (filterPlan !== 'ALL') params.plan = filterPlan;
-      if (searchWorkspace.trim()) params.search = searchWorkspace.trim();
-
       const res = await getAdminWorkspaces(params);
       if (res?.workspaces) {
         setWorkspaces(res.workspaces);
@@ -137,15 +128,22 @@ export default function SuperAdminPage() {
     } finally {
       setLoadingWorkspaces(false);
     }
+  }, []);
+
+  const loadWorkspaces = () => {
+    const params = {};
+    if (filterStatus !== 'ALL') params.status = filterStatus;
+    if (filterPlan !== 'ALL') params.plan = filterPlan;
+    if (searchWorkspace.trim()) params.search = searchWorkspace.trim();
+    return fetchWorkspacesWithParams(params);
   };
 
-  const loadUsers = async () => {
+  const fetchUsersWithParams = useCallback(async (params = {}) => {
     setLoadingUsers(true);
     try {
-      const params = {};
-      if (searchUser.trim()) params.search = searchUser.trim();
       const res = await getAdminUsers(params);
       if (res?.users) {
+        usersLoadedRef.current = true;
         setUsersList(res.users);
       }
     } catch (err) {
@@ -153,14 +151,17 @@ export default function SuperAdminPage() {
     } finally {
       setLoadingUsers(false);
     }
+  }, []);
+
+  const loadUsers = () => {
+    const params = {};
+    if (searchUser.trim()) params.search = searchUser.trim();
+    return fetchUsersWithParams(params);
   };
 
-  const loadActivities = async () => {
+  const fetchActivitiesWithParams = useCallback(async (params = {}) => {
     setLoadingActivities(true);
     try {
-      const params = {};
-      if (searchActivity.trim()) params.search = searchActivity.trim();
-      if (filterActivityAction !== 'ALL') params.action = filterActivityAction;
       const res = await getAdminActivities(params);
       if (res?.activities) {
         setActivities(res.activities);
@@ -170,15 +171,18 @@ export default function SuperAdminPage() {
     } finally {
       setLoadingActivities(false);
     }
+  }, []);
+
+  const loadActivities = () => {
+    const params = {};
+    if (searchActivity.trim()) params.search = searchActivity.trim();
+    if (filterActivityAction !== 'ALL') params.action = filterActivityAction;
+    return fetchActivitiesWithParams(params);
   };
 
-  const loadFinancials = async () => {
+  const fetchFinancialsWithParams = useCallback(async (params = {}) => {
     setLoadingFinancials(true);
     try {
-      const params = {};
-      if (searchPayment.trim()) params.search = searchPayment.trim();
-      if (filterPaymentPlan !== 'ALL') params.plan = filterPaymentPlan;
-      if (filterPaymentStatus !== 'ALL') params.status = filterPaymentStatus;
       const res = await getAdminFinancials(params);
       if (res?.success) {
         setFinancials(res);
@@ -188,6 +192,14 @@ export default function SuperAdminPage() {
     } finally {
       setLoadingFinancials(false);
     }
+  }, []);
+
+  const loadFinancials = () => {
+    const params = {};
+    if (searchPayment.trim()) params.search = searchPayment.trim();
+    if (filterPaymentPlan !== 'ALL') params.plan = filterPaymentPlan;
+    if (filterPaymentStatus !== 'ALL') params.status = filterPaymentStatus;
+    return fetchFinancialsWithParams(params);
   };
 
   const handleCopy = (text, label) => {
@@ -225,19 +237,33 @@ export default function SuperAdminPage() {
   };
 
   useEffect(() => {
-    loadMetrics();
-    loadWorkspaces();
-  }, []);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      loadMetrics();
+      fetchWorkspacesWithParams({});
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadMetrics, fetchWorkspacesWithParams]);
 
   useEffect(() => {
-    if (activeTab === 'financials') {
-      loadFinancials();
-    } else if (activeTab === 'users' && usersList.length === 0) {
-      loadUsers();
-    } else if (activeTab === 'activities') {
-      loadActivities();
-    }
-  }, [activeTab]);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (activeTab === 'financials') {
+        fetchFinancialsWithParams({});
+      } else if (activeTab === 'users' && !usersLoadedRef.current) {
+        fetchUsersWithParams({});
+      } else if (activeTab === 'activities') {
+        fetchActivitiesWithParams({});
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, fetchFinancialsWithParams, fetchUsersWithParams, fetchActivitiesWithParams]);
 
   const handleToggleWorkspaceStatus = async (ws) => {
     const newStatus = ws.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';

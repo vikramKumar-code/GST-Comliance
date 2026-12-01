@@ -12,20 +12,51 @@ try {
 const RAZORPAY_FEE_RATE = parseFloat(process.env.RAZORPAY_FEE_RATE) || 0.02; // 2%
 const GST_ON_FEE_RATE = parseFloat(process.env.GST_ON_FEE_RATE) || 0.18; // 18%
 
-const keyId = process.env.RAZORPAY_KEY_ID || 'rzp_test_candidtax_demo';
-const keySecret = process.env.RAZORPAY_KEY_SECRET || 'demo_secret_key_candidtax_2026';
-const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+const keyIdFallback = process.env.RAZORPAY_KEY_ID || 'rzp_test_candidtax_demo';
+const DEMO_KEY_SECRETS = new Set(['', 'your_secret_key_here', 'demo_secret_key_candidtax_2026']);
 
+function getRuntimeCredentials() {
+  const currentKeyId = process.env.RAZORPAY_KEY_ID || keyIdFallback;
+  const currentKeySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  const currentWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  const hasValidSecret = Boolean(
+    currentKeySecret && !DEMO_KEY_SECRETS.has(String(currentKeySecret).trim())
+  );
+  const hasValidWebhookSecret = Boolean(
+    currentWebhookSecret && !DEMO_KEY_SECRETS.has(String(currentWebhookSecret).trim())
+  );
+  return {
+    currentKeyId,
+    currentKeySecret,
+    currentWebhookSecret,
+    hasValidSecret,
+    hasValidWebhookSecret
+  };
+}
+
+let cachedClientCredsKey = '';
 let razorpayClient = null;
-if (Razorpay && keyId && !keyId.includes('xxxx') && keySecret && keySecret !== 'your_secret_key_here') {
+
+function getRazorpayClient() {
+  const { currentKeyId, currentKeySecret, hasValidSecret } = getRuntimeCredentials();
+  if (!Razorpay || !currentKeyId || currentKeyId.includes('xxxx') || !hasValidSecret) {
+    return null;
+  }
+  const credsKey = `${currentKeyId}:${currentKeySecret}`;
+  if (razorpayClient && cachedClientCredsKey === credsKey) {
+    return razorpayClient;
+  }
   try {
     razorpayClient = new Razorpay({
-      key_id: keyId,
-      key_secret: keySecret
+      key_id: currentKeyId,
+      key_secret: currentKeySecret
     });
+    cachedClientCredsKey = credsKey;
     logger.info('[Razorpay] Client initialized successfully');
+    return razorpayClient;
   } catch (err) {
     logger.warn('[Razorpay] Client initialization failed:', { error: err.message });
+    return null;
   }
 }
 
@@ -47,11 +78,13 @@ async function createRazorpayOrder({ amount, currency = 'INR', receipt, notes = 
   }
 
   const amountInPaise = Math.round(amount * 100);
+  const { currentKeyId } = getRuntimeCredentials();
+  const activeClient = getRazorpayClient();
 
   // If live/test client is available, use official Razorpay API
-  if (razorpayClient) {
+  if (activeClient) {
     try {
-      const order = await razorpayClient.orders.create({
+      const order = await activeClient.orders.create({
         amount: amountInPaise,
         currency,
         receipt: receipt || `rcpt_${Date.now()}`,
@@ -64,7 +97,7 @@ async function createRazorpayOrder({ amount, currency = 'INR', receipt, notes = 
         orderId: order.id,
         amount: order.amount / 100,
         currency: order.currency,
-        key: keyId,
+        key: currentKeyId,
         isLive: true
       };
     } catch (err) {
@@ -91,7 +124,7 @@ async function createRazorpayOrder({ amount, currency = 'INR', receipt, notes = 
     orderId,
     amount,
     currency,
-    key: keyId,
+    key: currentKeyId,
     isLive: false
   };
 }
@@ -109,9 +142,8 @@ function verifyPaymentSignature({ orderId, paymentId, signature }) {
     return false;
   }
 
-  // ✅ FIX 1: Strict signature verification in all environments
   const isProduction = process.env.NODE_ENV === 'production';
-  const hasValidSecret = keySecret && keySecret !== 'your_secret_key_here' && keySecret !== 'demo_secret_key_candidtax_2026';
+  const { currentKeySecret, hasValidSecret } = getRuntimeCredentials();
 
   if (isProduction && !hasValidSecret) {
     logger.error('[Razorpay] CRITICAL: Production environment without valid secret key');
@@ -125,7 +157,7 @@ function verifyPaymentSignature({ orderId, paymentId, signature }) {
     }
 
     const expectedSignature = crypto
-      .createHmac('sha256', keySecret)
+      .createHmac('sha256', currentKeySecret)
       .update(`${orderId}|${paymentId}`)
       .digest('hex');
 
@@ -153,11 +185,12 @@ function verifyPaymentSignature({ orderId, paymentId, signature }) {
 
 /**
  * Verify Razorpay webhook signature (server-to-server notifications)
- * @param {string} webhookBody - Raw request body as string
+ * @param {string|Buffer} webhookBody - Raw request body
  * @param {string} webhookSignature - X-Razorpay-Signature header value
  */
 function verifyWebhookSignature(webhookBody, webhookSignature) {
-  if (!webhookSecret) {
+  const { currentWebhookSecret, hasValidWebhookSecret } = getRuntimeCredentials();
+  if (!hasValidWebhookSecret) {
     logger.warn('[Razorpay] Webhook secret not configured');
     return false;
   }
@@ -168,11 +201,11 @@ function verifyWebhookSignature(webhookBody, webhookSignature) {
   }
 
   const expectedSignature = crypto
-    .createHmac('sha256', webhookSecret)
+    .createHmac('sha256', currentWebhookSecret)
     .update(webhookBody)
     .digest('hex');
 
-  const sigBuffer = Buffer.from(webhookSignature);
+  const sigBuffer = Buffer.from(String(webhookSignature));
   const expectedBuffer = Buffer.from(expectedSignature);
 
   if (sigBuffer.length !== expectedBuffer.length) {
@@ -260,5 +293,6 @@ module.exports = {
   verifyWebhookSignature, // ✅ FIX 2: Added webhook verification
   calculateSettlement,
   calculateRefund, // ✅ Added refund calculation
-  getRazorpayKey: () => keyId
+  getRuntimeCredentials,
+  getRazorpayKey: () => getRuntimeCredentials().currentKeyId
 };

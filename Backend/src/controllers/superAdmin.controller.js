@@ -7,12 +7,7 @@ const Session = require('../models/Session'); // ✅ Added for Impersonation
 const Payment = require('../models/Payment');
 const BankSettlement = require('../models/BankSettlement');
 const ApiError = require('../utils/apiError');
-
-// ✅ FIX 3: Aligned with PLANS_CATALOG in subscription.controller.js
-const PLAN_PRICES = {
-  PRO: { monthly: 999, yearly: 9999 },
-  ENTERPRISE: { monthly: 2999, yearly: 29999 }
-};
+const { PLAN_PRICES, getWorkspaceLimitsForPlan } = require('../config/plans');
 
 /**
  * GET /api/admin/metrics
@@ -151,10 +146,9 @@ exports.updateWorkspaceSubscription = async (req, res, next) => {
     if (!workspace) throw ApiError.notFound('Workspace not found.');
 
     if (plan && ['FREE', 'PRO', 'ENTERPRISE'].includes(plan.toUpperCase())) {
-      workspace.subscription.plan = plan.toUpperCase();
-      if (plan.toUpperCase() === 'FREE') workspace.limits = { maxClients: 1, maxInvoicesPerMonth: 50 };
-      else if (plan.toUpperCase() === 'PRO') workspace.limits = { maxClients: 10, maxInvoicesPerMonth: 1000 };
-      else if (plan.toUpperCase() === 'ENTERPRISE') workspace.limits = { maxClients: 999999, maxInvoicesPerMonth: 999999 };
+      const normalizedPlan = plan.toUpperCase();
+      workspace.subscription.plan = normalizedPlan;
+      workspace.limits = getWorkspaceLimitsForPlan(normalizedPlan);
     }
 
     if (status && ['ACTIVE', 'TRIAL', 'EXPIRED', 'CANCELLED'].includes(status.toUpperCase())) {

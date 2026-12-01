@@ -38,7 +38,13 @@ export default function PricingPage() {
   }, []);
 
   useEffect(() => {
-    loadPlans();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) loadPlans();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadPlans]);
 
   const handleOpenCheckout = (plan) => {
@@ -74,8 +80,8 @@ export default function PricingPage() {
       const orderId = order?.orderId;
       const key = order?.key;
 
-      // If official Razorpay is requested and available
-      if (!forceSandbox && key && !key.includes('xxxx') && typeof window !== 'undefined') {
+      // If official live Razorpay order was created and checkout script is requested
+      if (!forceSandbox && order?.isLive && key && !key.includes('xxxx') && typeof window !== 'undefined') {
         const loaded = await loadRazorpayScript();
         if (loaded && window.Razorpay) {
           const options = {
@@ -419,38 +425,31 @@ export default function PricingPage() {
                     <span className="fw-semibold text-dark">{selectedPlan.name}</span>
                     <span className="badge bg-primary font-monospace">{billingCycle}</span>
                   </div>
-                  <div className="d-flex justify-content-between align-items-center text-muted small">
-                    <span>Base Amount:</span>
-                    <span>
-                      ₹
-                      {(billingCycle === 'YEARLY'
-                        ? selectedPlan.yearlyPrice
-                        : selectedPlan.monthlyPrice
-                      ).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <div className="d-flex justify-content-between align-items-center text-muted small mt-1">
-                    <span>GST (18% ITC Eligible):</span>
-                    <span>
-                      ₹
-                      {Math.round(
-                        (billingCycle === 'YEARLY'
-                          ? selectedPlan.yearlyPrice
-                          : selectedPlan.monthlyPrice) * 0.18
-                      ).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <div className="d-flex justify-content-between align-items-center fw-bold text-dark border-top pt-2 mt-2">
-                    <span>Total Amount:</span>
-                    <span className="fs-5 text-success">
-                      ₹
-                      {Math.round(
-                        (billingCycle === 'YEARLY'
-                          ? selectedPlan.yearlyPrice
-                          : selectedPlan.monthlyPrice) * 1.18
-                      ).toLocaleString('en-IN')}
-                    </span>
-                  </div>
+                  {(() => {
+                    const grossTotal = billingCycle === 'YEARLY'
+                      ? selectedPlan.yearlyPrice
+                      : selectedPlan.monthlyPrice;
+                    const taxableBase = Math.round(grossTotal / 1.18);
+                    const gstIncluded = Math.max(0, grossTotal - taxableBase);
+                    return (
+                      <>
+                        <div className="d-flex justify-content-between align-items-center text-muted small">
+                          <span>Taxable Value (Excl. GST):</span>
+                          <span>₹{taxableBase.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="d-flex justify-content-between align-items-center text-muted small mt-1">
+                          <span>Included GST (18% ITC Eligible):</span>
+                          <span>₹{gstIncluded.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="d-flex justify-content-between align-items-center fw-bold text-dark border-top pt-2 mt-2">
+                          <span>Total Payable (Incl. GST):</span>
+                          <span className="fs-5 text-success">
+                            ₹{grossTotal.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Payment Method Selector */}

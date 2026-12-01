@@ -5,87 +5,233 @@ const Payment = require('../models/Payment');
 const BankSettlement = require('../models/BankSettlement');
 const AuditLog = require('../models/AuditLog');
 const ApiError = require('../utils/apiError');
+const logger = require('../utils/logger');
 const { resolveWorkspaceId } = require('../utils/workspaceHelper');
 const {
+  PLANS_CATALOG,
+  getPlanById,
+  getPlanPrice,
+  getWorkspaceLimitsForPlan
+} = require('../config/plans');
+const {
   createRazorpayOrder,
+  verifyPaymentSignature,
+  verifyWebhookSignature,
   calculateSettlement,
+  getRuntimeCredentials,
   getRazorpayKey
 } = require('../utils/razorpay');
 
-// ✅ FIX 3: Bank details from ENV (Fallback to HDFC for local dev)
 const COMPANY_BANK_NAME = process.env.COMPANY_BANK_NAME || 'HDFC Bank Ltd';
 const COMPANY_BANK_ACCOUNT_MASKED = process.env.COMPANY_BANK_ACCOUNT_MASKED || 'Current A/C Ending in **8492';
 
-const PLANS_CATALOG = [
-  {
-    id: 'FREE',
-    name: 'Starter Trial',
-    badge: '14-Day Trial',
-    monthlyPrice: 0,
-    yearlyPrice: 0,
-    description: 'Perfect for small retailers and evaluating GST compliance workflows.',
-    features: [
-      '1 GSTIN / Workspace',
-      'Up to 20 Invoices per month',
-      'GSTR-1, 2B, and 3B Previews',
-      'Basic Sales & Purchase Registers',
-      'Community Support'
-    ],
-    limits: {
-      invoicesPerMonth: 20,
-      gstinsAllowed: 1,
-      livePortalUpload: false,
-      einvoiceAllowed: false
-    }
-  },
-  {
-    id: 'PRO',
-    name: 'Professional Compliance',
-    badge: 'Most Popular',
-    popular: true,
-    monthlyPrice: 999,
-    yearlyPrice: 9999,
-    description: 'Ideal for growing businesses requiring live portal filing & e-invoicing.',
-    features: [
-      'Up to 3 Linked GSTINs',
-      'Unlimited Sales Invoices & Bills',
-      'Live GSTR-1 Portal Upload (RETSAVE)',
-      'Automated E-Invoicing & IRN Generation (500/mo)',
-      'GSTR-2B vs Books ITC Matching',
-      'Audit Trail & History Tracking',
-      'Priority Email & Chat Support'
-    ],
-    limits: {
-      invoicesPerMonth: Infinity,
-      gstinsAllowed: 3,
-      livePortalUpload: true,
-      einvoiceAllowed: true
-    }
-  },
-  {
-    id: 'ENTERPRISE',
-    name: 'Enterprise / CA Multi-Org',
-    badge: 'Full Power',
-    monthlyPrice: 2999,
-    yearlyPrice: 29999,
-    description: 'Complete multi-organization suite for CAs, tax practitioners, and enterprises.',
-    features: [
-      'Unlimited GSTINs & Workspaces',
-      'Unlimited Team Members with RBAC',
-      'Bulk Excel & Tally Data Ingestion',
-      'Automated ITC Refund Estimation',
-      'High-throughput E-Invoice & E-Way Bill APIs',
-      'Multi-tenant Group Compliance Reports',
-      'Dedicated CA Account Manager'
-    ],
-    limits: {
-      invoicesPerMonth: Infinity,
-      gstinsAllowed: Infinity,
-      livePortalUpload: true,
-      einvoiceAllowed: true
-    }
+function normalizeBillingCycle(raw) {
+  return String(raw || 'MONTHLY').trim().toUpperCase() === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
+}
+
+function normalizePaymentMethod(raw) {
+  const clean = String(raw || 'UPI').trim().toUpperCase();
+  if (clean === 'NET_BANKING' || clean === 'NB') return 'NETBANKING';
+  return ['UPI', 'CARD', 'NETBANKING', 'WALLET'].includes(clean) ? clean : 'UPI';
+}
+
+/**
+ * Shared idempotent subscription activation & ledger persistence used by both
+ * interactive /verify and asynchronous Razorpay webhook events.
+ */
+async function activateSubscriptionAndRecordPayment({
+  workspaceId,
+  plan,
+  billingCycle,
+  orderId,
+  paymentId,
+  signature = null,
+  paymentMethod = 'UPI',
+  userId = null,
+  userEmail = null,
+  userName = null,
+  ipAddress = '',
+  userAgent = '',
+  source = 'VERIFY_API'
+}) {
+  const existingSuccess = await Payment.findOne({
+    $or: [{ razorpayPaymentId: paymentId }, { gatewayPaymentId: paymentId }],
+    status: 'SUCCESS'
+  }).lean();
+
+  if (existingSuccess) {
+    return {
+      alreadyProcessed: true,
+      subscription: existingSuccess.metadata?.subscriptionSnapshot || null,
+      payment: existingSuccess,
+      settlement: existingSuccess.bankSettlement || null
+    };
   }
-];
+
+  const ws = await Workspace.findById(workspaceId);
+  if (!ws) throw ApiError.notFound('Workspace not found.');
+
+  const daysToAdd = billingCycle === 'YEARLY' ? 365 : 30;
+  const now = new Date();
+  const currentValidUntil = ws.subscription?.validUntil ? new Date(ws.subscription.validUntil) : null;
+  const baseDate = currentValidUntil && currentValidUntil > now && ws.subscription?.plan === plan.id && ws.subscription?.status === 'ACTIVE'
+    ? currentValidUntil
+    : now;
+  const validUntil = new Date(baseDate.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
+  const amount = getPlanPrice(plan.id, billingCycle);
+  const updatedLimits = getWorkspaceLimitsForPlan(plan.id);
+
+  const updatedWs = await Workspace.findByIdAndUpdate(
+    workspaceId,
+    {
+      $set: {
+        'subscription.plan': plan.id,
+        'subscription.status': 'ACTIVE',
+        'subscription.billingCycle': billingCycle,
+        'subscription.validUntil': validUntil,
+        'subscription.paymentId': paymentId,
+        'subscription.orderId': orderId,
+        'subscription.pendingOrder': {
+          orderId: '',
+          planId: '',
+          billingCycle: '',
+          amount: 0,
+          createdAt: null
+        },
+        limits: updatedLimits
+      }
+    },
+    { returnDocument: 'after' }
+  ).lean();
+
+  const userDoc = userId ? await User.findById(userId).lean().catch(() => null) : null;
+  const resolvedEmail = userEmail || userDoc?.email || 'user@candidtax.com';
+  const resolvedName = userName || userDoc?.name || 'Verified Taxpayer';
+
+  const settlement = calculateSettlement(amount);
+  const { hasValidSecret, hasValidWebhookSecret } = getRuntimeCredentials();
+  const awaitRealWebhookSettlement = hasValidSecret && hasValidWebhookSecret;
+  const receiptNumber = `INV-CT-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  let settlementStatus = 'PENDING_SETTLEMENT';
+  let bankSettlementData = {
+    bankAccount: COMPANY_BANK_ACCOUNT_MASKED,
+    grossAmount: settlement.grossAmount,
+    gatewayFee: settlement.gatewayFee,
+    gatewayTax: settlement.tax,
+    netWithdrawnToBank: settlement.netWithdrawnToBank,
+    settledAt: null
+  };
+
+  if (!awaitRealWebhookSettlement) {
+    const settlementId = `setl_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const utr = `UTR_RZP_${Date.now()}`;
+    settlementStatus = 'SETTLED_TO_BANK';
+    bankSettlementData = {
+      settlementId,
+      utr,
+      bankAccount: COMPANY_BANK_ACCOUNT_MASKED,
+      grossAmount: settlement.grossAmount,
+      gatewayFee: settlement.gatewayFee,
+      gatewayTax: settlement.tax,
+      netWithdrawnToBank: settlement.netWithdrawnToBank,
+      settledAt: new Date()
+    };
+
+    await BankSettlement.create({
+      workspaceId: ws._id,
+      settlementId,
+      utr,
+      bankName: COMPANY_BANK_NAME,
+      accountMasked: COMPANY_BANK_ACCOUNT_MASKED,
+      grossAmount: settlement.grossAmount,
+      gatewayFees: settlement.gatewayFee,
+      taxOnFees: settlement.tax,
+      netAmount: settlement.netWithdrawnToBank,
+      status: 'SETTLED',
+      settledAt: new Date(),
+      transactionCount: 1,
+      notes: `Subscription payment for ${plan.name} (${billingCycle}) by ${resolvedName} (${resolvedEmail})`
+    }).catch((err) => logger.warn('[BankSettlement] Log warning:', { error: err.message }));
+  }
+
+  let paymentRecord;
+  try {
+    paymentRecord = await Payment.create({
+      userId: userId || userDoc?._id || ws.ownerUserId || null,
+      userEmail: resolvedEmail,
+      userName: resolvedName,
+      workspaceId: ws._id,
+      workspaceName: ws.name,
+      gstin: ws.gstin || '',
+      planId: plan.id,
+      planName: plan.name,
+      billingCycle,
+      amount,
+      currency: 'INR',
+      gatewayProvider: 'RAZORPAY',
+      gatewayOrderId: orderId,
+      gatewayPaymentId: paymentId,
+      gatewaySignature: signature || null,
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+      razorpaySignature: signature || null,
+      paymentMethod: normalizePaymentMethod(paymentMethod),
+      status: 'SUCCESS',
+      receiptNumber,
+      settlementStatus,
+      bankSettlement: bankSettlementData,
+      metadata: {
+        ipAddress,
+        userAgent,
+        source,
+        subscriptionSnapshot: updatedWs.subscription
+      }
+    });
+  } catch (createErr) {
+    if (createErr?.code === 11000) {
+      const concurrent = await Payment.findOne({
+        $or: [{ razorpayPaymentId: paymentId }, { gatewayPaymentId: paymentId }]
+      }).lean();
+      if (concurrent) {
+        return {
+          alreadyProcessed: true,
+          subscription: concurrent.metadata?.subscriptionSnapshot || updatedWs.subscription,
+          payment: concurrent,
+          settlement: concurrent.bankSettlement || settlement
+        };
+      }
+    }
+    throw createErr;
+  }
+
+  await AuditLog.create({
+    workspaceId: ws._id,
+    userId: userId || null,
+    userName: resolvedName,
+    userEmail: resolvedEmail,
+    gstin: updatedWs?.gstin || 'UNKNOWN',
+    action: 'SUBSCRIPTION_UPGRADED',
+    status: 'SUCCESS',
+    details: `Purchased ${plan.name} (${billingCycle}) for ₹${amount} via ${source}. Receipt: ${receiptNumber}`,
+    metadata: {
+      amount,
+      planId: plan.id,
+      billingCycle,
+      paymentId,
+      orderId,
+      settlementStatus,
+      source
+    }
+  }).catch(() => {});
+
+  return {
+    alreadyProcessed: false,
+    subscription: updatedWs.subscription,
+    payment: paymentRecord,
+    settlement
+  };
+}
 
 exports.getPlans = async (req, res, next) => {
   try {
@@ -135,13 +281,14 @@ exports.createOrder = async (req, res, next) => {
     const workspaceId = await resolveWorkspaceId(req);
     if (!workspaceId) throw ApiError.unauthorized('Workspace context is required.');
 
-    const { planId, billingCycle = 'MONTHLY' } = req.body;
-    const plan = PLANS_CATALOG.find((p) => p.id === planId);
+    const { planId, billingCycle: rawCycle = 'MONTHLY' } = req.body;
+    const plan = getPlanById(planId);
     if (!plan || plan.id === 'FREE') {
       throw ApiError.validationError('Please select a valid paid plan (PRO or ENTERPRISE).');
     }
 
-    const amount = billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
+    const billingCycle = normalizeBillingCycle(rawCycle);
+    const amount = getPlanPrice(plan.id, billingCycle);
     const receipt = `rcpt_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
 
     const rzpOrder = await createRazorpayOrder({
@@ -152,7 +299,16 @@ exports.createOrder = async (req, res, next) => {
     });
 
     await Workspace.findByIdAndUpdate(workspaceId, {
-      $set: { 'subscription.orderId': rzpOrder.orderId }
+      $set: {
+        'subscription.orderId': rzpOrder.orderId,
+        'subscription.pendingOrder': {
+          orderId: rzpOrder.orderId,
+          planId: plan.id,
+          billingCycle,
+          amount,
+          createdAt: new Date()
+        }
+      }
     });
 
     res.status(200).json({
@@ -178,17 +334,28 @@ exports.verifyPayment = async (req, res, next) => {
     const workspaceId = await resolveWorkspaceId(req);
     if (!workspaceId) throw ApiError.unauthorized('Workspace context is required.');
 
-    const { planId, billingCycle = 'MONTHLY', paymentId, orderId, signature, paymentMethod = 'UPI' } = req.body;
-    const plan = PLANS_CATALOG.find((p) => p.id === planId);
+    const {
+      planId,
+      billingCycle: rawCycle = 'MONTHLY',
+      paymentId,
+      orderId,
+      signature,
+      paymentMethod = 'UPI'
+    } = req.body;
+
+    const plan = getPlanById(planId);
     if (!plan || plan.id === 'FREE') throw ApiError.validationError('Invalid plan ID.');
 
     if (!paymentId || !orderId) {
       throw ApiError.validationError('Both paymentId and orderId are required for payment verification.');
     }
 
-    // ✅ FIX 2: Idempotency Check (Prevent duplicate subscription extension on webhook retry)
+    const billingCycle = normalizeBillingCycle(rawCycle);
+
+    // Early idempotency check
     const existingPayment = await Payment.findOne({
-      $or: [{ razorpayPaymentId: paymentId }, { gatewayPaymentId: paymentId }]
+      $or: [{ razorpayPaymentId: paymentId }, { gatewayPaymentId: paymentId }],
+      status: 'SUCCESS'
     }).lean();
 
     if (existingPayment) {
@@ -205,150 +372,231 @@ exports.verifyPayment = async (req, res, next) => {
       });
     }
 
-    const ws = await Workspace.findById(workspaceId);
+    const ws = await Workspace.findById(workspaceId).lean();
     if (!ws) throw ApiError.notFound('Workspace not found.');
 
-    // Signature Verification
-    const secret = process.env.RAZORPAY_KEY_SECRET;
-    if (secret && secret !== 'your_secret_key_here' && secret !== 'demo_secret_key_candidtax_2026') {
-      if (!signature) throw ApiError.validationError('Payment signature is required.');
+    if (ws.subscription?.orderId && ws.subscription.orderId !== orderId) {
+      throw ApiError.validationError('orderId does not match current pending workspace order.');
+    }
 
-      const expectedSignature = crypto
-        .createHmac('sha256', secret)
-        .update(`${orderId}|${paymentId}`)
-        .digest('hex');
-
-      const sigBuffer = Buffer.from(signature);
-      const expectedBuffer = Buffer.from(expectedSignature);
-
-      if (sigBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(sigBuffer, expectedBuffer)) {
-        throw ApiError.validationError('Payment verification failed: invalid signature.');
-      }
-    } else if (process.env.NODE_ENV === 'production') {
-      throw ApiError.serverError('Payment gateway secret is not configured in production.');
-    } else {
-      if (ws.subscription?.orderId && ws.subscription.orderId !== orderId) {
-        throw ApiError.validationError('orderId does not match current pending workspace order.');
+    const pending = ws.subscription?.pendingOrder;
+    if (pending && pending.orderId === orderId) {
+      if (
+        (pending.planId && pending.planId !== plan.id) ||
+        (pending.billingCycle && pending.billingCycle !== billingCycle)
+      ) {
+        throw ApiError.validationError('Plan or billing cycle does not match the created Razorpay order.');
       }
     }
 
-    const daysToAdd = billingCycle === 'YEARLY' ? 365 : 30;
-    const validUntil = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000);
-    const amount = billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
-
-    let updatedLimits = { maxClients: 1, maxInvoicesPerMonth: 50 };
-    if (plan.id === 'PRO') updatedLimits = { maxClients: 10, maxInvoicesPerMonth: 1000 };
-    else if (plan.id === 'ENTERPRISE') updatedLimits = { maxClients: 999999, maxInvoicesPerMonth: 999999 };
-
-    const updatedWs = await Workspace.findByIdAndUpdate(
-      workspaceId,
-      {
-        $set: {
-          'subscription.plan': plan.id,
-          'subscription.status': 'ACTIVE',
-          'subscription.billingCycle': billingCycle,
-          'subscription.validUntil': validUntil,
-          'subscription.paymentId': paymentId,
-          'subscription.orderId': orderId,
-          limits: updatedLimits
-        }
-      },
-      { new: true }
-    ).lean();
-
-    const userDoc = req.userId ? await User.findById(req.userId).lean() : null;
-    const userEmail = userDoc?.email || req.session?.email || 'user@candidtax.com';
-    const userName = userDoc?.name || req.session?.name || 'Verified Taxpayer';
-
-    const settlement = calculateSettlement(amount);
-    const settlementId = `setl_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const utr = `UTR_RZP_${Date.now()}`;
-    const receiptNumber = `INV-CT-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    // Create Payment Ledger Entry (Aligned with updated Payment.js model)
-    const paymentRecord = await Payment.create({
-      userId: req.userId || userDoc?._id || ws.ownerUserId || ws.createdById || null,
-      userEmail,
-      userName,
-      workspaceId: ws._id,
-      workspaceName: ws.name,
-      gstin: ws.gstin || '',
-      planId: plan.id,
-      planName: plan.name,
-      billingCycle,
-      amount,
-      currency: 'INR',
-      gatewayProvider: 'RAZORPAY',
-      gatewayOrderId: orderId,
-      gatewayPaymentId: paymentId,
-      gatewaySignature: signature || null,
-      razorpayOrderId: orderId, // Legacy support
-      razorpayPaymentId: paymentId, // Legacy support
-      razorpaySignature: signature || null, // Legacy support
-      paymentMethod: ['UPI', 'CARD', 'NETBANKING', 'WALLET'].includes(paymentMethod) ? paymentMethod : 'UPI',
-      status: 'SUCCESS',
-      receiptNumber,
-      settlementStatus: 'SETTLED_TO_BANK',
-      bankSettlement: {
-        settlementId,
-        utr,
-        bankAccount: COMPANY_BANK_ACCOUNT_MASKED, // ✅ FIX 3
-        grossAmount: settlement.grossAmount,
-        gatewayFee: settlement.gatewayFee,
-        gatewayTax: settlement.tax,
-        netWithdrawnToBank: settlement.netWithdrawnToBank,
-        settledAt: new Date()
-      },
-      metadata: {
-        ipAddress: req.ip || '',
-        userAgent: req.headers?.['user-agent'] || '',
-        subscriptionSnapshot: updatedWs.subscription // For idempotency response
+    // Cryptographic signature verification reusing utils/razorpay.js
+    const { hasValidSecret } = getRuntimeCredentials();
+    if (hasValidSecret || process.env.NODE_ENV === 'production') {
+      if (!hasValidSecret && process.env.NODE_ENV === 'production') {
+        throw ApiError.serverError('Payment gateway secret is not configured in production.');
       }
+      if (!signature) {
+        throw ApiError.validationError('Payment signature is required.');
+      }
+      const sigOk = verifyPaymentSignature({ orderId, paymentId, signature });
+      if (!sigOk) {
+        throw ApiError.validationError('Payment verification failed: invalid signature.');
+      }
+    }
+
+    const result = await activateSubscriptionAndRecordPayment({
+      workspaceId,
+      plan,
+      billingCycle,
+      orderId,
+      paymentId,
+      signature,
+      paymentMethod,
+      userId: req.userId || null,
+      userEmail: req.session?.email || null,
+      userName: req.session?.name || null,
+      ipAddress: req.ip || '',
+      userAgent: req.headers?.['user-agent'] || '',
+      source: 'VERIFY_API'
     });
 
-    // ✅ FIX 1: Added workspaceId to BankSettlement
-    await BankSettlement.create({
-      workspaceId: ws._id, // ✅ CRITICAL FIX
-      settlementId,
-      utr,
-      bankName: COMPANY_BANK_NAME, // ✅ FIX 3
-      accountMasked: COMPANY_BANK_ACCOUNT_MASKED, // ✅ FIX 3
-      grossAmount: settlement.grossAmount,
-      gatewayFees: settlement.gatewayFee,
-      taxOnFees: settlement.tax,
-      netAmount: settlement.netWithdrawnToBank,
-      status: 'SETTLED',
-      settledAt: new Date(),
-      transactionCount: 1,
-      notes: `Subscription payment for ${plan.name} (${billingCycle}) by ${userName} (${userEmail})`
-    }).catch((err) => console.warn('[BankSettlement] Log warning:', err.message));
+    if (result.alreadyProcessed) {
+      return res.status(200).json({
+        success: true,
+        message: 'Payment already verified and processed previously.',
+        subscription: result.subscription,
+        payment: {
+          receiptNumber: result.payment.receiptNumber,
+          amount: result.payment.amount,
+          paymentId: result.payment.razorpayPaymentId || result.payment.gatewayPaymentId,
+          status: result.payment.status
+        }
+      });
+    }
 
-    await AuditLog.create({
-      workspaceId,
-      userId: req.userId || null,
-      userName,
-      userEmail,
-      gstin: updatedWs?.gstin || 'UNKNOWN',
-      action: 'SUBSCRIPTION_UPGRADED',
-      status: 'SUCCESS',
-      details: `Purchased ${plan.name} (${billingCycle}) for ₹${amount}. Receipt: ${receiptNumber}`,
-      metadata: { amount, planId: plan.id, paymentId, orderId, utr }
-    }).catch(() => { });
+    const validUntil = new Date(result.subscription.validUntil);
 
     res.status(200).json({
       success: true,
       message: `Successfully upgraded to ${plan.name}! Your subscription is active until ${validUntil.toLocaleDateString('en-IN')}.`,
-      subscription: updatedWs.subscription,
+      subscription: result.subscription,
       payment: {
-        receiptNumber,
-        amount,
+        receiptNumber: result.payment.receiptNumber,
+        amount: result.payment.amount,
         currency: 'INR',
         paymentId,
         status: 'SUCCESS',
-        settledToBank: settlement.netWithdrawnToBank,
-        utr
+        settlementStatus: result.payment.settlementStatus,
+        settledToBank: result.settlement?.netWithdrawnToBank ?? result.payment.bankSettlement?.netWithdrawnToBank ?? null,
+        utr: result.payment.bankSettlement?.utr || null
       }
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.handleWebhook = async (req, res, next) => {
+  try {
+    const signature = req.headers['x-razorpay-signature'];
+    const rawBody = req.rawBody
+      ? req.rawBody
+      : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      throw ApiError.unauthorized('Invalid Razorpay webhook signature.');
+    }
+
+    const eventPayload = req.body || {};
+    const eventName = String(eventPayload.event || '').trim();
+    const paymentEntity = eventPayload.payload?.payment?.entity || null;
+    const orderEntity = eventPayload.payload?.order?.entity || null;
+    const settlementEntity = eventPayload.payload?.settlement?.entity || null;
+    const refundEntity = eventPayload.payload?.refund?.entity || null;
+
+    if (eventName === 'payment.captured' || eventName === 'order.paid') {
+      const entity = paymentEntity || orderEntity;
+      const orderId = paymentEntity?.order_id || orderEntity?.id || '';
+      const paymentId = paymentEntity?.id || '';
+      const notes = paymentEntity?.notes || orderEntity?.notes || {};
+
+      if (orderId && paymentId) {
+        let workspaceId = notes.workspaceId || null;
+        let planId = notes.planId || '';
+        let billingCycle = normalizeBillingCycle(notes.billingCycle);
+
+        if (!workspaceId || !planId) {
+          const matchedWs = await Workspace.findOne({ 'subscription.orderId': orderId }).lean();
+          if (matchedWs) {
+            workspaceId = workspaceId || matchedWs._id;
+            planId = planId || matchedWs.subscription?.pendingOrder?.planId || '';
+            billingCycle = normalizeBillingCycle(
+              notes.billingCycle || matchedWs.subscription?.pendingOrder?.billingCycle
+            );
+          }
+        }
+
+        const plan = getPlanById(planId);
+        if (workspaceId && plan && plan.id !== 'FREE') {
+          await activateSubscriptionAndRecordPayment({
+            workspaceId,
+            plan,
+            billingCycle,
+            orderId,
+            paymentId,
+            paymentMethod: entity?.method || 'UPI',
+            source: `WEBHOOK:${eventName}`
+          });
+        }
+      }
+    } else if (eventName === 'settlement.processed' && settlementEntity?.id) {
+      const settlementId = String(settlementEntity.id);
+      const utr = String(settlementEntity.utr || settlementId);
+      const grossInr = Math.round(((Number(settlementEntity.amount || 0)) / 100) * 100) / 100;
+      const feesInr = Math.round(((Number(settlementEntity.fees || 0)) / 100) * 100) / 100;
+      const taxInr = Math.round(((Number(settlementEntity.tax || 0)) / 100) * 100) / 100;
+      const netInr = Math.max(0, Math.round((grossInr - feesInr - taxInr) * 100) / 100);
+      const settledAt = settlementEntity.settled_at
+        ? new Date(settlementEntity.settled_at * 1000)
+        : new Date();
+
+      const pendingPayments = await Payment.find({
+        gatewayProvider: 'RAZORPAY',
+        status: 'SUCCESS',
+        settlementStatus: 'PENDING_SETTLEMENT'
+      }).limit(50);
+
+      const firstWorkspaceId = pendingPayments[0]?.workspaceId || null;
+      if (firstWorkspaceId) {
+        await BankSettlement.findOneAndUpdate(
+          { settlementId },
+          {
+            $setOnInsert: {
+              workspaceId: firstWorkspaceId,
+              settlementId,
+              utr,
+              bankName: COMPANY_BANK_NAME,
+              accountMasked: COMPANY_BANK_ACCOUNT_MASKED,
+              grossAmount: grossInr || netInr,
+              gatewayFees: feesInr,
+              taxOnFees: taxInr,
+              netAmount: netInr || grossInr,
+              status: 'SETTLED',
+              settledAt,
+              transactionCount: pendingPayments.length || 1,
+              notes: 'Razorpay webhook settlement reconciled',
+              rawResponse: settlementEntity
+            }
+          },
+          { upsert: true, returnDocument: 'after' }
+        ).catch(() => {});
+
+        await Payment.updateMany(
+          { _id: { $in: pendingPayments.map((p) => p._id) } },
+          {
+            $set: {
+              settlementStatus: 'SETTLED_TO_BANK',
+              'bankSettlement.settlementId': settlementId,
+              'bankSettlement.utr': utr,
+              'bankSettlement.settledAt': settledAt
+            }
+          }
+        ).catch(() => {});
+      }
+    } else if (eventName === 'payment.failed' && paymentEntity?.id) {
+      await AuditLog.create({
+        workspaceId: paymentEntity.notes?.workspaceId || null,
+        action: 'SUBSCRIPTION_PAYMENT_FAILED',
+        status: 'FAILED',
+        details: paymentEntity.error_description || 'Razorpay payment failed via webhook.',
+        metadata: {
+          paymentId: paymentEntity.id,
+          orderId: paymentEntity.order_id || null,
+          errorCode: paymentEntity.error_code || null
+        }
+      }).catch(() => {});
+    } else if ((eventName === 'refund.processed' || eventName === 'refund.created') && refundEntity?.payment_id) {
+      await Payment.findOneAndUpdate(
+        {
+          $or: [
+            { gatewayPaymentId: refundEntity.payment_id },
+            { razorpayPaymentId: refundEntity.payment_id }
+          ]
+        },
+        {
+          $set: {
+            status: 'REFUNDED',
+            'refundDetails.isRefunded': true,
+            'refundDetails.refundId': refundEntity.id || '',
+            'refundDetails.refundAmount': Math.round(((Number(refundEntity.amount || 0)) / 100) * 100) / 100,
+            'refundDetails.reason': refundEntity.notes?.reason || 'Razorpay webhook refund',
+            'refundDetails.refundedAt': new Date()
+          }
+        }
+      ).catch(() => {});
+    }
+
+    res.status(200).json({ success: true, received: true, event: eventName });
   } catch (error) {
     next(error);
   }
@@ -362,7 +610,7 @@ exports.cancelSubscription = async (req, res, next) => {
     const updatedWs = await Workspace.findByIdAndUpdate(
       workspaceId,
       { $set: { 'subscription.status': 'CANCELLED' } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
 
     await AuditLog.create({
@@ -371,7 +619,7 @@ exports.cancelSubscription = async (req, res, next) => {
       action: 'SUBSCRIPTION_CANCELLED',
       status: 'SUCCESS',
       details: 'User initiated subscription cancellation. Plan active until period end.'
-    }).catch(() => { });
+    }).catch(() => {});
 
     res.status(200).json({
       success: true,
