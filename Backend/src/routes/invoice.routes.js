@@ -7,6 +7,7 @@ const workspaceRole = require('../middleware/workspaceRole');
 router.use(auth);
 
 router.get('/', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'), invoiceController.listInvoices);
+router.delete('/delete-all', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), invoiceController.deleteAllInvoices);
 router.get('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'), invoiceController.getInvoice);
 router.post('/', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), invoiceController.createInvoice);
 router.put('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), invoiceController.updateInvoice);

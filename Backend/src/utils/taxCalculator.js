@@ -51,15 +51,33 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
   const { isReverseCharge = false } = options;
 
   const quantity = Math.max(0, Number(item.quantity) || 1);
-  const rate = Math.max(0, Number(item.rate) || 0);
+  let rate = Math.max(0, Number(item.rate) || 0);
   const discount = Math.max(0, Number(item.discount) || 0);
+
+  // If rate is missing/0 but taxableAmount is explicitly provided (e.g. from Excel import)
+  if (rate === 0 && (Number(item.taxableAmount) > 0 || Number(item.taxableValue) > 0)) {
+    const directTaxable = Number(item.taxableAmount || item.taxableValue);
+    rate = Math.round(((directTaxable + discount) / quantity) * 10000) / 10000;
+  }
 
   // Taxable value = (Quantity * Rate) - Discount
   // Note: As per Section 15(3), only pre-supply discounts recorded in invoice can be excluded
-  const rawTaxable = Math.max(0, (quantity * rate) - discount);
+  const rawTaxable = (item.taxableAmount !== undefined && Number(item.taxableAmount) > 0 && (Number(item.rate) === 0 || item.rate === undefined))
+    ? Number(item.taxableAmount)
+    : Math.max(0, (quantity * rate) - discount);
   const taxableAmount = Math.round(rawTaxable * 100) / 100;
 
-  const gstRate = Math.max(0, Number(item.gstRate) || 0);
+  const rawTaxPref = String(item.taxPreference || item.taxType || 'TAXABLE')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  const taxPreference = ['NIL', 'EXEMPT', 'NON_GST'].includes(rawTaxPref)
+    ? rawTaxPref
+    : 'TAXABLE';
+
+  const gstRate = taxPreference === 'TAXABLE'
+    ? Math.max(0, Number(item.gstRate) || 0)
+    : 0;
 
   // Optional: Validate GST slab (warn in dev, strict in prod)
   if (gstRate > 0 && !isValidGstSlab(gstRate)) {
@@ -84,16 +102,38 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
   let igstAmount = 0;
 
   // Calculate tax amounts based on supply type
-  if (isIntraState) {
+  if (taxPreference !== 'TAXABLE') {
+    cgstRate = 0;
+    sgstRate = 0;
+    igstRate = 0;
+    cgstAmount = 0;
+    sgstAmount = 0;
+    igstAmount = 0;
+  } else if (isIntraState) {
     // Intra-state: Split GST into CGST + SGST (equal halves)
     cgstRate = Math.round((gstRate / 2) * 100) / 100;
     sgstRate = Math.round((gstRate / 2) * 100) / 100;
-    cgstAmount = Math.round((taxableAmount * (cgstRate / 100)) * 100) / 100;
-    sgstAmount = Math.round((taxableAmount * (sgstRate / 100)) * 100) / 100;
+
+    // Use explicit CGST/SGST if passed from Excel/source, otherwise calculate from rate
+    if (item.cgstAmount !== undefined && item.cgstAmount !== null && item.cgstAmount !== '' && !isNaN(Number(item.cgstAmount))) {
+      cgstAmount = Math.round(Number(item.cgstAmount) * 100) / 100;
+    } else {
+      cgstAmount = Math.round((taxableAmount * (cgstRate / 100)) * 100) / 100;
+    }
+
+    if (item.sgstAmount !== undefined && item.sgstAmount !== null && item.sgstAmount !== '' && !isNaN(Number(item.sgstAmount))) {
+      sgstAmount = Math.round(Number(item.sgstAmount) * 100) / 100;
+    } else {
+      sgstAmount = Math.round((taxableAmount * (sgstRate / 100)) * 100) / 100;
+    }
   } else {
     // Inter-state: Full IGST
     igstRate = gstRate;
-    igstAmount = Math.round((taxableAmount * (igstRate / 100)) * 100) / 100;
+    if (item.igstAmount !== undefined && item.igstAmount !== null && item.igstAmount !== '' && !isNaN(Number(item.igstAmount))) {
+      igstAmount = Math.round(Number(item.igstAmount) * 100) / 100;
+    } else {
+      igstAmount = Math.round((taxableAmount * (igstRate / 100)) * 100) / 100;
+    }
   }
 
   // ✅ NEW: Cess calculation (if applicable)
@@ -105,7 +145,13 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
   }
 
   const totalTax = Math.round((cgstAmount + sgstAmount + igstAmount + cessAmount) * 100) / 100;
-  const totalAmount = Math.round((taxableAmount + totalTax) * 100) / 100;
+  let totalAmount = Math.round((taxableAmount + totalTax) * 100) / 100;
+  if (item.totalAmount !== undefined && item.totalAmount !== null && item.totalAmount !== '' && !isNaN(Number(item.totalAmount))) {
+    const passedTotal = Math.round(Number(item.totalAmount) * 100) / 100;
+    if (Math.abs(passedTotal - totalAmount) <= 1.0) {
+      totalAmount = passedTotal;
+    }
+  }
 
   return {
     itemId: item.itemId || null,
@@ -117,6 +163,7 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
     rate,
     discount,
     taxableAmount,
+    taxPreference,
     gstRate,
     cgstRate,
     sgstRate,

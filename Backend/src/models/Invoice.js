@@ -177,6 +177,28 @@ const invoiceSchema = new mongoose.Schema(
       enum: ['WPAY', 'WOPAY', ''], // With Payment / Without Payment
       default: ''
     },
+    // E-Commerce classification for GSTR-1 Table 14 (SUPECO) & Table 15 (ECOM u/s 9(5))
+    isEcommerce: {
+      type: Boolean,
+      default: false
+    },
+    ecomReportingTable: {
+      type: String,
+      enum: ['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95'],
+      default: ''
+    },
+    ecomOperatorGstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
+    ecomSupplierGstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
     billingAddress: {
       street: { type: String, default: '', trim: true },
       city: { type: String, default: '', trim: true },
