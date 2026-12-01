@@ -789,7 +789,10 @@ router.post(
     restrictBodyKeys([
         'period',
         'username',
-        'idempotencyKey'
+        'idempotencyKey',
+        'payload',
+        'jsonPayload',
+        'jGSTR3B'
     ]),
     requirePeriod(true),
     returnsController.saveGstr3b
@@ -814,6 +817,212 @@ router.post(
     ]),
     requirePeriod(true),
     returnsController.offsetGstr3b
+);
+
+/**
+ * POST /api/returns/gstr3b/rpa-offset
+ * Execute automated Headless RPA for Table 6.1 Post Credit to Ledger
+ */
+router.post(
+    '/gstr3b/rpa-offset',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    saveLimiter,
+    restrictBodyKeys([
+        'period',
+        'cookies',
+        'headless',
+        'username'
+    ]),
+    requirePeriod(true),
+    returnsController.executeGstr3bRpaOffset
+);
+
+/**
+ * GET /api/returns/gstr3b/cash-ledger
+ * Fetch live Cash Ledger & ITC Balance from GSTN/TaxPro
+ */
+router.get(
+    '/gstr3b/cash-ledger',
+    auth,
+    returnsController.getCashLedgerBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/liability-ledger
+ * Read-only TAX ledger diagnostic for one return period.
+ */
+router.get(
+    '/gstr3b/liability-ledger',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getLiabilityLedgerDetails
+);
+
+/**
+ * POST /api/returns/gstr3b/challan
+ * Generate Form GST PMT-06 Challan (CPIN) via GSTN/TaxPro
+ */
+router.post(
+    '/gstr3b/challan',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    returnsController.generateChallan
+);
+
+/**
+ * GET /api/returns/gstr3b/retsum
+ * Fetch GSTR-3B Return Summary / Details from GSTN (RETSUM)
+ */
+router.get(
+    '/gstr3b/retsum',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bRetSum
+);
+
+/**
+ * GET /api/returns/gstr3b/auto-liab
+ * Fetch ITC Liability Auto Calc Details (AUTOLIAB)
+ */
+router.get(
+    '/gstr3b/auto-liab',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bAutoLiab
+);
+
+/**
+ * GET /api/returns/gstr3b/ret-int
+ * Fetch System Calculated interest (RETINT)
+ */
+router.get(
+    '/gstr3b/ret-int',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bRetInt
+);
+
+/**
+ * POST /api/returns/gstr3b/validate-auto
+ * Validate GSTR3B against AutoCalculated data (VALID)
+ */
+router.post(
+    '/gstr3b/validate-auto',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    requirePeriod(true),
+    returnsController.validateGstr3bAutoCalculated
+);
+
+/**
+ * POST /api/returns/gstr3b/recompute-interest
+ * Re-compute interest (CMPINT)
+ */
+router.post(
+    '/gstr3b/recompute-interest',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    requirePeriod(true),
+    returnsController.recomputeGstr3bInterest
+);
+
+/**
+ * GET /api/returns/gstr3b/closing-balance
+ * Get ITC Reversal Balance (CLOSINGBAL)
+ */
+router.get(
+    '/gstr3b/closing-balance',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bClosingBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/itc-reversal-balance (Alias to closing-balance)
+ */
+router.get(
+    '/gstr3b/itc-reversal-balance',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bClosingBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/opening-balance
+ * Get Opening Balance For Credit Reversal and Re-claimed Details (OPENINGBAL)
+ */
+router.get(
+    '/gstr3b/opening-balance',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bOpeningBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/rcm-balance
+ * Get Latest RCM Balance (RCM)
+ */
+router.get(
+    '/gstr3b/rcm-balance',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bLatestRcmBalance
+);
+
+/**
+ * POST /api/returns/gstr3b/save-opening-balance
+ * Save Opening Balance For Credit Reversal and Re-claimed Details (SAVEOB)
+ */
+router.post(
+    '/gstr3b/save-opening-balance',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    attachIdempotencyKey,
+    restrictBodyKeys([
+        'period',
+        'payload',
+        'opnbal',
+        'action',
+        'signType',
+        'st',
+        'signId',
+        'sid',
+        'sign',
+        'username',
+        'idempotencyKey'
+    ]),
+    requirePeriod(true),
+    returnsController.saveGstr3bOpeningBalance
+);
+
+/**
+ * PUT /api/returns/gstr3b/liability-breakup
+ * Save past liability breakup (RETBKP)
+ */
+router.put(
+    '/gstr3b/liability-breakup',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    requirePeriod(true),
+    returnsController.saveGstr3bLiabilityBreakup
 );
 
 /* -------------------------------------------------------------------------- */
@@ -896,7 +1105,13 @@ router.post(
     attachIdempotencyKey,
     restrictBodyKeys([
         'period',
-        'idempotencyKey'
+        'idempotencyKey',
+        'liabilityBreakup',
+        'breakup',
+        'openingBalance',
+        'recomputeInterest',
+        'cashLedger',
+        'creditLedger'
     ]),
     requirePeriod(true),
     returnsController.prepareGstr3bFiling
@@ -919,7 +1134,13 @@ router.post(
         'pan',
         'alreadyPrepared',
         'username',
-        'idempotencyKey'
+        'idempotencyKey',
+        'liabilityBreakup',
+        'breakup',
+        'openingBalance',
+        'recomputeInterest',
+        'cashLedger',
+        'creditLedger'
     ]),
     validateFilingBody,
     returnsController.fileGstr3bWithEvc

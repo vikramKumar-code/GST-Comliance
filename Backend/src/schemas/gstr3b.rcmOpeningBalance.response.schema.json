@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "acknum": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "acknum"
+  ],
+  "additionalProperties": false
+}

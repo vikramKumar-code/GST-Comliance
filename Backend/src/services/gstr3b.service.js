@@ -89,8 +89,7 @@ const GSTR3B_ROOT_KEYS = [
   'itc_elg',
   'inward_sup',
   'tx_pmt',
-  'intr_ltfee',
-  'liab_breakup'
+  'intr_ltfee'
 ];
 
 const SUP_DETAILS_KEYS = [
@@ -108,7 +107,10 @@ const ISUP_REV_KEYS = ['txval', 'iamt', 'camt', 'samt', 'csamt'];
 const OSUP_NONGST_KEYS = ['txval'];
 
 const INTER_SUP_KEYS = ['comp_details', 'uin_details', 'unreg_details'];
-const INTER_ROW_KEYS = ['pos', 'txval', 'iamt', 'csamt'];
+const INTER_REQUIRED_KEYS = ['pos', 'txval', 'iamt'];
+const INTER_ALLOWED_KEYS = ['pos', 'txval', 'iamt', 'csamt'];
+const INTER_AMOUNT_KEYS = ['txval', 'iamt'];
+const INTER_ROW_KEYS = INTER_ALLOWED_KEYS;
 
 const ITC_ELG_KEYS = ['itc_avl', 'itc_rev', 'itc_inelg', 'itc_net'];
 const ITC_AMOUNT_KEYS = ['iamt', 'camt', 'samt', 'csamt'];
@@ -131,10 +133,17 @@ const TX_HEAD_KEYS = ['tx', 'intr', 'fee'];
 const TX_LEDGER_IDS = new Set([30002, 30003]);
 
 const INWARD_SUP_KEYS = ['isup_details'];
+const INWARD_ROW_KEYS = ['inter', 'intra', 'ty'];
+const INWARD_TYPES = new Set(['GST', 'NONGST']);
+
+const ECO_DTLS_KEYS = ['eco_sup', 'eco_reg_sup'];
+const ECO_SUP_KEYS = ['txval', 'iamt', 'camt', 'samt', 'csamt'];
+const ECO_REG_SUP_KEYS = ['txval'];
+
 const INTR_LTFEE_KEYS = ['intr_details'];
 const INTR_DETAIL_KEYS = ['iamt', 'camt', 'samt', 'csamt'];
 
-const OFFSET_ROOT_KEYS = ['pdcash', 'pditc', 'pdnls'];
+const OFFSET_ROOT_KEYS = ['pdcash', 'pditc', 'pdnls', 'nettaxpay'];
 
 const PDCASH_KEYS = [
   'liab_ldg_id',
@@ -175,12 +184,12 @@ const MAX_3B_AMOUNT = 9999999999999.99;
 function safeErrorMessage(error) {
   if (!error) return 'unknown';
 
-  const msg = typeof error.message === 'string' ? error.message : '';
+  const msg = typeof error.message === 'string' ? error.message : String(error || '');
 
   return msg
     .replace(/https?:\/\/\S+/gi, '[URL_REDACTED]')
     .replace(
-      /(password|token|secret|authtoken|auth-token|OTP|sid|sign|aspid)\s*[:=]\s*\S+/gi,
+      /(password|token|secret|authtoken|auth-token|OTP|sid|sign|aspid|enc_key|sek|app_key|signed_content|asp-secret|session-id)\s*[:=]\s*\S+/gi,
       '$1=[REDACTED]'
     )
     .slice(0, 220) || 'unknown';
@@ -238,19 +247,22 @@ function normalizeAmount(
     clampNegative = false,
     warnings = null,
     min = null,
-    max = null,
+    max = MAX_3B_AMOUNT,
     multipleOf01 = true
   } = {}
 ) {
-  let n = round2(value);
-
-  if (!Number.isFinite(n)) {
+  const raw = Number(value);
+  if (!Number.isFinite(raw)) {
     fail(`${label} must be a finite number. Received: ${value}`);
   }
 
-  if (multipleOf01 && !isMultipleOf01(n)) {
-    fail(`${label} must be a multiple of 0.01. Received: ${n}`);
+  if (multipleOf01 && !isMultipleOf01(raw)) {
+    if (warnings) {
+      warnings.push(`${label} precision warning: received ${raw}, rounded to 2 decimal places (${round2(raw)}).`);
+    }
   }
+
+  let n = round2(raw);
 
   if (min !== null && n < min) {
     fail(`${label} must be >= ${min}. Received: ${n}`);
@@ -400,16 +412,21 @@ function isFinalizedDoc(doc) {
   return isFinalizedStatus(doc?.status);
 }
 
+const CREDIT_TYPES = new Set(['CREDIT', 'CREDIT_NOTE', 'CREDIT NOTE', 'CN', 'CRN']);
+const DEBIT_TYPES = new Set(['DEBIT', 'DEBIT_NOTE', 'DEBIT NOTE', 'DN', 'DBN']);
+
 // Sales: credit note reduces outward supply; debit note increases it.
 function signOfInvoice(inv) {
-  const type = String(inv?.documentType || inv?.invoiceType || '').toUpperCase();
-  return type.includes('CREDIT') ? -1 : 1;
+  const type = String(inv?.documentType || inv?.invoiceType || inv?.type || '').toUpperCase().trim();
+  if (CREDIT_TYPES.has(type) || type.includes('CREDIT')) return -1;
+  return 1;
 }
 
 // Purchases: credit note reduces ITC/liability; debit note increases it.
 function signOfBill(b) {
-  const type = String(b?.documentType || b?.billType || '').toUpperCase();
-  return type.includes('CREDIT') ? -1 : 1;
+  const type = String(b?.documentType || b?.billType || b?.type || '').toUpperCase().trim();
+  if (CREDIT_TYPES.has(type) || type.includes('CREDIT')) return -1;
+  return 1;
 }
 
 function getModelPaths(model) {
@@ -588,15 +605,22 @@ function addToInterMap(map, pos, vals) {
   map.set(pos, current);
 }
 
-function interMapToArray(map, warnings) {
+function interMapToArray(map, warnings, { includeCess = false } = {}) {
   return Array.from(map.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([pos, data]) => ({
-      pos,
-      txval: money(data.txval, `Table 3.2 taxable value for POS ${pos}`, { warnings }),
-      iamt: money(data.iamt, `Table 3.2 IGST for POS ${pos}`, { warnings }),
-      csamt: money(data.csamt, `Table 3.2 cess for POS ${pos}`, { warnings })
-    }));
+    .map(([pos, data]) => {
+      const row = {
+        pos,
+        txval: money(data.txval, `Table 3.2 taxable value for POS ${pos}`, { warnings }),
+        iamt: money(data.iamt, `Table 3.2 IGST for POS ${pos}`, { warnings })
+      };
+
+      if (includeCess && data.csamt !== undefined) {
+        row.csamt = money(data.csamt, `Table 3.2 cess for POS ${pos}`, { warnings });
+      }
+
+      return row;
+    });
 }
 
 function hasPositiveNumber(v) {
@@ -613,7 +637,7 @@ function objectHasPositiveAmount(obj, ignoreKeys = new Set(['liab_ldg_id', 'tran
   });
 }
 
-function hasOffsetPaymentDetails(body) {
+function hasRealOffsetAmounts(body) {
   if (!body || typeof body !== 'object') return false;
 
   const pdcashHasAmount =
@@ -621,14 +645,40 @@ function hasOffsetPaymentDetails(body) {
     body.pdcash.some((entry) => objectHasPositiveAmount(entry));
 
   const pditcHasAmount =
-    body.pditc && typeof body.pditc === 'object' &&
-    objectHasPositiveAmount(body.pditc);
+    body.pditc &&
+    typeof body.pditc === 'object' &&
+    objectHasPositiveAmount(body.pditc, new Set(['liab_ldg_id', 'trans_typ']));
 
   const pdnlsHasAmount =
     Array.isArray(body.pdnls) &&
     body.pdnls.some((entry) => objectHasPositiveAmount(entry));
 
-  return pdcashHasAmount || pditcHasAmount || pdnlsHasAmount;
+  const nettaxpayHasAmount =
+    Array.isArray(body.nettaxpay) &&
+    body.nettaxpay.some((entry) => objectHasPositiveAmount(entry));
+
+  return pdcashHasAmount || pditcHasAmount || pdnlsHasAmount || nettaxpayHasAmount;
+}
+
+function hasOffsetPaymentDetails(body) {
+  if (!body || typeof body !== 'object') return false;
+
+  const pdcashHasAmount =
+    Array.isArray(body.pdcash) &&
+    body.pdcash.some((entry) => objectHasPositiveAmount(entry));
+
+  const pditcHasDetails =
+    body.pditc && typeof body.pditc === 'object' && body.pditc.liab_ldg_id !== undefined;
+
+  const pdnlsHasAmount =
+    Array.isArray(body.pdnls) &&
+    body.pdnls.some((entry) => objectHasPositiveAmount(entry));
+
+  const nettaxpayHasAmount =
+    Array.isArray(body.nettaxpay) &&
+    body.nettaxpay.some((entry) => objectHasPositiveAmount(entry));
+
+  return pdcashHasAmount || pditcHasDetails || pdnlsHasAmount || nettaxpayHasAmount;
 }
 
 function normalizeItcBucket(bucket, label, warnings) {
@@ -712,11 +762,21 @@ async function writeAudit(entry) {
 /* Validators                                                                 */
 /* -------------------------------------------------------------------------- */
 
-function validateGstr3bSupDetails(supDetails) {
+function validateGstr3bSupDetails(supDetails, { required = true } = {}) {
+  if (supDetails === undefined || supDetails === null) {
+    if (required) {
+      fail('GSTR-3B Schema Error: sup_details is mandatory.');
+    }
+    return;
+  }
+
   assertObjectIfPresent(supDetails, 'sup_details');
   assertOnlyKeys(supDetails, SUP_DETAILS_KEYS, 'sup_details');
 
   const osupDet = supDetails.osup_det;
+  if (!osupDet) {
+    fail('GSTR-3B Schema Error (sup_details): osup_det is mandatory.');
+  }
   assertObjectIfPresent(osupDet, 'sup_details.osup_det');
   assertOnlyKeys(osupDet, OSUP_DET_KEYS, 'sup_details.osup_det');
 
@@ -725,34 +785,42 @@ function validateGstr3bSupDetails(supDetails) {
   }
 
   const osupZero = supDetails.osup_zero;
-  assertObjectIfPresent(osupZero, 'sup_details.osup_zero');
-  assertOnlyKeys(osupZero, OSUP_ZERO_KEYS, 'sup_details.osup_zero');
+  if (osupZero !== undefined) {
+    assertObjectIfPresent(osupZero, 'sup_details.osup_zero');
+    assertOnlyKeys(osupZero, OSUP_ZERO_KEYS, 'sup_details.osup_zero');
 
-  for (const key of OSUP_ZERO_KEYS) {
-    assertPayloadNumber(osupZero[key], key, 'sup_details.osup_zero');
+    for (const key of OSUP_ZERO_KEYS) {
+      assertPayloadNumber(osupZero[key], key, 'sup_details.osup_zero');
+    }
   }
 
   const osupNil = supDetails.osup_nil_exmp;
-  assertObjectIfPresent(osupNil, 'sup_details.osup_nil_exmp');
-  assertOnlyKeys(osupNil, OSUP_NIL_EXMP_KEYS, 'sup_details.osup_nil_exmp');
-  assertPayloadNumber(osupNil.txval, 'txval', 'sup_details.osup_nil_exmp');
+  if (osupNil !== undefined) {
+    assertObjectIfPresent(osupNil, 'sup_details.osup_nil_exmp');
+    assertOnlyKeys(osupNil, OSUP_NIL_EXMP_KEYS, 'sup_details.osup_nil_exmp');
+    assertPayloadNumber(osupNil.txval, 'txval', 'sup_details.osup_nil_exmp');
+  }
 
   const isupRev = supDetails.isup_rev;
-  assertObjectIfPresent(isupRev, 'sup_details.isup_rev');
-  assertOnlyKeys(isupRev, ISUP_REV_KEYS, 'sup_details.isup_rev');
+  if (isupRev !== undefined) {
+    assertObjectIfPresent(isupRev, 'sup_details.isup_rev');
+    assertOnlyKeys(isupRev, ISUP_REV_KEYS, 'sup_details.isup_rev');
 
-  for (const key of ISUP_REV_KEYS) {
-    assertPayloadNumber(isupRev[key], key, 'sup_details.isup_rev');
+    for (const key of ISUP_REV_KEYS) {
+      assertPayloadNumber(isupRev[key], key, 'sup_details.isup_rev');
+    }
   }
 
   const osupNonGst = supDetails.osup_nongst;
-  assertObjectIfPresent(osupNonGst, 'sup_details.osup_nongst');
-  assertOnlyKeys(osupNonGst, OSUP_NONGST_KEYS, 'sup_details.osup_nongst');
-  assertPayloadNumber(osupNonGst.txval, 'txval', 'sup_details.osup_nongst');
+  if (osupNonGst !== undefined) {
+    assertObjectIfPresent(osupNonGst, 'sup_details.osup_nongst');
+    assertOnlyKeys(osupNonGst, OSUP_NONGST_KEYS, 'sup_details.osup_nongst');
+    assertPayloadNumber(osupNonGst.txval, 'txval', 'sup_details.osup_nongst');
+  }
 }
 
 function validateInterSup(interSup) {
-  if (interSup === undefined) return;
+  if (interSup === undefined || interSup === null) return;
 
   assertObjectIfPresent(interSup, 'inter_sup');
   assertOnlyKeys(interSup, INTER_SUP_KEYS, 'inter_sup');
@@ -771,17 +839,28 @@ function validateInterSup(interSup) {
         fail(`GSTR-3B Schema Error (${loc}): must be an object.`);
       }
 
-      assertOnlyKeys(row, INTER_ROW_KEYS, loc);
+      assertOnlyKeys(row, INTER_ALLOWED_KEYS, loc);
       assertPos(row.pos, loc);
 
-      for (const field of ['txval', 'iamt', 'csamt']) {
-        assertPayloadNumber(row[field], field, loc);
+      for (const field of INTER_AMOUNT_KEYS) {
+        assertPayloadNumber(row[field], field, loc, { required: true });
+      }
+
+      if (row.csamt !== undefined) {
+        assertPayloadNumber(row.csamt, 'csamt', loc, { required: false });
       }
     }
   }
 }
 
-function validateItcElg(itcElg) {
+function validateItcElg(itcElg, { required = true } = {}) {
+  if (itcElg === undefined || itcElg === null) {
+    if (required) {
+      fail('GSTR-3B Schema Error: itc_elg is mandatory.');
+    }
+    return;
+  }
+
   assertObjectIfPresent(itcElg, 'itc_elg');
   assertOnlyKeys(itcElg, ITC_ELG_KEYS, 'itc_elg');
 
@@ -900,6 +979,9 @@ function validateItcElg(itcElg) {
   }
 
   const net = itcElg.itc_net;
+  if (!net) {
+    fail('GSTR-3B Schema Error: itc_elg.itc_net is mandatory.');
+  }
   assertObjectIfPresent(net, 'itc_elg.itc_net');
   assertOnlyKeys(net, ITC_AMOUNT_KEYS, 'itc_elg.itc_net');
 
@@ -932,10 +1014,17 @@ function validateItcElg(itcElg) {
 function validateTxPmt(txPmt) {
   if (txPmt === undefined) return;
 
-  if (!assertArrayIfPresent(txPmt, 'tx_pmt')) return;
+  const list = Array.isArray(txPmt)
+    ? txPmt
+    : (Array.isArray(txPmt?.tx_py) ? txPmt.tx_py : null);
 
-  for (let i = 0; i < txPmt.length; i++) {
-    const row = txPmt[i];
+  if (!list) {
+    if (isPlainObject(txPmt)) return;
+    fail('GSTR-3B Schema Error (tx_pmt): must be an array or object when present.');
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i];
     const loc = `tx_pmt row #${i + 1}`;
 
     if (!isPlainObject(row)) {
@@ -987,14 +1076,50 @@ function validateIntrLtfee(intrLtfee) {
   }
 }
 
+function validateEcoDtls(ecoDtls) {
+  if (ecoDtls === undefined || ecoDtls === null) return;
+
+  assertObjectIfPresent(ecoDtls, 'eco_dtls');
+  assertOnlyKeys(ecoDtls, ECO_DTLS_KEYS, 'eco_dtls');
+
+  if (ecoDtls.eco_sup !== undefined) {
+    const sup = ecoDtls.eco_sup;
+    assertObjectIfPresent(sup, 'eco_dtls.eco_sup');
+    assertOnlyKeys(sup, ECO_SUP_KEYS, 'eco_dtls.eco_sup');
+    for (const key of ECO_SUP_KEYS) {
+      assertPayloadNumber(sup[key], key, 'eco_dtls.eco_sup');
+    }
+  }
+
+  if (ecoDtls.eco_reg_sup !== undefined) {
+    const reg = ecoDtls.eco_reg_sup;
+    assertObjectIfPresent(reg, 'eco_dtls.eco_reg_sup');
+    assertOnlyKeys(reg, ECO_REG_SUP_KEYS, 'eco_dtls.eco_reg_sup');
+    assertPayloadNumber(reg.txval, 'txval', 'eco_dtls.eco_reg_sup');
+  }
+}
+
 function validateInwardSup(inwardSup) {
-  if (inwardSup === undefined) return;
+  if (inwardSup === undefined || inwardSup === null) return;
 
   assertObjectIfPresent(inwardSup, 'inward_sup');
   assertOnlyKeys(inwardSup, INWARD_SUP_KEYS, 'inward_sup');
 
   if (inwardSup.isup_details !== undefined) {
     assertArrayIfPresent(inwardSup.isup_details, 'inward_sup.isup_details');
+    for (let i = 0; i < inwardSup.isup_details.length; i++) {
+      const row = inwardSup.isup_details[i];
+      const loc = `inward_sup.isup_details row #${i + 1}`;
+      if (!isPlainObject(row)) {
+        fail(`GSTR-3B Schema Error (${loc}): must be an object.`);
+      }
+      assertOnlyKeys(row, INWARD_ROW_KEYS, loc);
+      if (!INWARD_TYPES.has(String(row.ty || '').toUpperCase())) {
+        fail(`GSTR-3B Schema Error (${loc}): 'ty' must be 'GST' or 'NONGST'. Received: ${row.ty}`);
+      }
+      assertPayloadNumber(row.inter, 'inter', loc);
+      assertPayloadNumber(row.intra, 'intra', loc);
+    }
   }
 }
 
@@ -1013,20 +1138,13 @@ function validateGstr3bPayload(payload) {
     fail(`Invalid GSTR-3B payload: 'ret_period' must be MMYYYY. Received: ${payload.ret_period}`);
   }
 
-  validateGstr3bSupDetails(payload.sup_details);
+  validateGstr3bSupDetails(payload.sup_details, { required: true });
   validateInterSup(payload.inter_sup);
-  validateItcElg(payload.itc_elg);
+  validateItcElg(payload.itc_elg, { required: true });
   validateInwardSup(payload.inward_sup);
   validateTxPmt(payload.tx_pmt);
   validateIntrLtfee(payload.intr_ltfee);
-
-  if (payload.eco_dtls !== undefined) {
-    assertObjectIfPresent(payload.eco_dtls, 'eco_dtls');
-  }
-
-  if (payload.liab_breakup !== undefined) {
-    assertObjectIfPresent(payload.liab_breakup, 'liab_breakup');
-  }
+  validateEcoDtls(payload.eco_dtls);
 
   return true;
 }
@@ -1038,16 +1156,14 @@ function validateOffsetPdcashEntry(row, loc) {
 
   assertOnlyKeys(row, PDCASH_KEYS, loc);
 
-  const ledger = Number(row.liab_ldg_id);
   const trans = Number(row.trans_typ);
 
-  if (!TX_LEDGER_IDS.has(ledger) || !TX_LEDGER_IDS.has(trans)) {
-    fail(`GSTR-3B Offset Error (${loc}): liab_ldg_id/trans_typ must be 30002 or 30003.`);
+  if (!TX_LEDGER_IDS.has(trans)) {
+    fail(`GSTR-3B Offset Error (${loc}): trans_typ must be 30002 or 30003.`);
   }
 
-  if (ledger !== trans) {
-    fail(`GSTR-3B Offset Error (${loc}): liab_ldg_id and trans_typ must match.`);
-  }
+  // GSTN allows 0, 30002/30003, or a portal-assigned liability ledger ID in liab_ldg_id.
+  assertPayloadNumber(row.liab_ldg_id, 'liab_ldg_id', loc, { required: true, integer: true });
 
   for (const key of [
     'ipd',
@@ -1071,12 +1187,14 @@ function validateOffsetPditc(pditc) {
   assertObjectIfPresent(pditc, 'pditc');
   assertOnlyKeys(pditc, PDITC_KEYS, 'pditc');
 
-  const ledger = Number(pditc.liab_ldg_id);
   const trans = Number(pditc.trans_typ);
 
-  if (ledger !== 30002 || trans !== 30002) {
-    fail('GSTR-3B Offset Error (pditc): liab_ldg_id/trans_typ must be 30002.');
+  if (trans !== 30002) {
+    fail('GSTR-3B Offset Error (pditc): trans_typ must be 30002.');
   }
+
+  // GSTN allows 0, 30002, or a portal-assigned liability ledger ID in liab_ldg_id.
+  assertPayloadNumber(pditc.liab_ldg_id, 'liab_ldg_id', 'pditc', { required: true, integer: true });
 
   for (const key of [
     'i_pdi',
@@ -1092,7 +1210,51 @@ function validateOffsetPditc(pditc) {
   }
 }
 
-function validateGstr3bOffsetPayload(body) {
+const OFFSET_NETTAXPAY_KEYS = ['trans_typ', 'trans_desc', 'liab_ldg_id', 'igst', 'cgst', 'sgst', 'cess'];
+const OFFSET_NETTAXPAY_HEAD_KEYS = {
+  igst: ['tx', 'intr'],
+  cgst: ['tx', 'intr', 'fee'],
+  sgst: ['tx', 'intr', 'fee'],
+  cess: ['tx', 'intr']
+};
+
+function validateOffsetNetTaxPayEntry(row, loc) {
+  if (!isPlainObject(row)) {
+    fail(`GSTR-3B Offset Error (${loc}): must be an object.`);
+  }
+
+  assertOnlyKeys(row, OFFSET_NETTAXPAY_KEYS, loc);
+
+  const trans = Number(row.trans_typ);
+  if (!TX_LEDGER_IDS.has(trans)) {
+    fail(`GSTR-3B Offset Error (${loc}): trans_typ must be 30002 or 30003.`);
+  }
+
+  // GSTN RETSUM assigns dynamic liability ledger IDs (e.g. 11191) that must be preserved.
+  assertPayloadNumber(row.liab_ldg_id, 'liab_ldg_id', loc, { required: true, integer: true });
+
+  const description = String(row.trans_desc || '');
+  const expectedDescription = trans === 30002 ? 'Other than reverse charge' : 'Reverse charge';
+  if (!description.toLowerCase().startsWith(expectedDescription.toLowerCase())) {
+    fail(`GSTR-3B Offset Error (${loc}): trans_desc must start with '${expectedDescription}'.`);
+  }
+
+  for (const [head, fields] of Object.entries(OFFSET_NETTAXPAY_HEAD_KEYS)) {
+    const headLoc = `${loc}.${head}`;
+    const values = row[head];
+    if (!isPlainObject(values)) {
+      fail(`GSTR-3B Offset Error (${headLoc}): must be an object.`);
+    }
+
+    assertOnlyKeys(values, fields, headLoc);
+    for (const field of fields) {
+      // GSTN's net-tax-pay schema allows signed values; the payment rows remain separately validated.
+      assertPayloadNumber(values[field], field, headLoc, { allowNegative: true });
+    }
+  }
+}
+
+function validateGstr3bOffsetPayload(body, { requirePositiveAmounts = true } = {}) {
   if (body === undefined || body === null) return true;
 
   if (!isPlainObject(body)) {
@@ -1116,8 +1278,8 @@ function validateGstr3bOffsetPayload(body) {
   }
 
   if (body.pdnls !== undefined) {
-    if (!Array.isArray(body.pdnls) || body.pdnls.length === 0) {
-      fail('GSTR-3B Offset Error (pdnls): must be a non-empty array when present.');
+    if (!Array.isArray(body.pdnls)) {
+      fail('GSTR-3B Offset Error (pdnls): must be an array when present.');
     }
 
     for (let i = 0; i < body.pdnls.length; i++) {
@@ -1125,11 +1287,753 @@ function validateGstr3bOffsetPayload(body) {
     }
   }
 
-  if (!hasOffsetPaymentDetails(body)) {
-    fail('GSTR-3B Offset Error: offset payload must contain at least one positive payment/ITC utilization amount.');
+  if (body.nettaxpay !== undefined) {
+    if (!Array.isArray(body.nettaxpay) || body.nettaxpay.length === 0) {
+      fail('GSTR-3B Offset Error (nettaxpay): must be a non-empty array when present.');
+    }
+
+    for (let i = 0; i < body.nettaxpay.length; i++) {
+      validateOffsetNetTaxPayEntry(body.nettaxpay[i], `nettaxpay row #${i + 1}`);
+    }
+  }
+
+  if (requirePositiveAmounts && !hasRealOffsetAmounts(body)) {
+    fail('GSTR-3B Offset Error: offset payload must contain at least one payment/ITC utilization entry.');
   }
 
   return true;
+}
+
+function normalizePortalNetTaxPay(summary) {
+  const txPmt = summary?.data?.tx_pmt || summary?.tx_pmt;
+  const rows = txPmt?.net_tax_pay || txPmt?.nettaxpay;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+
+  const numberOrNull = (value) => {
+    if (value === undefined || value === null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const mapped = [];
+
+  for (const row of rows) {
+    const transTyp = numberOrNull(row?.trans_typ ?? row?.liab_ldg_id);
+    if (![30002, 30003].includes(transTyp)) return null;
+
+    const rawLedgerId = numberOrNull(row?.liab_ldg_id);
+    const liabLdgId =
+      rawLedgerId !== null && Number.isInteger(rawLedgerId) && rawLedgerId >= 0
+        ? rawLedgerId
+        : 0;
+
+    const head = (name, fields) => {
+      const source = row?.[name];
+      if (source === undefined || source === null) {
+        return Object.fromEntries(fields.map((field) => [field, 0]));
+      }
+      if (typeof source !== 'object' || Array.isArray(source)) return null;
+      const out = {};
+      for (const field of fields) {
+        if (source[field] === undefined || source[field] === null || source[field] === '') {
+          out[field] = 0;
+          continue;
+        }
+        const n = numberOrNull(source[field]);
+        if (n === null) return null;
+        out[field] = n;
+      }
+      return out;
+    };
+
+    const igst = head('igst', ['tx', 'intr']);
+    const cgst = head('cgst', ['tx', 'intr', 'fee']);
+    const sgst = head('sgst', ['tx', 'intr', 'fee']);
+    const cess = head('cess', ['tx', 'intr']);
+    if (!igst || !cgst || !sgst || !cess) return null;
+
+    mapped.push({
+      trans_typ: transTyp,
+      trans_desc: transTyp === 30002 ? 'Other than reverse charge' : 'Reverse charge',
+      liab_ldg_id: liabLdgId,
+      igst,
+      cgst,
+      sgst,
+      cess
+    });
+  }
+
+  return mapped;
+}
+
+function hasPositiveRowFeeOrInterest(netRow) {
+  return (
+    Number(netRow?.igst?.intr || 0) > 0 ||
+    Number(netRow?.cgst?.intr || 0) > 0 ||
+    Number(netRow?.cgst?.fee || 0) > 0 ||
+    Number(netRow?.sgst?.intr || 0) > 0 ||
+    Number(netRow?.sgst?.fee || 0) > 0 ||
+    Number(netRow?.cess?.intr || 0) > 0
+  );
+}
+
+function hasPositiveNetTaxPayRowAmounts(netRow) {
+  return (
+    Number(netRow?.igst?.tx || 0) > 0 ||
+    Number(netRow?.cgst?.tx || 0) > 0 ||
+    Number(netRow?.sgst?.tx || 0) > 0 ||
+    Number(netRow?.cess?.tx || 0) > 0 ||
+    hasPositiveRowFeeOrInterest(netRow)
+  );
+}
+
+function sumItcUsageFromPditc(pditc = {}) {
+  return {
+    igst: round2(Number(pditc?.i_pdi || 0) + Number(pditc?.c_pdi || 0) + Number(pditc?.s_pdi || 0)),
+    cgst: round2(Number(pditc?.i_pdc || 0) + Number(pditc?.c_pdc || 0)),
+    sgst: round2(Number(pditc?.i_pds || 0) + Number(pditc?.s_pds || 0)),
+    cess: round2(Number(pditc?.cs_pdcs || 0))
+  };
+}
+
+function sumItcAppliedPerLiabHead(pditc = {}) {
+  return {
+    igst: round2(Number(pditc?.i_pdi || 0) + Number(pditc?.i_pdc || 0) + Number(pditc?.i_pds || 0)),
+    cgst: round2(Number(pditc?.c_pdi || 0) + Number(pditc?.c_pdc || 0)),
+    sgst: round2(Number(pditc?.s_pdi || 0) + Number(pditc?.s_pds || 0)),
+    cess: round2(Number(pditc?.cs_pdcs || 0))
+  };
+}
+
+/**
+ * Compute statutory CGST Rule 88A ITC cross-utilization + Section 49(4) 100%-cash RCM split.
+ * Prevents odd-paisa over-allocation in CGST/SGST -> IGST equal split and enforces
+ * zero unused IGST credit whenever CGST/SGST credit is utilized.
+ */
+function computeRule88aOffsetAllocation({
+  outwardLiab = {},
+  rcmLiab = {},
+  availableItc = {}
+}) {
+  const outwardIgst = nonNegative(outwardLiab.igst);
+  const outwardCgst = nonNegative(outwardLiab.cgst);
+  const outwardSgst = nonNegative(outwardLiab.sgst);
+  const outwardCess = nonNegative(outwardLiab.cess);
+
+  const rcmIgst = nonNegative(rcmLiab.igst);
+  const rcmCgst = nonNegative(rcmLiab.cgst);
+  const rcmSgst = nonNegative(rcmLiab.sgst);
+  const rcmCess = nonNegative(rcmLiab.cess);
+
+  let remItcIgst = nonNegative(availableItc.igst);
+  let remItcCgst = nonNegative(availableItc.cgst);
+  let remItcSgst = nonNegative(availableItc.sgst);
+  let remItcCess = nonNegative(availableItc.cess);
+
+  let balLiabIgst = outwardIgst;
+  let balLiabCgst = outwardCgst;
+  let balLiabSgst = outwardSgst;
+  let balLiabCess = outwardCess;
+
+  // Step 1: IGST ITC -> IGST liability
+  const igstForIgst = round2(Math.min(balLiabIgst, remItcIgst));
+  balLiabIgst = round2(balLiabIgst - igstForIgst);
+  remItcIgst = round2(remItcIgst - igstForIgst);
+
+  // Step 2 & 3: Remaining IGST ITC -> CGST then SGST under Rule 88A (prioritize head shortfall)
+  let igstForCgst = 0;
+  let igstForSgst = 0;
+
+  if (remItcIgst > 0) {
+    const cgstShortfall = Math.max(0, round2(balLiabCgst - remItcCgst));
+    const sgstShortfall = Math.max(0, round2(balLiabSgst - remItcSgst));
+
+    if (cgstShortfall > 0 && remItcIgst > 0) {
+      const alloc = round2(Math.min(remItcIgst, cgstShortfall));
+      igstForCgst = round2(igstForCgst + alloc);
+      balLiabCgst = round2(balLiabCgst - alloc);
+      remItcIgst = round2(remItcIgst - alloc);
+    }
+
+    if (sgstShortfall > 0 && remItcIgst > 0) {
+      const alloc = round2(Math.min(remItcIgst, sgstShortfall));
+      igstForSgst = round2(igstForSgst + alloc);
+      balLiabSgst = round2(balLiabSgst - alloc);
+      remItcIgst = round2(remItcIgst - alloc);
+    }
+
+    if (remItcIgst > 0 && balLiabCgst > 0) {
+      const alloc = round2(Math.min(remItcIgst, balLiabCgst));
+      igstForCgst = round2(igstForCgst + alloc);
+      balLiabCgst = round2(balLiabCgst - alloc);
+      remItcIgst = round2(remItcIgst - alloc);
+    }
+
+    if (remItcIgst > 0 && balLiabSgst > 0) {
+      const alloc = round2(Math.min(remItcIgst, balLiabSgst));
+      igstForSgst = round2(igstForSgst + alloc);
+      balLiabSgst = round2(balLiabSgst - alloc);
+      remItcIgst = round2(remItcIgst - alloc);
+    }
+  }
+
+  // Step 4: Own CGST / SGST ITC against own liabilities
+  const cgstForCgst = round2(Math.min(balLiabCgst, remItcCgst));
+  balLiabCgst = round2(balLiabCgst - cgstForCgst);
+  remItcCgst = round2(remItcCgst - cgstForCgst);
+
+  const sgstForSgst = round2(Math.min(balLiabSgst, remItcSgst));
+  balLiabSgst = round2(balLiabSgst - sgstForSgst);
+  remItcSgst = round2(remItcSgst - sgstForSgst);
+
+  // Step 6 & 7: Remaining CGST / SGST ITC against remaining IGST liability
+  // Floor halfLiab to whole paise so (equalPortion * 2) can never exceed odd-paisa balLiabIgst.
+  let cgstForIgst = 0;
+  let sgstForIgst = 0;
+
+  if (balLiabIgst > 0) {
+    const halfLiab = Math.floor(Math.round(balLiabIgst * 100) / 2) / 100;
+    const equalPortion = round2(Math.min(remItcCgst, remItcSgst, halfLiab));
+
+    if (equalPortion > 0) {
+      cgstForIgst = round2(cgstForIgst + equalPortion);
+      sgstForIgst = round2(sgstForIgst + equalPortion);
+      balLiabIgst = round2(balLiabIgst - (equalPortion * 2));
+      remItcCgst = round2(remItcCgst - equalPortion);
+      remItcSgst = round2(remItcSgst - equalPortion);
+    }
+
+    if (balLiabIgst > 0 && remItcCgst > 0) {
+      const extraCgst = round2(Math.min(balLiabIgst, remItcCgst));
+      cgstForIgst = round2(cgstForIgst + extraCgst);
+      balLiabIgst = round2(balLiabIgst - extraCgst);
+      remItcCgst = round2(remItcCgst - extraCgst);
+    }
+
+    if (balLiabIgst > 0 && remItcSgst > 0) {
+      const extraSgst = round2(Math.min(balLiabIgst, remItcSgst));
+      sgstForIgst = round2(sgstForIgst + extraSgst);
+      balLiabIgst = round2(balLiabIgst - extraSgst);
+      remItcSgst = round2(remItcSgst - extraSgst);
+    }
+  }
+
+  // Step 8: Cess ITC -> Cess liability only
+  const cessForCess = round2(Math.min(balLiabCess, remItcCess));
+  balLiabCess = round2(balLiabCess - cessForCess);
+  remItcCess = round2(remItcCess - cessForCess);
+
+  const netCashOutwardIgst = nonNegative(balLiabIgst);
+  const netCashOutwardCgst = nonNegative(balLiabCgst);
+  const netCashOutwardSgst = nonNegative(balLiabSgst);
+  const netCashOutwardCess = nonNegative(balLiabCess);
+
+  return {
+    igstForIgst,
+    igstForCgst,
+    igstForSgst,
+    cgstForCgst,
+    sgstForSgst,
+    cgstForIgst,
+    sgstForIgst,
+    cessForCess,
+    remItcIgst,
+    remItcCgst,
+    remItcSgst,
+    remItcCess,
+    netCashOutwardIgst,
+    netCashOutwardCgst,
+    netCashOutwardSgst,
+    netCashOutwardCess,
+    rcmIgst,
+    rcmCgst,
+    rcmSgst,
+    rcmCess
+  };
+}
+
+/**
+ * Unwraps live GSTN BAL API cash (including tx/intr/fee minor heads) and ITC opening balances.
+ */
+function extractCashLedgerBalances(cashLedger) {
+  if (!cashLedger || typeof cashLedger !== 'object') {
+    return {
+      hasCashLedger: false,
+      hasItcLedger: false,
+      cash: {
+        igst: { tx: 0, intr: 0, fee: 0 },
+        cgst: { tx: 0, intr: 0, fee: 0 },
+        sgst: { tx: 0, intr: 0, fee: 0 },
+        cess: { tx: 0, intr: 0, fee: 0 }
+      },
+      itc: { igst: 0, cgst: 0, sgst: 0, cess: 0 },
+      blockedItc: { igst: 0, cgst: 0, sgst: 0, cess: 0 }
+    };
+  }
+
+  const cashBal =
+    cashLedger?.cur_bal?.cash_bal ||
+    cashLedger?.cash_bal ||
+    cashLedger?.data?.cur_bal?.cash_bal ||
+    cashLedger?.data?.cash_bal ||
+    null;
+
+  const itcBal =
+    cashLedger?.cur_bal?.itc_bal ||
+    cashLedger?.itc_bal ||
+    cashLedger?.data?.cur_bal?.itc_bal ||
+    cashLedger?.data?.itc_bal ||
+    null;
+
+  const blkBal =
+    cashLedger?.cur_bal?.blk_itc ||
+    cashLedger?.blk_itc ||
+    cashLedger?.blocked_itc ||
+    cashLedger?.data?.blk_itc ||
+    null;
+
+  const readMinorHead = (headObj) => {
+    if (typeof headObj === 'number') {
+      return { tx: nonNegative(headObj), intr: 0, fee: 0 };
+    }
+    if (!headObj || typeof headObj !== 'object') {
+      return { tx: 0, intr: 0, fee: 0 };
+    }
+    return {
+      tx: nonNegative(Number(headObj.tx ?? 0)),
+      intr: nonNegative(Number(headObj.intr ?? headObj.int ?? 0)),
+      fee: nonNegative(Number(headObj.fee ?? 0))
+    };
+  };
+
+  const itcSource = itcBal || cashLedger?.data || cashLedger;
+
+  return {
+    hasCashLedger: Boolean(cashBal && typeof cashBal === 'object'),
+    hasItcLedger: Boolean(itcBal && typeof itcBal === 'object'),
+    cash: {
+      igst: readMinorHead(cashBal?.igst),
+      cgst: readMinorHead(cashBal?.cgst),
+      sgst: readMinorHead(cashBal?.sgst),
+      cess: readMinorHead(cashBal?.cess)
+    },
+    itc: {
+      igst: nonNegative(Number(itcSource?.igst_bal ?? itcSource?.igst ?? 0)),
+      cgst: nonNegative(Number(itcSource?.cgst_bal ?? itcSource?.cgst ?? 0)),
+      sgst: nonNegative(Number(itcSource?.sgst_bal ?? itcSource?.sgst ?? 0)),
+      cess: nonNegative(Number(itcSource?.cess_bal ?? itcSource?.cess ?? 0))
+    },
+    blockedItc: {
+      igst: nonNegative(Number(blkBal?.igst_bal ?? blkBal?.igst ?? 0)),
+      cgst: nonNegative(Number(blkBal?.cgst_bal ?? blkBal?.cgst ?? 0)),
+      sgst: nonNegative(Number(blkBal?.sgst_bal ?? blkBal?.sgst ?? 0)),
+      cess: nonNegative(Number(blkBal?.cess_bal ?? blkBal?.cess ?? 0))
+    }
+  };
+}
+
+/**
+ * Validates that RETOFFSET payload has no cash shortfall (including interest/late fee minor heads),
+ * no excess ITC utilization beyond available credit pool (RT-3BAS1069 / Rule 88A), and exact
+ * payment-vs-liability parity against nettaxpay (RT-3BAS1070 / LG9017).
+ */
+function validatePreOffsetSufficiency({ offsetPayload, cashLedger = null, availableItc = null } = {}) {
+  if (!offsetPayload || typeof offsetPayload !== 'object') return true;
+
+  const pditc = offsetPayload.pditc && typeof offsetPayload.pditc === 'object' ? offsetPayload.pditc : {};
+  const pdcashList = Array.isArray(offsetPayload.pdcash) ? offsetPayload.pdcash : [];
+  const nettaxpayList = Array.isArray(offsetPayload.nettaxpay) ? offsetPayload.nettaxpay : [];
+
+  // 1. Validate ITC pool & Rule 88A invariants (prevents RT-3BAS1069 & LG9017)
+  if (availableItc && typeof availableItc === 'object') {
+    const itcUsed = sumItcUsageFromPditc(pditc);
+    const blocked = extractCashLedgerBalances(cashLedger).blockedItc;
+    const heads = [
+      ['igst', 'IGST'],
+      ['cgst', 'CGST'],
+      ['sgst', 'SGST'],
+      ['cess', 'Cess']
+    ];
+
+    for (const [key, label] of heads) {
+      const avail = nonNegative(Number(availableItc[key] || 0));
+      const blockedAmt = nonNegative(Number(blocked[key] || 0));
+      const usable = Math.max(0, round2(avail - blockedAmt));
+      if (itcUsed[key] > usable + 0.01) {
+        const err = ApiError.validationError(
+          `ITC Credit Shortfall (${label}): Offset attempts to utilize ₹${itcUsed[key].toFixed(2)}, ` +
+          `but usable ${label} Electronic Credit Ledger + Table 4 ITC is only ₹${usable.toFixed(2)}` +
+          (blockedAmt > 0 ? ` (₹${blockedAmt.toFixed(2)} blocked under Rule 86A)` : '') +
+          `. Verify Table 4 ITC / PMT-02 before offsetting (prevents RT-3BAS1069).`
+        );
+        err.errorCd = blockedAmt > 0 ? 'RULE_86A_BLOCKED_ITC' : 'ITC_LEDGER_SHORTFALL';
+        throw err;
+      }
+    }
+
+    // Rule 88A invariant: remaining IGST credit must be exhausted before CGST/SGST ITC is utilized
+    const remIgstItc = round2(nonNegative(Number(availableItc.igst || 0)) - itcUsed.igst);
+    const outRow30002 = nettaxpayList.find((r) => Number(r?.trans_typ) === 30002);
+    const totalNonIgstOutwardTax = outRow30002
+      ? round2(Number(outRow30002?.cgst?.tx || 0) + Number(outRow30002?.sgst?.tx || 0))
+      : null;
+    if ((itcUsed.cgst > 0.01 || itcUsed.sgst > 0.01) && remIgstItc > 0.01) {
+      const igstAppliedOnCgSg = round2(Number(pditc?.c_pdi || 0) + Number(pditc?.s_pdi || 0));
+      if (totalNonIgstOutwardTax === null || igstAppliedOnCgSg + 0.01 < totalNonIgstOutwardTax) {
+        const err = ApiError.validationError(
+          `CGST Rule 88A ITC Violation: ₹${remIgstItc.toFixed(2)} IGST ITC remains unused while utilizing CGST/SGST ITC. ` +
+          `IGST ITC must be exhausted first to prevent LG9017.`
+        );
+        err.errorCd = 'RULE_88A_VIOLATION';
+        throw err;
+      }
+    }
+  }
+
+  // 2. Validate pdcash + pditc equals nettaxpay per trans_typ (prevents RT-3BAS1070 / LG9017)
+  const liabPaidFromItc = sumItcAppliedPerLiabHead(pditc);
+  for (const netRow of nettaxpayList) {
+    const transTyp = Number(netRow?.trans_typ);
+    const cashRow = pdcashList.find((r) => Number(r?.trans_typ) === transTyp) || {};
+    const itcPart = transTyp === 30002 ? liabPaidFromItc : { igst: 0, cgst: 0, sgst: 0, cess: 0 };
+
+    const checks = [
+      ['IGST Tax', round2(Number(cashRow.ipd || 0) + itcPart.igst), round2(Number(netRow?.igst?.tx || 0))],
+      ['CGST Tax', round2(Number(cashRow.cpd || 0) + itcPart.cgst), round2(Number(netRow?.cgst?.tx || 0))],
+      ['SGST Tax', round2(Number(cashRow.spd || 0) + itcPart.sgst), round2(Number(netRow?.sgst?.tx || 0))],
+      ['Cess Tax', round2(Number(cashRow.cspd || 0) + itcPart.cess), round2(Number(netRow?.cess?.tx || 0))],
+      ['IGST Interest', round2(Number(cashRow.i_intrpd || 0)), round2(Number(netRow?.igst?.intr || 0))],
+      ['CGST Interest', round2(Number(cashRow.c_intrpd || 0)), round2(Number(netRow?.cgst?.intr || 0))],
+      ['SGST Interest', round2(Number(cashRow.s_intrpd || 0)), round2(Number(netRow?.sgst?.intr || 0))],
+      ['Cess Interest', round2(Number(cashRow.cs_intrpd || 0)), round2(Number(netRow?.cess?.intr || 0))],
+      ['CGST Late Fee', round2(Number(cashRow.c_lfeepd || 0)), round2(Number(netRow?.cgst?.fee || 0))],
+      ['SGST Late Fee', round2(Number(cashRow.s_lfeepd || 0)), round2(Number(netRow?.sgst?.fee || 0))]
+    ];
+
+    for (const [label, settled, expected] of checks) {
+      if (Math.abs(settled - expected) > 0.01) {
+        const err = ApiError.validationError(
+          `Offset Breakdown Mismatch (trans_typ ${transTyp} ${label}): Settled ₹${settled.toFixed(2)} ` +
+          `!= Liability ₹${expected.toFixed(2)}. Run Save 3B (RETSAVE) or Prepare Filing again (prevents RT-3BAS1070 / LG9017).`
+        );
+        err.errorCd = 'OFFSET_LIABILITY_MISMATCH';
+        throw err;
+      }
+    }
+  }
+
+  // 3. Validate live Electronic Cash Ledger across Tax, Interest & Late Fee minor heads (prevents RT-3BGC-9017)
+  const requiredCash = {
+    igst: { tx: 0, intr: 0, fee: 0 },
+    cgst: { tx: 0, intr: 0, fee: 0 },
+    sgst: { tx: 0, intr: 0, fee: 0 },
+    cess: { tx: 0, intr: 0, fee: 0 }
+  };
+
+  for (const row of pdcashList) {
+    requiredCash.igst.tx = round2(requiredCash.igst.tx + Number(row?.ipd || 0));
+    requiredCash.cgst.tx = round2(requiredCash.cgst.tx + Number(row?.cpd || 0));
+    requiredCash.sgst.tx = round2(requiredCash.sgst.tx + Number(row?.spd || 0));
+    requiredCash.cess.tx = round2(requiredCash.cess.tx + Number(row?.cspd || 0));
+    requiredCash.igst.intr = round2(requiredCash.igst.intr + Number(row?.i_intrpd || 0));
+    requiredCash.cgst.intr = round2(requiredCash.cgst.intr + Number(row?.c_intrpd || 0));
+    requiredCash.sgst.intr = round2(requiredCash.sgst.intr + Number(row?.s_intrpd || 0));
+    requiredCash.cess.intr = round2(requiredCash.cess.intr + Number(row?.cs_intrpd || 0));
+    requiredCash.cgst.fee = round2(requiredCash.cgst.fee + Number(row?.c_lfeepd || 0));
+    requiredCash.sgst.fee = round2(requiredCash.sgst.fee + Number(row?.s_lfeepd || 0));
+  }
+
+  const ledgerBalances = extractCashLedgerBalances(cashLedger);
+  if (ledgerBalances.hasCashLedger) {
+    const shortfallItems = [];
+    const shortfallHeads = {
+      igst: { tx: 0, intr: 0 },
+      cgst: { tx: 0, intr: 0, fee: 0 },
+      sgst: { tx: 0, intr: 0, fee: 0 },
+      cess: { tx: 0, intr: 0 }
+    };
+    let totalShortfall = 0;
+    let hasMinorHeadFeeOrIntrShortfall = false;
+
+    for (const [head, minorMap] of [
+      ['igst', [['tx', 'IGST Tax'], ['intr', 'IGST Interest']]],
+      ['cgst', [['tx', 'CGST Tax'], ['intr', 'CGST Interest'], ['fee', 'CGST Late Fee']]],
+      ['sgst', [['tx', 'SGST Tax'], ['intr', 'SGST Interest'], ['fee', 'SGST Late Fee']]],
+      ['cess', [['tx', 'Cess Tax'], ['intr', 'Cess Interest']]]
+    ]) {
+      for (const [minor, label] of minorMap) {
+        const reqAmt = requiredCash[head][minor];
+        const availAmt = ledgerBalances.cash[head][minor];
+        if (reqAmt > availAmt + 0.01) {
+          const diff = round2(reqAmt - availAmt);
+          shortfallHeads[head][minor] = diff;
+          totalShortfall = round2(totalShortfall + diff);
+          shortfallItems.push(`${label}: ₹${diff.toFixed(2)}`);
+          if (minor === 'intr' || minor === 'fee') {
+            hasMinorHeadFeeOrIntrShortfall = true;
+          }
+        }
+      }
+    }
+
+    if (totalShortfall > 0.01) {
+      const feeNote = hasMinorHeadFeeOrIntrShortfall
+        ? ' Note: Tax cash balance cannot auto-adjust Interest/Late Fee without a PMT-06 Challan under Interest/Fee heads or PMT-09 transfer.'
+        : '';
+      const err = ApiError.validationError(
+        `Insufficient GST Cash Ledger balance to offset GSTR-3B. Shortfall: ₹${totalShortfall.toFixed(2)} ` +
+        `(${shortfallItems.join(', ')}). Generate & pay PMT-06 Challan, then verify Cash Ledger before retrying.${feeNote}`
+      );
+      err.errorCd = 'CASH_LEDGER_SHORTFALL';
+      err.details = {
+        totalShortfall,
+        requiredCash,
+        availableCash: ledgerBalances.cash,
+        shortfallHeads
+      };
+      throw err;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Merge live GSTN RETSUM net_tax_pay rows (tax + interest + late fee) into
+ * an offset payload without mutating caller inputs. Under CGST Act s.49:
+ *  - Interest and late fee must always be paid in cash via pdcash (never pditc).
+ *  - RCM (30003) is 100% cash.
+ *  - Reconciles pdcash / pditc tx parity against portal RETSUM (prevents RT-3BAS1070 / LG9017).
+ */
+function alignOffsetPayloadWithPortalNetTaxPay(offsetPayload, portalNetTaxPay, options = {}) {
+  if (!offsetPayload || !Array.isArray(portalNetTaxPay) || portalNetTaxPay.length === 0) {
+    return offsetPayload;
+  }
+
+  const hasPositiveCashRowAmounts = (row) =>
+    [
+      'ipd', 'cpd', 'spd', 'cspd',
+      'i_intrpd', 'c_intrpd', 's_intrpd', 'cs_intrpd',
+      'c_lfeepd', 's_lfeepd'
+    ].some((k) => Number(row?.[k] || 0) > 0);
+
+  const positivePdcashTypes = new Set(
+    Array.isArray(offsetPayload.pdcash)
+      ? offsetPayload.pdcash
+        .filter((row) => hasPositiveCashRowAmounts(row))
+        .map((row) => Number(row?.trans_typ))
+        .filter((t) => Number.isFinite(t))
+      : []
+  );
+
+  const has30002Row = portalNetTaxPay.some((r) => Number(r?.trans_typ) === 30002);
+
+  // Drop empty zero RCM (30003) placeholder rows when 30002 is present and no RCM cash/tax exists
+  const activePortalNetTaxPay = portalNetTaxPay.filter((row) => {
+    const transTyp = Number(row?.trans_typ);
+    if (
+      transTyp === 30003 &&
+      has30002Row &&
+      !hasPositiveNetTaxPayRowAmounts(row) &&
+      !positivePdcashTypes.has(30003)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const effectivePortalNetTaxPay = activePortalNetTaxPay.length > 0
+    ? activePortalNetTaxPay
+    : portalNetTaxPay;
+
+  const portalTransTypes = new Set(
+    effectivePortalNetTaxPay
+      .map((r) => Number(r?.trans_typ))
+      .filter((t) => Number.isFinite(t))
+  );
+
+  // Exclude phantom 30003 RCM rows when live RETSUM has no active RCM liability ledger
+  const nextPdcash = Array.isArray(offsetPayload.pdcash)
+    ? offsetPayload.pdcash
+      .filter((row) => portalTransTypes.has(Number(row?.trans_typ)) || hasPositiveCashRowAmounts(row))
+      .map((row) => ({ ...row }))
+    : [];
+
+  let nextPditc = offsetPayload.pditc && typeof offsetPayload.pditc === 'object'
+    ? { ...offsetPayload.pditc }
+    : undefined;
+
+  const buildEmptyCashRow = (netRow, transTyp) => ({
+    liab_ldg_id: Number.isInteger(netRow.liab_ldg_id) ? netRow.liab_ldg_id : 0,
+    trans_typ: transTyp,
+    ipd: 0,
+    cpd: 0,
+    spd: 0,
+    cspd: 0,
+    i_intrpd: 0,
+    c_intrpd: 0,
+    s_intrpd: 0,
+    cs_intrpd: 0,
+    c_lfeepd: 0,
+    s_lfeepd: 0
+  });
+
+  for (const netRow of effectivePortalNetTaxPay) {
+    if (!netRow || typeof netRow !== 'object') continue;
+    const transTyp = Number(netRow.trans_typ);
+    if (!Number.isFinite(transTyp)) continue;
+
+    let cashRow = nextPdcash.find((row) => Number(row?.trans_typ) === transTyp);
+
+    // Ensure 30002 / 30003 tax rows stay strictly reconciled with portal RETSUM net_tax_pay.
+    const portalTx = {
+      igst: nonNegative(Number(netRow.igst?.tx || 0)),
+      cgst: nonNegative(Number(netRow.cgst?.tx || 0)),
+      sgst: nonNegative(Number(netRow.sgst?.tx || 0)),
+      cess: nonNegative(Number(netRow.cess?.tx || 0))
+    };
+
+    if (transTyp === 30003) {
+      const localCashTx = {
+        igst: round2(Number(cashRow?.ipd || 0)),
+        cgst: round2(Number(cashRow?.cpd || 0)),
+        sgst: round2(Number(cashRow?.spd || 0)),
+        cess: round2(Number(cashRow?.cspd || 0))
+      };
+      const maxDiff = Math.max(
+        Math.abs(portalTx.igst - localCashTx.igst),
+        Math.abs(portalTx.cgst - localCashTx.cgst),
+        Math.abs(portalTx.sgst - localCashTx.sgst),
+        Math.abs(portalTx.cess - localCashTx.cess)
+      );
+      if (maxDiff > 5.0) {
+        const err = ApiError.validationError(
+          `Portal RCM liability (RETSUM: IGST ₹${portalTx.igst}, CGST ₹${portalTx.cgst}, SGST ₹${portalTx.sgst}) ` +
+          `differs from prepared RCM cash offset (IGST ₹${localCashTx.igst}, CGST ₹${localCashTx.cgst}, SGST ₹${localCashTx.sgst}). ` +
+          `Run Save 3B (RETSAVE) before retrying.`
+        );
+        err.errorCd = 'OFFSET_LIABILITY_MISMATCH';
+        throw err;
+      }
+      if (maxDiff > 0.01) {
+        if (!cashRow) {
+          cashRow = buildEmptyCashRow(netRow, transTyp);
+          nextPdcash.push(cashRow);
+        }
+        cashRow.ipd = portalTx.igst;
+        cashRow.cpd = portalTx.cgst;
+        cashRow.spd = portalTx.sgst;
+        cashRow.cspd = portalTx.cess;
+      }
+    } else if (transTyp === 30002) {
+      const itcPerHead = sumItcAppliedPerLiabHead(nextPditc);
+      const settledTx = {
+        igst: round2(Number(cashRow?.ipd || 0) + itcPerHead.igst),
+        cgst: round2(Number(cashRow?.cpd || 0) + itcPerHead.cgst),
+        sgst: round2(Number(cashRow?.spd || 0) + itcPerHead.sgst),
+        cess: round2(Number(cashRow?.cspd || 0) + itcPerHead.cess)
+      };
+      const maxDiff = Math.max(
+        Math.abs(portalTx.igst - settledTx.igst),
+        Math.abs(portalTx.cgst - settledTx.cgst),
+        Math.abs(portalTx.sgst - settledTx.sgst),
+        Math.abs(portalTx.cess - settledTx.cess)
+      );
+
+      if (maxDiff > 5.0) {
+        const err = ApiError.validationError(
+          `Portal GSTR-3B tax liability (RETSUM: IGST ₹${portalTx.igst}, CGST ₹${portalTx.cgst}, SGST ₹${portalTx.sgst}) ` +
+          `differs from prepared offset breakdown (IGST ₹${settledTx.igst}, CGST ₹${settledTx.cgst}, SGST ₹${settledTx.sgst}). ` +
+          `Click 'Save 3B (RETSAVE)' or refresh your return data before offsetting (prevents RT-3BAS1070 / LG9017).`
+        );
+        err.errorCd = 'OFFSET_LIABILITY_MISMATCH';
+        throw err;
+      }
+
+      if (maxDiff > 0.01) {
+        const itcPool = options.availableItc || null;
+        const canRecomputeRule88a = Boolean(itcPool && typeof itcPool === 'object');
+        if (canRecomputeRule88a) {
+          const alloc = computeRule88aOffsetAllocation({
+            outwardLiab: portalTx,
+            availableItc: itcPool
+          });
+          if (!nextPditc) {
+            nextPditc = {
+              liab_ldg_id: 0,
+              trans_typ: 30002,
+              i_pdi: 0, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0
+            };
+          }
+          nextPditc.i_pdi = fmt(alloc.igstForIgst);
+          nextPditc.i_pdc = fmt(alloc.cgstForIgst);
+          nextPditc.i_pds = fmt(alloc.sgstForIgst);
+          nextPditc.c_pdi = fmt(alloc.igstForCgst);
+          nextPditc.c_pdc = fmt(alloc.cgstForCgst);
+          nextPditc.s_pdi = fmt(alloc.igstForSgst);
+          nextPditc.s_pds = fmt(alloc.sgstForSgst);
+          nextPditc.cs_pdcs = fmt(alloc.cessForCess);
+
+          if (!cashRow) {
+            cashRow = buildEmptyCashRow(netRow, transTyp);
+            nextPdcash.push(cashRow);
+          }
+          cashRow.ipd = fmt(alloc.netCashOutwardIgst);
+          cashRow.cpd = fmt(alloc.netCashOutwardCgst);
+          cashRow.spd = fmt(alloc.netCashOutwardSgst);
+          cashRow.cspd = fmt(alloc.netCashOutwardCess);
+        } else {
+          // Without full ITC pool, adjust cash only if portal >= settled ITC per head
+          if (
+            portalTx.igst + 0.001 < itcPerHead.igst ||
+            portalTx.cgst + 0.001 < itcPerHead.cgst ||
+            portalTx.sgst + 0.001 < itcPerHead.sgst ||
+            portalTx.cess + 0.001 < itcPerHead.cess
+          ) {
+            const err = ApiError.validationError(
+              `Portal GSTR-3B tax liability (RETSUM) is lower than prepared ITC offset. Run Prepare Filing again (prevents RT-3BAS1070).`
+            );
+            err.errorCd = 'OFFSET_LIABILITY_MISMATCH';
+            throw err;
+          }
+          if (!cashRow) {
+            cashRow = buildEmptyCashRow(netRow, transTyp);
+            nextPdcash.push(cashRow);
+          }
+          cashRow.ipd = fmt(portalTx.igst - itcPerHead.igst);
+          cashRow.cpd = fmt(portalTx.cgst - itcPerHead.cgst);
+          cashRow.spd = fmt(portalTx.sgst - itcPerHead.sgst);
+          cashRow.cspd = fmt(portalTx.cess - itcPerHead.cess);
+        }
+      }
+    }
+
+    const needsCashRow =
+      hasPositiveRowFeeOrInterest(netRow) ||
+      nextPdcash.length === 0 ||
+      (transTyp === 30003 && hasPositiveNetTaxPayRowAmounts(netRow));
+
+    if (!cashRow && needsCashRow) {
+      cashRow = buildEmptyCashRow(netRow, transTyp);
+      nextPdcash.push(cashRow);
+    }
+
+    if (!cashRow) continue;
+
+    cashRow.i_intrpd = round2(Math.max(Number(cashRow.i_intrpd || 0), Number(netRow.igst?.intr || 0)));
+    cashRow.c_intrpd = round2(Math.max(Number(cashRow.c_intrpd || 0), Number(netRow.cgst?.intr || 0)));
+    cashRow.s_intrpd = round2(Math.max(Number(cashRow.s_intrpd || 0), Number(netRow.sgst?.intr || 0)));
+    cashRow.cs_intrpd = round2(Math.max(Number(cashRow.cs_intrpd || 0), Number(netRow.cess?.intr || 0)));
+    cashRow.c_lfeepd = round2(Math.max(Number(cashRow.c_lfeepd || 0), Number(netRow.cgst?.fee || 0)));
+    cashRow.s_lfeepd = round2(Math.max(Number(cashRow.s_lfeepd || 0), Number(netRow.sgst?.fee || 0)));
+  }
+
+  return {
+    ...offsetPayload,
+    ...(nextPditc ? { pditc: nextPditc } : {}),
+    ...(Array.isArray(offsetPayload.pdcash) || nextPdcash.length > 0 ? { pdcash: nextPdcash } : {}),
+    pdnls: Array.isArray(offsetPayload.pdnls) ? offsetPayload.pdnls : [],
+    nettaxpay: effectivePortalNetTaxPay
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1141,7 +2045,7 @@ class Gstr3bService {
    * Prepares GSTR-3B return payload, RETOFFSET payload, and financial summary.
    * Enforces Section 49(4) of the CGST Act (RCM liability is strictly 100% payable in cash).
    */
-  static async preparePayload(workspaceId, gstin, period) {
+  static async preparePayload(workspaceId, gstin, period, options = {}) {
     if (!workspaceId) throw ApiError.validationError('Active workspaceId is required to prepare GSTR-3B.');
 
     const normGstin = (gstin || '').trim().toUpperCase();
@@ -1382,6 +2286,175 @@ class Gstr3bService {
       addItc(itcAvail, getItcCategory(b), absVals);
     });
 
+    // Fallback: If local workspace invoices and bills are empty, check if portal return exists
+    // (e.g. return previously synced from GSTN/TaxPro, or live portal summary from Finagg/TaxPro).
+    if (activeInvoices.length === 0 && activeBills.length === 0) {
+      let portalDoc = null;
+
+      try {
+        const ReturnModel = require('../models/Return');
+        const { decrypt } = require('../utils/crypto');
+        const cached = await ReturnModel.findOne({
+          period,
+          type: 'GSTR3B',
+          $or: [
+            ...(workspaceId ? [{ workspaceId }] : []),
+            { gstin: normGstin }
+          ]
+        }).lean();
+
+        if (cached?.dataEnc) {
+          portalDoc = decrypt(cached.dataEnc, true);
+        }
+      } catch (cacheErr) {
+        // Non-fatal cache lookup
+      }
+
+      if (!portalDoc && options.provider && options.gstToken) {
+        try {
+          const live = await options.provider.getGstr3bRetSum(normGstin, period, {
+            username: options.username,
+            token: options.gstToken,
+            gstToken: options.gstToken
+          });
+          portalDoc = live?.data || live;
+        } catch (liveErr) {
+          // Non-fatal live fetch
+        }
+      }
+
+      if (!portalDoc && options.body?.summary) {
+        portalDoc = options.body;
+      }
+
+      if (portalDoc && !portalDoc.isNil && (portalDoc.sup_details || portalDoc.itc_elg || portalDoc.rows)) {
+        const sup = portalDoc.sup_details;
+        const itc = portalDoc.itc_elg;
+
+        if (sup?.osup_det) {
+          sup31a_txval = Number(sup.osup_det.txval || 0);
+          sup31a_iamt = Number(sup.osup_det.iamt || 0);
+          sup31a_camt = Number(sup.osup_det.camt || 0);
+          sup31a_samt = Number(sup.osup_det.samt || 0);
+          sup31a_csamt = Number(sup.osup_det.csamt || 0);
+        }
+        if (sup?.osup_zero) {
+          sup31b_txval = Number(sup.osup_zero.txval || 0);
+          sup31b_iamt = Number(sup.osup_zero.iamt || 0);
+          sup31b_csamt = Number(sup.osup_zero.csamt || 0);
+        }
+        if (sup?.osup_nil_exmp) {
+          sup31c_txval = Number(sup.osup_nil_exmp.txval || 0);
+        }
+        if (sup?.isup_rev) {
+          sup31d_txval = Number(sup.isup_rev.txval || 0);
+          sup31d_iamt = Number(sup.isup_rev.iamt || 0);
+          sup31d_camt = Number(sup.isup_rev.camt || 0);
+          sup31d_samt = Number(sup.isup_rev.samt || 0);
+          sup31d_csamt = Number(sup.isup_rev.csamt || 0);
+        }
+        if (sup?.osup_nongst) {
+          sup31e_txval = Number(sup.osup_nongst.txval || 0);
+        }
+
+        if (!sup && Array.isArray(portalDoc.rows)) {
+          portalDoc.rows.forEach((r) => {
+            const lbl = String(r?.label || '').toLowerCase();
+            if (lbl.includes('3.1(a)') || lbl.includes('3.1 - outward')) {
+              sup31a_txval += Number(r.taxable || 0);
+              sup31a_iamt += Number(r.igst || 0);
+              sup31a_camt += Number(r.cgst || 0);
+              sup31a_samt += Number(r.sgst || 0);
+              sup31a_csamt += Number(r.cess || 0);
+            } else if (lbl.includes('3.1(b)')) {
+              sup31b_txval += Number(r.taxable || 0);
+              sup31b_iamt += Number(r.igst || 0);
+              sup31b_csamt += Number(r.cess || 0);
+            } else if (lbl.includes('3.1(c)')) {
+              sup31c_txval += Number(r.nilValue || r.taxable || 0);
+            } else if (lbl.includes('3.1(d)') || lbl.includes('reverse charge')) {
+              sup31d_txval += Number(r.taxable || 0);
+              sup31d_iamt += Number(r.igst || 0);
+              sup31d_camt += Number(r.cgst || 0);
+              sup31d_samt += Number(r.sgst || 0);
+              sup31d_csamt += Number(r.cess || 0);
+            } else if (lbl.includes('3.1(e)')) {
+              sup31e_txval += Number(r.nilValue || r.taxable || 0);
+            }
+          });
+        }
+
+        if (itc?.itc_avl) {
+          const avlList = Array.isArray(itc.itc_avl) ? itc.itc_avl : [itc.itc_avl];
+          for (const item of avlList) {
+            const ty = String(item?.ty || 'OTH').toUpperCase();
+            if (itcAvail[ty]) {
+              addItc(itcAvail, ty, {
+                iamt: Number(item?.iamt || 0),
+                camt: Number(item?.camt || 0),
+                samt: Number(item?.samt || 0),
+                csamt: Number(item?.csamt || 0)
+              });
+            }
+          }
+        } else if (Array.isArray(portalDoc.rows)) {
+          portalDoc.rows.forEach((r) => {
+            const lbl = String(r?.label || '').toLowerCase();
+            if (lbl.startsWith('4') || lbl.includes('eligible itc')) {
+              addItc(itcAvail, 'OTH', {
+                iamt: Number(r.igst || 0),
+                camt: Number(r.cgst || 0),
+                samt: Number(r.sgst || 0),
+                csamt: Number(r.cess || 0)
+              });
+            }
+          });
+        }
+
+        if (itc?.itc_rev) {
+          const revList = Array.isArray(itc.itc_rev) ? itc.itc_rev : [itc.itc_rev];
+          for (const item of revList) {
+            const ty = String(item?.ty || 'OTH').toUpperCase();
+            const targetTy = ty === 'RUL' ? 'RUL' : 'OTH';
+            addItc(itcRev, targetTy, {
+              iamt: Number(item?.iamt || 0),
+              camt: Number(item?.camt || 0),
+              samt: Number(item?.samt || 0),
+              csamt: Number(item?.csamt || 0)
+            });
+          }
+        }
+
+        if (itc?.itc_inelg) {
+          const inelgList = Array.isArray(itc.itc_inelg) ? itc.itc_inelg : [itc.itc_inelg];
+          for (const item of inelgList) {
+            const ty = String(item?.ty || 'OTH').toUpperCase();
+            const targetTy = ty === 'RUL' ? 'RUL' : 'OTH';
+            addItc(itcInelg, targetTy, {
+              iamt: Number(item?.iamt || 0),
+              camt: Number(item?.camt || 0),
+              samt: Number(item?.samt || 0),
+              csamt: Number(item?.csamt || 0)
+            });
+          }
+        }
+
+        if (portalDoc.inter_sup) {
+          if (Array.isArray(portalDoc.inter_sup.comp_details)) {
+            portalDoc.inter_sup.comp_details.forEach((item) => interStateComp.set(item.pos, item));
+          }
+          if (Array.isArray(portalDoc.inter_sup.uin_details)) {
+            portalDoc.inter_sup.uin_details.forEach((item) => interStateUin.set(item.pos, item));
+          }
+          if (Array.isArray(portalDoc.inter_sup.unreg_details)) {
+            portalDoc.inter_sup.unreg_details.forEach((item) => interStateUnreg.set(item.pos, item));
+          }
+        }
+
+        warnings.push('Prepared GSTR-3B payload using active portal return data because local invoice/bill records were empty.');
+      }
+    }
+
     // Validate / normalize outward buckets
     sup31a_txval = money(sup31a_txval, 'Table 3.1(a) taxable value', { warnings });
     sup31a_iamt = money(sup31a_iamt, 'Table 3.1(a) IGST', { warnings });
@@ -1487,82 +2560,61 @@ class Gstr3bService {
     const rcmLiabSgst = nonNegative(sup31d_samt);
     const rcmLiabCess = nonNegative(sup31d_csamt);
 
-    // 3. Statutory ITC Cross-Utilization Order under CGST Rule 88A
+    // 3. Statutory Electronic Credit Ledger Opening Balance (PMT-02) & Table 4 ITC Pool
+    const rawLedger = options.cashLedger || options.creditLedger || options.body?.cashLedger || options.body?.creditLedger;
+    const parsedLedger = extractCashLedgerBalances(rawLedger);
+    const openingItcIgst = parsedLedger.itc.igst;
+    const openingItcCgst = parsedLedger.itc.cgst;
+    const openingItcSgst = parsedLedger.itc.sgst;
+    const openingItcCess = parsedLedger.itc.cess;
+
+    // Total available ITC under Section 49(5) = PMT-02 opening balance + Current Period Table 4 Net ITC
+    const totalAvailItcIgst = round2(openingItcIgst + totalItcIgst);
+    const totalAvailItcCgst = round2(openingItcCgst + totalItcCgst);
+    const totalAvailItcSgst = round2(openingItcSgst + totalItcSgst);
+    const totalAvailItcCess = round2(openingItcCess + totalItcCess);
+
+    const availableItcPool = {
+      igst: totalAvailItcIgst,
+      cgst: totalAvailItcCgst,
+      sgst: totalAvailItcSgst,
+      cess: totalAvailItcCess
+    };
+
+    // 4. Statutory ITC Cross-Utilization Order under CGST Rule 88A
     // Note: ITC only offsets Outward Liability (Ledger 30002). It NEVER touches RCM (Ledger 30003).
-    let remItcIgst = totalItcIgst;
-    let remItcCgst = totalItcCgst;
-    let remItcSgst = totalItcSgst;
-    let remItcCess = totalItcCess;
-
-    let balLiabIgst = outwardLiabIgst;
-    let balLiabCgst = outwardLiabCgst;
-    let balLiabSgst = outwardLiabSgst;
-    let balLiabCess = outwardLiabCess;
-
-    // Step 1: IGST ITC fully against IGST liability
-    const igstForIgst = Math.min(balLiabIgst, remItcIgst);
-    balLiabIgst = round2(balLiabIgst - igstForIgst);
-    remItcIgst = round2(remItcIgst - igstForIgst);
-
-    // Step 2 & 3: Remaining IGST ITC against CGST, then SGST
-    const igstForCgst = Math.min(balLiabCgst, remItcIgst);
-    balLiabCgst = round2(balLiabCgst - igstForCgst);
-    remItcIgst = round2(remItcIgst - igstForCgst);
-
-    const igstForSgst = Math.min(balLiabSgst, remItcIgst);
-    balLiabSgst = round2(balLiabSgst - igstForSgst);
-    remItcIgst = round2(remItcIgst - igstForSgst);
-
-    // Step 4: CGST ITC against CGST liability
-    const cgstForCgst = Math.min(balLiabCgst, remItcCgst);
-    balLiabCgst = round2(balLiabCgst - cgstForCgst);
-    remItcCgst = round2(remItcCgst - cgstForCgst);
-
-    // Step 5: SGST ITC against SGST liability
-    const sgstForSgst = Math.min(balLiabSgst, remItcSgst);
-    balLiabSgst = round2(balLiabSgst - sgstForSgst);
-    remItcSgst = round2(remItcSgst - sgstForSgst);
-
-    // Step 6 & 7: Remaining CGST & SGST ITC against IGST liability
-    let cgstForIgst = 0;
-    let sgstForIgst = 0;
-
-    if (balLiabIgst > 0) {
-      const halfLiab = round2(balLiabIgst / 2);
-      const equalPortion = Math.min(remItcCgst, remItcSgst, halfLiab);
-
-      if (equalPortion > 0) {
-        cgstForIgst += equalPortion;
-        sgstForIgst += equalPortion;
-        balLiabIgst = round2(balLiabIgst - (equalPortion * 2));
-        remItcCgst = round2(remItcCgst - equalPortion);
-        remItcSgst = round2(remItcSgst - equalPortion);
-      }
-
-      if (balLiabIgst > 0) {
-        if (remItcCgst > 0) {
-          const extraCgst = Math.min(balLiabIgst, remItcCgst);
-          cgstForIgst += extraCgst;
-          balLiabIgst = round2(balLiabIgst - extraCgst);
-          remItcCgst = round2(remItcCgst - extraCgst);
-        } else if (remItcSgst > 0) {
-          const extraSgst = Math.min(balLiabIgst, remItcSgst);
-          sgstForIgst += extraSgst;
-          balLiabIgst = round2(balLiabIgst - extraSgst);
-          remItcSgst = round2(remItcSgst - extraSgst);
-        }
-      }
-    }
-
-    // Step 8: Cess ITC against Cess liability
-    const cessForCess = Math.min(balLiabCess, remItcCess);
-    balLiabCess = round2(balLiabCess - cessForCess);
-    remItcCess = round2(remItcCess - cessForCess);
-
-    const netCashOutwardIgst = nonNegative(balLiabIgst);
-    const netCashOutwardCgst = nonNegative(balLiabCgst);
-    const netCashOutwardSgst = nonNegative(balLiabSgst);
-    const netCashOutwardCess = nonNegative(balLiabCess);
+    const {
+      igstForIgst,
+      igstForCgst,
+      igstForSgst,
+      cgstForCgst,
+      sgstForSgst,
+      cgstForIgst,
+      sgstForIgst,
+      cessForCess,
+      remItcIgst,
+      remItcCgst,
+      remItcSgst,
+      remItcCess,
+      netCashOutwardIgst,
+      netCashOutwardCgst,
+      netCashOutwardSgst,
+      netCashOutwardCess
+    } = computeRule88aOffsetAllocation({
+      outwardLiab: {
+        igst: outwardLiabIgst,
+        cgst: outwardLiabCgst,
+        sgst: outwardLiabSgst,
+        cess: outwardLiabCess
+      },
+      rcmLiab: {
+        igst: rcmLiabIgst,
+        cgst: rcmLiabCgst,
+        sgst: rcmLiabSgst,
+        cess: rcmLiabCess
+      },
+      availableItc: availableItcPool
+    });
 
     const totalNetCashPayable = round2(
       netCashOutwardIgst +
@@ -1575,8 +2627,15 @@ class Gstr3bService {
       rcmLiabCess
     );
 
-    const hasOutwardActivity = activeInvoices.length > 0;
-    const hasInwardActivity = activeBills.length > 0;
+    const hasOutwardActivity =
+      activeInvoices.length > 0 ||
+      sup31a_txval > 0 ||
+      sup31b_txval > 0 ||
+      sup31c_txval > 0 ||
+      sup31e_txval > 0;
+    const hasInwardActivity =
+      activeBills.length > 0 ||
+      sup31d_txval > 0;
 
     const hasOutwardLiability =
       outwardLiabIgst > 0 ||
@@ -1639,6 +2698,15 @@ class Gstr3bService {
       itcCgst: fmt(totalItcCgst),
       itcSgst: fmt(totalItcSgst),
       itcCess: fmt(totalItcCess),
+
+      openingItc: fmt(openingItcIgst + openingItcCgst + openingItcSgst + openingItcCess),
+      openingItcIgst: fmt(openingItcIgst),
+      openingItcCgst: fmt(openingItcCgst),
+      openingItcSgst: fmt(openingItcSgst),
+      openingItcCess: fmt(openingItcCess),
+
+      totalAvailableItc: fmt(totalAvailItcIgst + totalAvailItcCgst + totalAvailItcSgst + totalAvailItcCess),
+      surplusItc: fmt(remItcIgst + remItcCgst + remItcSgst + remItcCess),
 
       netCashPayable: fmt(totalNetCashPayable),
       netCashOutward: fmt(netCashOutwardIgst + netCashOutwardCgst + netCashOutwardSgst + netCashOutwardCess),
@@ -1915,34 +2983,92 @@ class Gstr3bService {
       sgstForIgst > 0 ||
       cessForCess > 0;
 
-    const pditc = hasItcUtilization
-      ? {
+    const pditc = {
+      liab_ldg_id: 30002,
+      trans_typ: 30002,
+      i_pdi: fmt(igstForIgst),
+      i_pdc: fmt(cgstForIgst),
+      i_pds: fmt(sgstForIgst),
+      c_pdi: fmt(igstForCgst),
+      c_pdc: fmt(cgstForCgst),
+      s_pdi: fmt(igstForSgst),
+      s_pds: fmt(sgstForSgst),
+      cs_pdcs: fmt(cessForCess)
+    };
+
+    const effectivePdcash = pdcash.length ? pdcash : [
+      {
         liab_ldg_id: 30002,
         trans_typ: 30002,
-        i_pdi: fmt(igstForIgst),
-        i_pdc: fmt(cgstForIgst),
-        i_pds: fmt(sgstForIgst),
-        c_pdi: fmt(igstForCgst),
-        c_pdc: fmt(cgstForCgst),
-        s_pdi: fmt(igstForSgst),
-        s_pds: fmt(sgstForSgst),
-        cs_pdcs: fmt(cessForCess)
+        ipd: 0,
+        cpd: 0,
+        spd: 0,
+        cspd: 0,
+        i_intrpd: 0,
+        c_intrpd: 0,
+        s_intrpd: 0,
+        cs_intrpd: 0,
+        c_lfeepd: 0,
+        s_lfeepd: 0
       }
-      : null;
+    ];
 
-    const offsetPayload =
-      pdcash.length || pditc
-        ? {
-          ...(pdcash.length ? { pdcash } : {}),
-          ...(pditc ? { pditc } : {})
-        }
-        : null;
+    if (hasRcmLiability && !effectivePdcash.some(r => r.liab_ldg_id === 30003)) {
+      effectivePdcash.push({
+        liab_ldg_id: 30003,
+        trans_typ: 30003,
+        ipd: 0,
+        cpd: 0,
+        spd: 0,
+        cspd: 0,
+        i_intrpd: 0,
+        c_intrpd: 0,
+        s_intrpd: 0,
+        cs_intrpd: 0,
+        c_lfeepd: 0,
+        s_lfeepd: 0
+      });
+    }
+
+    const nettaxpay = [];
+
+    if (hasRcmLiability) {
+      nettaxpay.push({
+        trans_typ: 30003,
+        trans_desc: 'Reverse charge',
+        liab_ldg_id: 30003,
+        igst: { tx: fmt(rcmLiabIgst), intr: 0 },
+        cgst: { tx: fmt(rcmLiabCgst), intr: 0, fee: 0 },
+        sgst: { tx: fmt(rcmLiabSgst), intr: 0, fee: 0 },
+        cess: { tx: fmt(rcmLiabCess), intr: 0 }
+      });
+    }
+
+    if (hasOutwardActivity || hasOutwardLiability || hasItcUtilization) {
+      nettaxpay.push({
+        trans_typ: 30002,
+        trans_desc: 'Other than reverse charge',
+        liab_ldg_id: 30002,
+        igst: { tx: fmt(outwardLiabIgst), intr: 0 },
+        cgst: { tx: fmt(outwardLiabCgst), intr: 0, fee: 0 },
+        sgst: { tx: fmt(outwardLiabSgst), intr: 0, fee: 0 },
+        cess: { tx: fmt(outwardLiabCess), intr: 0 }
+      });
+    }
+
+    const offsetPayload = {
+      pdcash: effectivePdcash,
+      pditc,
+      nettaxpay,
+      pdnls: []
+    };
 
     // Validate before returning. Controller hashes this payload, so it must be stable.
     validateGstr3bPayload(payload);
 
     if (offsetPayload) {
-      validateGstr3bOffsetPayload(offsetPayload);
+      validateGstr3bOffsetPayload(offsetPayload, { requirePositiveAmounts: false });
+      validatePreOffsetSufficiency({ offsetPayload, availableItc: availableItcPool });
     }
 
     return {
@@ -1950,7 +3076,8 @@ class Gstr3bService {
       payload,
       offsetPayload,
       summary,
-      warnings
+      warnings,
+      availableItcPool
     };
   }
 
@@ -1961,34 +3088,34 @@ class Gstr3bService {
     if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
     if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
 
-    const prepared = await this.preparePayload(workspaceId, normGstin, period);
-
-    if (prepared.isNil) {
-      await writeAudit({
-        workspaceId,
-        memberId: options.memberId || null,
-        action: 'GSTR3B_NIL_SAVE_SKIPPED',
-        details: {
-          gstin: normGstin,
-          period,
-          summary: prepared.summary
-        },
-        status: 'SUCCESS'
-      });
-
-      return {
-        success: true,
-        nil: true,
-        saved: false,
-        message: 'Nil GSTR-3B does not require regular RETSAVE through this service. Use NilReturnService for portal-confirmed nil filing.',
-        summary: prepared.summary,
-        warnings: prepared.warnings
-      };
-    }
-
     const isLive = isLiveFilingEnabled();
 
     if (!isLive) {
+      const prepared = await this.preparePayload(workspaceId, normGstin, period, options);
+
+      if (prepared.isNil) {
+        await writeAudit({
+          workspaceId,
+          memberId: options.memberId || null,
+          action: 'GSTR3B_NIL_SAVE_SKIPPED',
+          details: {
+            gstin: normGstin,
+            period,
+            summary: prepared.summary
+          },
+          status: 'SUCCESS'
+        });
+
+        return {
+          success: true,
+          nil: true,
+          saved: false,
+          message: 'Nil GSTR-3B does not require regular RETSAVE through this service. Use NilReturnService for portal-confirmed nil filing.',
+          summary: prepared.summary,
+          warnings: prepared.warnings
+        };
+      }
+
       await writeAudit({
         workspaceId,
         memberId: options.memberId || null,
@@ -2014,27 +3141,148 @@ class Gstr3bService {
     }
 
     const FinaggService = require('./finagg.service');
-    const provider = FinaggService.getProvider();
+    const provider = options.provider || FinaggService.getProvider();
 
     if (!provider || typeof provider.saveGstr3b !== 'function') {
       throw ApiError.providerError('Active GST provider does not support GSTR-3B RETSAVE.', 502);
     }
 
-    const saveResult = await provider.saveGstr3b(prepared.payload, {
+    const providerOpts = {
       gstin: normGstin,
       period,
       username: options.username,
       token: options.gstToken || options.token,
       gstToken: options.gstToken || options.token
+    };
+
+    // Guard: do not overwrite an already-offset or filed return on GST portal via RETSAVE.
+    if (typeof provider.getGstr3bRetSum === 'function') {
+      let liveRetSum = null;
+      try {
+        liveRetSum = await provider.getGstr3bRetSum(normGstin, period, providerOpts);
+      } catch {
+        liveRetSum = null;
+      }
+
+      if (liveRetSum) {
+        const retStatus = String(liveRetSum?.data?.ret_status || liveRetSum?.ret_status || '').toUpperCase();
+        if (retStatus === 'FIL' || retStatus === 'FILED') {
+          throw ApiError.validationError('GSTR-3B for this period is already filed on the GST portal.');
+        }
+
+        const txPmt = liveRetSum?.data?.tx_pmt || liveRetSum?.tx_pmt;
+        const hasPositivePayment = (rows) => {
+          const arr = Array.isArray(rows) ? rows : (rows && typeof rows === 'object' ? [rows] : []);
+          return arr.some((row) =>
+            Object.entries(row || {}).some(([k, v]) => k !== 'liab_ldg_id' && k !== 'trans_typ' && Number(v) > 0)
+          );
+        };
+        const alreadyOffsetOnPortal =
+          retStatus === 'OFFSET' ||
+          hasPositivePayment(txPmt?.pditc) ||
+          hasPositivePayment(txPmt?.pdcash);
+
+        if (alreadyOffsetOnPortal) {
+          return {
+            success: true,
+            alreadyOffset: true,
+            saved: false,
+            ref_id: 'PORTAL-ALREADY-OFFSET',
+            reference_id: 'PORTAL-ALREADY-OFFSET',
+            message: 'GSTR-3B liability is already offset on the GST portal. Skipping RETSAVE to preserve existing portal offset.'
+          };
+        }
+      }
+    }
+
+    let resolvedCashLedger = options.cashLedger || options.creditLedger || null;
+    if (!resolvedCashLedger && typeof provider.getCashItcBalance === 'function') {
+      try {
+        const ledgerRes = await provider.getCashItcBalance(normGstin, period, providerOpts);
+        resolvedCashLedger = ledgerRes?.data || ledgerRes || null;
+      } catch {
+        resolvedCashLedger = null;
+      }
+    }
+
+    const prepared = await this.preparePayload(workspaceId, normGstin, period, {
+      ...options,
+      provider,
+      cashLedger: resolvedCashLedger
     });
 
-    const refId = saveResult?.reference_id || saveResult?.ref_id;
+    if (prepared.isNil) {
+      await writeAudit({
+        workspaceId,
+        memberId: options.memberId || null,
+        action: 'GSTR3B_NIL_SAVE_SKIPPED',
+        details: {
+          gstin: normGstin,
+          period,
+          summary: prepared.summary
+        },
+        status: 'SUCCESS'
+      });
+
+      return {
+        success: true,
+        nil: true,
+        saved: false,
+        message: 'Nil GSTR-3B does not require regular RETSAVE through this service. Use NilReturnService for portal-confirmed nil filing.',
+        summary: prepared.summary,
+        warnings: prepared.warnings
+      };
+    }
+
+    const saveResult = await provider.saveGstr3b(prepared.payload, providerOpts);
+
+    const refId =
+      saveResult?.reference_id ||
+      saveResult?.ref_id ||
+      saveResult?.acknum ||
+      saveResult?.ack_num ||
+      saveResult?.acknowledgement_number;
 
     if (!refId) {
       throw ApiError.providerError(
-        'GSTR-3B RETSAVE did not return required reference_id. Save was not confirmed.',
+        'GSTR-3B RETSAVE did not return a recognised reference_id or acknowledgement number. Save was not confirmed.',
         502
       );
+    }
+
+    let portalStatus = null;
+    if (typeof provider.trackStatus === 'function') {
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        try {
+          const statusRes = await provider.trackStatus(refId, {
+            ...providerOpts,
+            ret_period: period,
+            returnType: 'GSTR3B'
+          });
+          portalStatus = String(statusRes?.status_cd || '').toUpperCase() || null;
+          if (portalStatus === 'P') break;
+          if (portalStatus === 'PE' || portalStatus === 'ER') {
+            const report = statusRes?.error_report || statusRes?.data?.error_report || null;
+            const errMsg =
+              report?.error_msg ||
+              report?.message ||
+              statusRes?.data?.error?.message ||
+              statusRes?.data?.message ||
+              (typeof report === 'string' ? report : null);
+            throw ApiError.providerError(
+              `GSTR-3B RETSAVE rejected by GST portal (${portalStatus})${errMsg ? `: ${errMsg}` : '.'}`,
+              400
+            );
+          }
+        } catch (trackErr) {
+          if (trackErr?.code && trackErr.statusCode === 400) {
+            throw trackErr;
+          }
+        }
+        if (attempt < 5) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+      }
     }
 
     await writeAudit({
@@ -2045,6 +3293,7 @@ class Gstr3bService {
         gstin: normGstin,
         period,
         ref_id: refId,
+        portalStatus,
         summary: prepared.summary
       },
       status: 'SUCCESS'
@@ -2054,6 +3303,7 @@ class Gstr3bService {
       success: true,
       ref_id: refId,
       reference_id: refId,
+      portalStatus,
       summary: prepared.summary,
       payload: prepared.payload,
       offsetPayload: prepared.offsetPayload,
@@ -2093,9 +3343,9 @@ class Gstr3bService {
       throw ApiError.validationError('Offset payload is required to offset GSTR-3B liabilities.');
     }
 
-    validateGstr3bOffsetPayload(body);
+    validateGstr3bOffsetPayload(body, { requirePositiveAmounts: false });
 
-    if (!hasOffsetPaymentDetails(body)) {
+    if (!hasRealOffsetAmounts(body)) {
       if (options.body) {
         throw ApiError.validationError('Offset payload must contain non-zero pdcash / pditc / pdnls amounts.');
       }
@@ -2114,6 +3364,61 @@ class Gstr3bService {
     if (!provider || typeof provider.offsetGstr3b !== 'function') {
       throw ApiError.providerError('Active GST provider does not support GSTR-3B liability offset.', 502);
     }
+
+    // Ensure RETOFFSET has live Cash & ITC Ledger snapshot when available so cash/fee/ITC shortfall
+    // is caught before calling GSTN (prevents RT-3BGC-9017 / RT-3BAS1069).
+    let resolvedCashLedger = options.cashLedger || options.creditLedger || null;
+    if (!resolvedCashLedger && typeof provider.getCashItcBalance === 'function') {
+      try {
+        const ledgerRes = await provider.getCashItcBalance(normGstin, period, {
+          username: options.username,
+          token: options.gstToken || options.token,
+          gstToken: options.gstToken || options.token
+        });
+        resolvedCashLedger = ledgerRes?.data || ledgerRes || null;
+      } catch {
+        resolvedCashLedger = null;
+      }
+    }
+
+    // RETOFFSET's nettaxpay rows describe the liability from the latest RETSUM.
+    // Reuse GSTN's live figures when available and reconcile tax/interest/fee parity before dispatch.
+    if (typeof provider.getGstr3bRetSum === 'function') {
+      try {
+        const liveSummary = await provider.getGstr3bRetSum(normGstin, period, {
+          username: options.username,
+          token: options.gstToken || options.token,
+          gstToken: options.gstToken || options.token
+        });
+        const liveNetTaxPay = normalizePortalNetTaxPay(liveSummary);
+        if (liveNetTaxPay) {
+          body = alignOffsetPayloadWithPortalNetTaxPay(body, liveNetTaxPay, {
+            availableItc: prepared?.availableItcPool || null
+          });
+          validateGstr3bOffsetPayload(body, { requirePositiveAmounts: false });
+          console.info('[GSTR3B] RETOFFSET nettaxpay aligned with live RETSUM', {
+            gstin: normGstin,
+            period,
+            rowCount: liveNetTaxPay.length
+          });
+        }
+      } catch (liveSummaryError) {
+        if (liveSummaryError?.errorCd === 'OFFSET_LIABILITY_MISMATCH') {
+          throw liveSummaryError;
+        }
+        console.warn('[GSTR3B] Could not refresh RETSUM before RETOFFSET; continuing with prepared payload', {
+          gstin: normGstin,
+          period,
+          message: liveSummaryError?.message || String(liveSummaryError)
+        });
+      }
+    }
+
+    validatePreOffsetSufficiency({
+      offsetPayload: body,
+      cashLedger: resolvedCashLedger,
+      availableItc: prepared?.availableItcPool || null
+    });
 
     const offsetResult = await provider.offsetGstr3b(period, {
       gstin: normGstin,
@@ -2148,8 +3453,172 @@ class Gstr3bService {
     return validateGstr3bPayload(payload);
   }
 
-  static validateOffsetPayload(body) {
-    return validateGstr3bOffsetPayload(body);
+  static validateOffsetPayload(body, options = {}) {
+    return validateGstr3bOffsetPayload(body, options);
+  }
+
+  static normalizePortalNetTaxPay(summary) {
+    return normalizePortalNetTaxPay(summary);
+  }
+
+  static alignOffsetPayloadWithPortalNetTaxPay(offsetPayload, portalNetTaxPay, options = {}) {
+    return alignOffsetPayloadWithPortalNetTaxPay(offsetPayload, portalNetTaxPay, options);
+  }
+
+  static computeRule88aOffsetAllocation(params) {
+    return computeRule88aOffsetAllocation(params);
+  }
+
+  static extractCashLedgerBalances(cashLedger) {
+    return extractCashLedgerBalances(cashLedger);
+  }
+
+  static validatePreOffsetSufficiency(params) {
+    return validatePreOffsetSufficiency(params);
+  }
+
+  static async saveOpeningBalance(workspaceId, gstin, period, payload, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    const res = await FinaggService.saveGstr3bOpeningBalance(normGstin, period, payload, {
+      workspaceId,
+      ...options
+    });
+
+    if (workspaceId) {
+      await writeAudit({
+        workspaceId,
+        memberId: options.memberId || null,
+        action: 'GSTR3B_SAVE_OPENING_BALANCE',
+        details: { gstin: normGstin, period, res },
+        status: 'SUCCESS'
+      });
+    }
+
+    return res;
+  }
+
+  static async getOpeningBalance(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.getGstr3bOpeningBalance(normGstin, period, {
+      workspaceId,
+      ...options
+    });
+  }
+
+  static async getItcReversalBalance(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.getGstr3bItcReversalBalance(normGstin, period, {
+      workspaceId,
+      ...options
+    });
+  }
+
+  static async getLatestRcmBalance(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.getGstr3bLatestRcmBalance(normGstin, period, {
+      workspaceId,
+      ...options
+    });
+  }
+
+  static async savePastLiabilityBreakup(workspaceId, gstin, period, payload, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    const res = await FinaggService.saveGstr3bPastLiabilityBreakup(normGstin, period, payload, {
+      workspaceId,
+      ...options
+    });
+
+    if (workspaceId) {
+      await writeAudit({
+        workspaceId,
+        memberId: options.memberId || null,
+        action: 'GSTR3B_SAVE_PAST_LIABILITY_BREAKUP',
+        details: { gstin: normGstin, period, res },
+        status: 'SUCCESS'
+      });
+    }
+
+    return res;
+  }
+
+  static async getSystemCalculatedInterest(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.getGstr3bRetInt(normGstin, period, {
+      workspaceId,
+      ...options
+    });
+  }
+
+  static async recomputeInterest(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    const res = await FinaggService.recomputeGstr3bInterest(normGstin, period, {
+      workspaceId,
+      ...options
+    });
+
+    if (workspaceId) {
+      await writeAudit({
+        workspaceId,
+        memberId: options.memberId || null,
+        action: 'GSTR3B_RECOMPUTE_INTEREST',
+        details: { gstin: normGstin, period, res },
+        status: 'SUCCESS'
+      });
+    }
+
+    return res;
+  }
+
+  static async validateAgainstAutoCalc(workspaceId, gstin, period, payload, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.validateGstr3bAutoCalculated(normGstin, period, payload, {
+      workspaceId,
+      ...options
+    });
+  }
+
+  static async getAutoLiability(workspaceId, gstin, period, options = {}) {
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid return period format. Must be MMYYYY.');
+
+    const FinaggService = require('./finagg.service');
+    return FinaggService.getGstr3bAutoLiab(normGstin, period, {
+      workspaceId,
+      ...options
+    });
   }
 }
 

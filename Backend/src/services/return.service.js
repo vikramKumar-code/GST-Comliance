@@ -57,12 +57,42 @@ const ALLOW_LOCAL_SYNTHESIS =
   String(process.env.GST_ENABLE_LOCAL_RETURN_SYNTHESIS || 'true').toLowerCase() === 'true';
 
 // Credit-saving caches & in-flight deduplication (bypassed when forceSync=true or NODE_ENV=test).
-const SUMMARY_CACHE_TTL_MS = Number(process.env.GST_SUMMARY_CACHE_TTL_MS || 5 * 60 * 1000);
+const SUMMARY_CACHE_TTL_MS = Number(process.env.GST_SUMMARY_CACHE_TTL_MS || 15 * 60 * 1000);
 const NEGATIVE_RETURN_TTL_MS = Number(process.env.GST_NEGATIVE_RETURN_TTL_MS || 10 * 60 * 1000);
 const IN_FLIGHT_RETURNS = new Map();
 const NEGATIVE_RETURN_CACHE = new Map();
 const SUMMARY_CACHE = new Map();
 const IN_FLIGHT_SUMMARY = new Map();
+
+function summaryDbCacheKey(gstin, period) {
+  const fy = period ? financialYearOf(period) : 'ALL';
+  return `RETTRACK:${String(gstin || '').trim().toUpperCase()}:${fy}`;
+}
+
+async function invalidateSummaryCache(gstin, period) {
+  const normGstin = String(gstin || '').trim().toUpperCase();
+  if (!normGstin) return;
+
+  for (const key of SUMMARY_CACHE.keys()) {
+    if (key.startsWith(`${normGstin}:`)) {
+      SUMMARY_CACHE.delete(key);
+    }
+  }
+
+  if (mongoose.connection?.readyState === 1) {
+    try {
+      const PortalCache = require('../models/PortalCache');
+      const fy = period ? financialYearOf(period) : null;
+      await PortalCache.deleteMany({
+        key: fy
+          ? { $in: [`RETTRACK:${normGstin}:${fy}`, `RETTRACK:${normGstin}:ALL`] }
+          : { $regex: `^RETTRACK:${normGstin}:` }
+      }).catch(() => {});
+    } catch {
+      // ignore
+    }
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -221,20 +251,22 @@ const GSTR1_SECTION_LABELS = {
   CDNRA: '9B - Amendments to Credit/Debit Notes (Registered)',
   B2B: '4A - B2B Supplies',
   B2BA: '4B - Amendments to B2B Supplies',
-  SUPECOM: '9A - E-commerce Supplies (Operator)',
-  SUPECOMA: '9A - Amendments to E-commerce Supplies (Operator)',
-  ECOM: '9A - E-commerce Outward Supplies',
-  ECOMA: '9A - Amendments to E-commerce Outward Supplies',
-  ECOM_REG: '9A - E-commerce Registered Supplies',
-  ECOM_DE: '9A - E-commerce Deleted Supplies',
-  ECOM_SEZWOP: '9A - E-commerce SEZ Without Payment',
-  ECOM_SEZWP: '9A - E-commerce SEZ With Payment',
-  ECOM_UNREG: '9A - E-commerce Unregistered Supplies',
-  ECOMA_REG: '9A - Amendments to E-commerce Registered Supplies',
-  ECOMA_DE: '9A - Amendments to E-commerce Deleted Supplies',
-  ECOMA_SEZWOP: '9A - Amendments to E-commerce SEZ Without Payment',
-  ECOMA_SEZWP: '9A - Amendments to E-commerce SEZ With Payment',
-  ECOMA_UNREG: '9A - Amendments to E-commerce Unregistered Supplies'
+  SUPECOM: '14 - Supplies through E-Commerce Operator (SUPECOM)',
+  SUPECOMA: '14A - Amendments to Supplies through E-Commerce (SUPECOMA)',
+  SUPECOM_52: '14(a) - Liable to collect tax u/s 52 (TCS)',
+  SUPECOM_95: '14(b) - Liable to pay tax u/s 9(5)',
+  ECOM: '15 - E-Commerce Operator Supplies u/s 9(5) (ECOM)',
+  ECOMA: '15A - Amendments to E-Commerce Supplies u/s 9(5) (ECOMA)',
+  ECOM_REG: '15 - Registered to Registered (9(5))',
+  ECOM_DE: '15 - E-Commerce Deleted Supplies',
+  ECOM_SEZWOP: '15 - E-Commerce SEZ Without Payment',
+  ECOM_SEZWP: '15 - E-Commerce SEZ With Payment',
+  ECOM_UNREG: '15 - Unregistered Recipients (9(5))',
+  ECOMA_REG: '15A - Amendments to Registered (9(5))',
+  ECOMA_DE: '15A - Amendments to E-Commerce Deleted Supplies',
+  ECOMA_SEZWOP: '15A - Amendments to SEZ Without Payment',
+  ECOMA_SEZWP: '15A - Amendments to SEZ With Payment',
+  ECOMA_UNREG: '15A - Amendments to Unregistered (9(5))'
 };
 
 /* -------------------------------------------------------------------------- */
@@ -324,18 +356,43 @@ class ReturnService {
       };
     }
 
+    const hasSectionArrays =
+      Array.isArray(doc.b2b) ||
+      Array.isArray(doc.b2ba) ||
+      Array.isArray(doc.b2cl) ||
+      Array.isArray(doc.b2cla) ||
+      Array.isArray(doc.b2cs) ||
+      Array.isArray(doc.b2csa) ||
+      Array.isArray(doc.cdnr) ||
+      Array.isArray(doc.cdnra) ||
+      Array.isArray(doc.cdnur) ||
+      Array.isArray(doc.cdnura) ||
+      Array.isArray(doc.exp) ||
+      Array.isArray(doc.expa) ||
+      Array.isArray(doc.at) ||
+      Array.isArray(doc.ata) ||
+      Array.isArray(doc.txpd) ||
+      Array.isArray(doc.txpda) ||
+      Boolean(doc.nil) ||
+      Boolean(doc.hsn) ||
+      Boolean(doc.doc_issue) ||
+      Boolean(doc.supeco) ||
+      Boolean(doc.supecoa) ||
+      Boolean(doc.ecom) ||
+      Boolean(doc.ecoma);
+
     /* -------------------------------------------------------------------- */
     /* 2. RETSUM summary shape                                              */
     /* -------------------------------------------------------------------- */
-    if (Array.isArray(doc.sec_sum)) {
+    if (Array.isArray(doc.sec_sum) && !hasSectionArrays) {
       const rows = doc.sec_sum.map((sec, idx) => {
         const secNm = String(sec?.sec_nm || '').toUpperCase();
         const isNilSection = secNm === 'NIL';
 
         const nilValue = round2(
-          Number(sec?.ttl_nilsup_amt || 0) +
-          Number(sec?.ttl_expt_amt || 0) +
-          Number(sec?.ttl_ngsup_amt || 0)
+          Number(sec?.ttl_nilsup_amt ?? sec?.ttl_nilsup ?? 0) +
+          Number(sec?.ttl_expt_amt ?? sec?.ttl_expt ?? 0) +
+          Number(sec?.ttl_ngsup_amt ?? sec?.ttl_ngsup ?? 0)
         );
 
         const taxable = isNilSection
@@ -379,27 +436,6 @@ class ReturnService {
     /* -------------------------------------------------------------------- */
     /* 3. Detailed GSTR-1 payload shape                                     */
     /* -------------------------------------------------------------------- */
-    const hasSectionArrays =
-      Array.isArray(doc.b2b) ||
-      Array.isArray(doc.b2ba) ||
-      Array.isArray(doc.b2cl) ||
-      Array.isArray(doc.b2cla) ||
-      Array.isArray(doc.b2cs) ||
-      Array.isArray(doc.b2csa) ||
-      Array.isArray(doc.cdnr) ||
-      Array.isArray(doc.cdnra) ||
-      Array.isArray(doc.cdnur) ||
-      Array.isArray(doc.cdnura) ||
-      Array.isArray(doc.exp) ||
-      Array.isArray(doc.expa) ||
-      Array.isArray(doc.at) ||
-      Array.isArray(doc.ata) ||
-      Array.isArray(doc.txpd) ||
-      Array.isArray(doc.txpda) ||
-      Boolean(doc.supeco) ||
-      Boolean(doc.supecoa) ||
-      Boolean(doc.ecom) ||
-      Boolean(doc.ecoma);
 
     const isGstr1Payload =
       hasSectionArrays ||
@@ -727,8 +763,8 @@ class ReturnService {
         }
       };
 
-      pushSupeco(doc.supeco, '9A - E-commerce Supplies (Operator)', false);
-      pushSupeco(doc.supecoa, '9A - Amendments to E-commerce Supplies (Operator)', true);
+      pushSupeco(doc.supeco, '14 - Supplies through E-Commerce Operator (SUPECOM)', false);
+      pushSupeco(doc.supecoa, '14A - Amendments to Supplies through E-Commerce', true);
 
       /* ---------------------------- ECOM / ECOMA ------------------------- */
       const summarizeEcom = (ecom, isAmendment = false) => {
@@ -806,7 +842,7 @@ class ReturnService {
       const ecomTotals = summarizeEcom(doc.ecom, false);
       if (ecomTotals) {
         rows.push({
-          label: '9A - E-commerce Outward Supplies',
+          label: '15 - E-Commerce Operator Supplies u/s 9(5)',
           taxable: ecomTotals.txval,
           igst: ecomTotals.igst,
           cgst: ecomTotals.cgst,
@@ -818,7 +854,7 @@ class ReturnService {
       const ecomaTotals = summarizeEcom(doc.ecoma, true);
       if (ecomaTotals) {
         rows.push({
-          label: '9A - Amendments to E-commerce Outward Supplies',
+          label: '15A - Amendments to E-Commerce Supplies u/s 9(5)',
           taxable: ecomaTotals.txval,
           igst: ecomaTotals.igst,
           cgst: ecomaTotals.cgst,
@@ -854,9 +890,9 @@ class ReturnService {
 
       const hsnData =
         doc.hsn?.data ||
-        doc.hsn?.hsn_b2b ||
-        doc.hsn?.hsn_b2c ||
-        [];
+        ((doc.hsn?.hsn_b2b || doc.hsn?.hsn_b2c)
+          ? [...(doc.hsn.hsn_b2b || []), ...(doc.hsn.hsn_b2c || [])]
+          : []);
 
       return {
         type: 'GSTR1',
@@ -869,6 +905,7 @@ class ReturnService {
           data: Array.isArray(hsnData) ? hsnData : []
         },
         doc_issue: doc.doc_issue || null,
+        ...(Array.isArray(doc.sec_sum) ? { sec_sum: doc.sec_sum } : {}),
         gstinMismatch,
         periodMismatch,
         fetchedAt: new Date().toISOString()
@@ -925,7 +962,10 @@ class ReturnService {
     const isTaxPro = provider === 'taxpro' || (!provider && FinaggService.getProviderName() === 'taxpro');
     const doc = unwrapProviderData(raw);
 
-    const docData = doc.docdata || doc;
+    const hasDirect2bSection = ['b2b', 'b2ba', 'cdnr', 'cdnra', 'cdnur', 'cdnura', 'isd', 'impg', 'imps', 'rtnprd'].some(
+      (k) => Object.prototype.hasOwnProperty.call(doc, k)
+    );
+    const docData = doc.docdata || (hasDirect2bSection ? doc : null);
     const itcElg = doc.itc_elg || raw.itc_elg;
     const itcSumm = doc.itcsumm || raw.itcsumm;
 
@@ -1522,7 +1562,7 @@ class ReturnService {
     try {
       const providerName = FinaggService.getProviderName();
 
-      const raw = await FinaggService.getReturn(
+      let raw = await FinaggService.getReturn(
         normType,
         normGstin,
         period,
@@ -1530,6 +1570,58 @@ class ReturnService {
         options.username,
         options
       );
+
+      // Enrich live GSTR-1 with Table 8 (NIL), Table 14 (SUPECOM), Table 15 (ECOM), and RETSUM totals.
+      if (
+        normType === 'GSTR1' &&
+        !isTestEnv &&
+        raw &&
+        typeof raw === 'object' &&
+        !Array.isArray(raw.sections) &&
+        typeof FinaggService.getGstr1Section === 'function'
+      ) {
+        const rawDoc = raw?.data && typeof raw.data === 'object' ? { ...raw.data } : { ...raw };
+        const [nilRes, supecoRes, ecomRes, retsumRes] = await Promise.allSettled([
+          rawDoc.nil ? Promise.resolve(null) : FinaggService.getGstr1Section(normGstin, period, 'NIL', gstToken, options),
+          rawDoc.supeco ? Promise.resolve(null) : FinaggService.getGstr1Section(normGstin, period, 'SUPECOM', gstToken, options),
+          rawDoc.ecom ? Promise.resolve(null) : FinaggService.getGstr1Section(normGstin, period, 'ECOM', gstToken, options),
+          Array.isArray(rawDoc.sec_sum) ? Promise.resolve(null) : FinaggService.getGstr1Section(normGstin, period, 'RETSUM', gstToken, options)
+        ]);
+
+        const unwrapSection = (res, key) => {
+          if (res?.status !== 'fulfilled' || !res.value) return null;
+          const v = res.value?.data && typeof res.value.data === 'object' ? res.value.data : res.value;
+          if (!v || typeof v !== 'object') return null;
+          return v[key] || v;
+        };
+
+        const nilData = unwrapSection(nilRes, 'nil');
+        if (nilData && Array.isArray(nilData.inv)) rawDoc.nil = nilData;
+
+        const supecoData = unwrapSection(supecoRes, 'supeco');
+        if (supecoData && (Array.isArray(supecoData.clttx) || Array.isArray(supecoData.paytx))) {
+          rawDoc.supeco = supecoData;
+        }
+
+        const ecomData = unwrapSection(ecomRes, 'ecom');
+        if (
+          ecomData &&
+          (Array.isArray(ecomData.b2b) ||
+            Array.isArray(ecomData.b2c) ||
+            Array.isArray(ecomData.urp2b) ||
+            Array.isArray(ecomData.urp2c))
+        ) {
+          rawDoc.ecom = ecomData;
+        }
+
+        const retsumData = retsumRes?.status === 'fulfilled' ? retsumRes.value : null;
+        const retsumInner = retsumData?.data && typeof retsumData.data === 'object' ? retsumData.data : retsumData;
+        if (Array.isArray(retsumInner?.sec_sum)) {
+          rawDoc.sec_sum = retsumInner.sec_sum;
+        }
+
+        raw = rawDoc;
+      }
 
       let mapped;
 
@@ -1919,12 +2011,24 @@ class ReturnService {
     try {
       const isTestEnv = process.env.NODE_ENV === 'test';
       const summaryCacheKey = `${normGstin}:${period || ''}`;
+      const dbCacheKey = summaryDbCacheKey(normGstin, period);
       let upstream = null;
 
       if (!options.forceSync && !isTestEnv) {
         const cachedSummary = SUMMARY_CACHE.get(summaryCacheKey);
         if (cachedSummary && Date.now() - cachedSummary.ts < SUMMARY_CACHE_TTL_MS) {
           upstream = cachedSummary.data;
+        } else if (mongoose.connection?.readyState === 1) {
+          try {
+            const PortalCache = require('../models/PortalCache');
+            const dbDoc = await PortalCache.findOne({ key: dbCacheKey }).lean();
+            if (dbDoc?.data && dbDoc.expiresAt && new Date(dbDoc.expiresAt).getTime() > Date.now()) {
+              upstream = dbDoc.data;
+              SUMMARY_CACHE.set(summaryCacheKey, { ts: Date.now(), data: upstream });
+            }
+          } catch {
+            // Non-fatal DB cache miss
+          }
         }
       }
 
@@ -1944,6 +2048,19 @@ class ReturnService {
             upstream = await fetchPromise;
             if (!isTestEnv && upstream && typeof upstream === 'object') {
               SUMMARY_CACHE.set(summaryCacheKey, { ts: Date.now(), data: upstream });
+              if (mongoose.connection?.readyState === 1) {
+                const PortalCache = require('../models/PortalCache');
+                PortalCache.findOneAndUpdate(
+                  { key: dbCacheKey },
+                  {
+                    $set: {
+                      data: upstream,
+                      expiresAt: new Date(Date.now() + SUMMARY_CACHE_TTL_MS)
+                    }
+                  },
+                  { upsert: true }
+                ).catch(() => {});
+              }
             }
           } finally {
             IN_FLIGHT_SUMMARY.delete(summaryCacheKey);
@@ -2175,27 +2292,34 @@ class ReturnService {
       });
     }
 
-    // Taxpayer identity
-    if (!summary.legalName || !summary.tradeName) {
+    // Taxpayer identity: check local Workspace first, then shared GstinCache/in-flight
+    // lookup (never bypass cache with raw FinaggService.searchGstin calls).
+    if ((!summary.legalName || !summary.tradeName) && options.workspaceId) {
       try {
-        const tp = await FinaggService.searchGstin(normGstin).catch(() => null);
-
-        if (tp) {
-          summary.legalName = summary.legalName || tp.legalName || '';
-          summary.tradeName = summary.tradeName || tp.tradeName || tp.legalName || '';
+        const ws = await Workspace.findById(options.workspaceId).lean().catch(() => null);
+        const wsName = ws?.name &&
+          ws.name !== 'My Organization' &&
+          !/^Client\s*\(/i.test(ws.name) &&
+          !/^GSTIN:/i.test(ws.name)
+          ? ws.name
+          : '';
+        if (wsName || ws?.tradeName) {
+          summary.legalName = summary.legalName || wsName || ws.tradeName;
+          summary.tradeName = summary.tradeName || ws?.tradeName || wsName;
         }
       } catch {
         // non-blocking
       }
     }
 
-    if (!summary.legalName && options.workspaceId) {
+    if (!summary.legalName || !summary.tradeName) {
       try {
-        const ws = await Workspace.findById(options.workspaceId).lean().catch(() => null);
+        const { searchGstinCached } = require('./gstinLookup.service');
+        const tp = await searchGstinCached(normGstin).catch(() => null);
 
-        if (ws?.name && ws.name !== 'My Organization') {
-          summary.legalName = ws.name;
-          summary.tradeName = ws.name;
+        if (tp) {
+          summary.legalName = summary.legalName || tp.legalName || '';
+          summary.tradeName = summary.tradeName || tp.tradeName || tp.legalName || '';
         }
       } catch {
         // non-blocking
@@ -2323,6 +2447,9 @@ class ReturnService {
     if (isStale) dashboard.stale = true;
 
     return dashboard;
+  }
+  static invalidateSummaryCache(gstin, period) {
+    return invalidateSummaryCache(gstin, period);
   }
 }
 

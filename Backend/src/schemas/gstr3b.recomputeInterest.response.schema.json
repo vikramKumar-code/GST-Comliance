@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "reference_id": {
+      "description": "Reference id"
+    }
+  }
+}

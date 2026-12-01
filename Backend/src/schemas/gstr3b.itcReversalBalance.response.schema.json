@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "title": "GET ITC REVERSAL BALANCE response schema",
+  "properties": {
+    "gstin": {
+      "description": "gstin",
+      "$ref": "#/definitions/gstin"
+    },
+    "clsbal": {
+      "type": "object",
+      "properties": {
+        "igst": {
+          "description": "IGST Amount",
+          "$ref": "#/definitions/taxamt"
+        },
+        "cgst": {
+          "description": "CGST Amount",
+          "$ref": "#/definitions/taxamt"
+        },
+        "sgst": {
+          "description": "SGST Amount paid in challan",
+          "$ref": "#/definitions/taxamt"
+        },
+        "cess": {
+          "description": "CESS Amount paid in challan",
+          "$ref": "#/definitions/taxamt"
+        }
+      },
+      "required": [
+        "igst",
+        "cgst",
+        "sgst",
+        "cess"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "gstin",
+    "clsbal"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "taxamt": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 9999999999999.99,
+      "minimum": -9999999999999.99
+    }
+  }
+}

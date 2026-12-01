@@ -14,6 +14,51 @@ const GSTN_ERROR_CATALOG = {
     statusCode: 400,
     message: 'GST Portal Error (RT-1ABC1002): Taxpayer GSTIN is null or empty. Please select an active GSTIN.'
   },
+  'RT-3BAS-9018': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (RT-3BAS-9018): GST Portal encountered an application processing error during GSTR-3B filing/offset verification. Please wait 1-2 minutes, verify that tax offset is completed on the portal, and retry filing.'
+  },
+  'EXEC1003': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (GSTN-EXEC1003): GSTN encountered an execution error while processing the GSTR-3B liability offset request. Wait 30-60 seconds, verify your GST portal session and liability summary, and retry.'
+  },
+  'GSTN-EXEC1003': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (GSTN-EXEC1003): GSTN encountered an execution error while processing the GSTR-3B liability offset request. Wait 30-60 seconds, verify your GST portal session and liability summary, and retry.'
+  },
+  'EXEC2003': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (GSTN-EXEC2003): The government portal encountered a temporary execution glitch or timeout. Please wait 1-2 minutes, reconnect your GST portal session, and retry.'
+  },
+  'GSTN-EXEC2003': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (GSTN-EXEC2003): The government portal encountered a temporary execution glitch or timeout. Please wait 1-2 minutes, reconnect your GST portal session, and retry.'
+  },
+  'RT-3BAS1029': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (RT-3BAS1029): Nil GSTR-3B cannot be filed because the GST portal already contains saved or auto-drafted outward supplies (from GSTR-1) or ITC for this tax period. Please file a regular GSTR-3B return.'
+  },
+  'RT-3BAS1079': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (RT-3BAS1079): You cannot file this return because tax liabilities have not been offset on the portal. Please perform liability offset (Make Payment / Post Credit to Ledger) and retry filing.'
+  },
+  'RT-3BAS1109': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (RT-3BAS1109): Return payment structure is incomplete or offset not established. Please run prepare-filing to establish statutory zero-offset and verify payment details before filing.'
+  },
+  'RT-3BGC-9017': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Error (RT-3BGC-9017): GST portal calculation (3BGC) is active or cash ledger balance is insufficient for liability offset. If cash liability exists, please deposit the required tax via Challan (PMT-06) within software before retrying.'
+  },
   'RET11400': {
     code: 'PROVIDER_ERROR',
     statusCode: 502,
@@ -1700,6 +1745,569 @@ const GSTN_ERROR_CATALOG = {
     code: 'VALIDATION_ERROR',
     statusCode: 400,
     message: 'GST Portal Notice (RET74518): Nil filing is applicable from the specified tax period.'
+  },
+
+  // ---------------------------------------------------------------------------
+  // 8. PMT & Challan Payment Error Codes (Form GST PMT-06 / CPIN)
+  // ---------------------------------------------------------------------------
+  'PMT9001': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9001): Malformed Request in Challan generation.'
+  },
+  'PMT9013': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9013): The state code passed was invalid.'
+  },
+  'PMT9014': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9014): The date passed as part of request is invalid.'
+  },
+  'PMT9015': {
+    code: 'SESSION_EXPIRED',
+    statusCode: 401,
+    message: 'GST Portal Error (PMT9015): Authorization token passed is invalid or expired. Please verify OTP again.'
+  },
+  'PMT9037': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9037): The limit for payment in OTC mode is exceeded. Please make payment using other payment modes (e.g. Net Banking / NEFT).'
+  },
+  'PMT9077': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9077): The limit for payment in OTC mode is exceeded. Please make payment using other payment modes.'
+  },
+  'PMT9029': {
+    code: 'INVALID_GSTIN',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9029): Invalid GSTIN specified for challan generation.'
+  },
+  'PMT9019': {
+    code: 'INVALID_GSTIN',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9019): Invalid GSTIN.'
+  },
+  'PMT9002': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9002): Invalid CPIN.'
+  },
+  'PMT9007': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9007): Message Tampered during transmission.'
+  },
+  'PMT9005': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9005): Invalid Bank Details.'
+  },
+  'PMT9200': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9200): Error in JSON structure validation.'
+  },
+  'PMT9011': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9011): Invalid Challan Amount specified.'
+  },
+  'PMT9119': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9119): You have created Temp. ID for filing Advance Ruling application. Amount can be entered under Minor Head Fee only.'
+  },
+  'PMT9120': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Error (PMT9120): Fee for filing Advance Ruling application cannot exceed prescribed limit of Rs. 5,000/- each head.'
+  },
+  'S0001': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Error (S0001): Encoding/Decoding Failed on upstream portal.'
+  },
+  'TEC1003': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 403,
+    message: 'GST Portal Error (TEC1003): Unauthorized User on GST portal.'
+  },
+  'CHLNRSN001': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN001): Approval Date is not available for the user.'
+  },
+  'CHLNRSN002': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN002): GSTIN details is not available in the system.'
+  },
+  'CHLNRSN004': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN004): Registration has been cancelled before implementation of Monthly payment for quarterly return scheme.'
+  },
+  'CHLNRSN005': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN005): Registration has been cancelled and there is no period for which scheme is applicable.'
+  },
+  'CHLNRSN006': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN006): Registration end Date is not available for the cancelled user.'
+  },
+  'CHLNRSN010': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN010): User is not eligible to create challan under Monthly payment for quarterly return facility.'
+  },
+  'CHLNRSN011': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN011): Challan period specified is before start of Approval Date or feature start date.'
+  },
+  'CHLNRSN012': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN012): Challan period specified is invalid for Monthly payment for quarterly return facility.'
+  },
+  'CHLNRSN013': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN013): User has opted into composition levy for the provided return period.'
+  },
+  'CHLNRSN102': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN102): Return Period specified is before the starting of Challan reason feature.'
+  },
+  'CHLNRSN103': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN103): User profile is not selected for provided period.'
+  },
+  'CHLNRSN104': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN104): User has selected Monthly profile for the provided period.'
+  },
+  'CHLNRSN105': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN105): User has already filed for the corresponding 3BQ of the quarter.'
+  },
+  'CHLNRSN106': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN106): Registration end date is not available for the cancelled user.'
+  },
+  'CHLNRSN107': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN107): Invalid profile found for the provided GSTIN and return period.'
+  },
+  'CHLNRSN108': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN108): GSTR-3B for a complete tax period has not been filed.'
+  },
+  'CHLNRSN109': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN109): User has not filed the previous GSTR-3B period.'
+  },
+  'CHLNRSN110': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN110): User was nil filer in previous tax period.'
+  },
+  'CHLNRSN113': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN113): User profile is not selected for previous period.'
+  },
+  'CHLNRSN114': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN114): Invalid challan amount based on last applicable tax period.'
+  },
+  'CHLNRSN115': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (CHLNRSN115): Previous tax period amount not applicable to generate.'
+  },
+
+  // ---------------------------------------------------------------------------
+  // Official GSTR-3B Offset & Filing Error Codes (User Documented)
+  // ---------------------------------------------------------------------------
+  'RET31400': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET31400): API Header Value Missing."
+  },
+  'RET31401': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 401,
+    message: "GST Portal Error (RET31401): API Authentication Failed. Please re-authenticate your GST session."
+  },
+  'RET31402': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 403,
+    message: "GST Portal Error (RET31402): API Authorization Failed. You do not have permissions for this action."
+  },
+  'RET31403': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET31403): Invalid API Request."
+  },
+  'RET31404': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET31404): Invalid API Header value."
+  },
+  'RET31405': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET31405): Invalid API Request Parameters."
+  },
+  'RET31406': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET31406): Malformed API Request."
+  },
+  'RET32501': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RET32501): GSTN System Failure. Government servers are temporarily experiencing downtime. Please retry in a few minutes."
+  },
+  'RET33500': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33500): Invalid Return Type."
+  },
+  'RET33508': {
+    code: 'NOT_FOUND',
+    statusCode: 404,
+    message: "GST Portal Error (RET33508): No Details Found for the Provided Inputs."
+  },
+  'RET33509': {
+    code: 'NOT_FOUND',
+    statusCode: 404,
+    message: "GST Portal Error (RET33509): No Invoices found for the provided Inputs."
+  },
+  'RET33510': {
+    code: 'NOT_FOUND',
+    statusCode: 404,
+    message: "GST Portal Error (RET33510): No Record found for the provided Inputs."
+  },
+  'RET33511': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33511): Date format entered is Invalid. Must follow DD-MM-YYYY."
+  },
+  'RET33512': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33512): GSTR3 is not filed for previous period. Prior period returns must be filed first."
+  },
+  'RET33513': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33513): Please submit GSTR3 before filling."
+  },
+  'RET33514': {
+    code: 'ALREADY_FILED',
+    statusCode: 409,
+    message: "GST Portal Error (RET33514): Gstr3 is already filled."
+  },
+  'RET33515': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RET33515): GSTR3 not generated on GST portal."
+  },
+  'RET33516': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33516): GSTR1 has been filed GSTR2 has not been filed."
+  },
+  'RET33517': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33517): GSTR1 has not been filed GSTR2 has been filed."
+  },
+  'RET33518': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RET33518): GSTR1 has not been filed GSTR2 has not been filed."
+  },
+  'RET33519': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RET33519): Unable to fetch Ledger Details from GST portal."
+  },
+  'RT-3BABD1002': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RT-3BABD1002): Error Occurred while saving GSTR3B on GST portal."
+  },
+  'RT-3BABD1004': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RT-3BABD1004): Named Query retrieval is null on portal servers."
+  },
+  'RT-3BABD1005': {
+    code: 'NOT_FOUND',
+    statusCode: 404,
+    message: "GST Portal Error (RT-3BABD1005): No data found for given gstin and return period."
+  },
+  'RT-3BABD1006': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RT-3BABD1006): GSTR-3B Save is still under processing on government servers. Please wait a few moments and check status."
+  },
+  'RT-3BAS1015': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1015): GSTR3B is not filed for previous period. Returns must be filed in chronological order."
+  },
+  'RT-3BAS1038': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1038): GSTR3B save does not work after page load. Please refresh data and retry."
+  },
+  'RT-3BAS1039': {
+    code: 'SECURITY_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1039): Tampered GSTR3B payload detected by portal security."
+  },
+  'RT-3BAS1040': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1040): User type for given GSTN is null/empty."
+  },
+  'RT-3BAS1041': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1041): Previous due date is null/empty."
+  },
+  'RT-3BAS1057': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1057): Improper user details or gstmaster is null."
+  },
+  'RT-3BAS1058': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1058): Previous return period is invalid."
+  },
+  'RT-3BAS1059': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1059): Offset is null. Valid offset payload (pdcash/pditc/nettaxpay) is required."
+  },
+  'RT-3BAS1065': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1065): Registration date is invalid for selected return period."
+  },
+  'RT-3BAS1066': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1066): Invalid registration type for this return form."
+  },
+  'RT-3BAS1069': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1069): Utilizing excess ITC which is not available in Electronic Credit Ledger."
+  },
+  'RT-3BAS1070': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1070): PARTIAL/EXCESS payment is not allowed. Please ensure exact liability is offset."
+  },
+  'RT-3BAS1080': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1080): You are not allowed to claim ITC for the mentioned tax period as the due date of claiming ITC in GSTR3B for the current tax period is already past under Section 16(4)."
+  },
+  'RT-3BGC1003': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGC1003): Request details like role, entity number, etc are malformed or empty."
+  },
+  'RT-3BGC1004': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGC1004): Offset value is null/empty. Please verify offset calculations."
+  },
+  'RT-3BGC1005': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGC1005): GSTRequest value is null/empty."
+  },
+  'RT-3BGV1001': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1001): GSTR3B form is not applicable for given return period."
+  },
+  'RT-3BGV1002': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 401,
+    message: "GST Portal Error (RT-3BGV1002): Not a valid GSP user."
+  },
+  'RT-3BGV1003': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 401,
+    message: "GST Portal Error (RT-3BGV1003): Unauthorized User as the GSTIN is invalid."
+  },
+  'RT-3BGV1004': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1004): API Header Value Missing."
+  },
+  'RT-3BGV1005': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1005): Return period is invalid (MMYYYY format required)."
+  },
+  'RT-3BGV1007': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1007): State Code mismatch with GSTIN prefix."
+  },
+  'RT-3BGV1008': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 401,
+    message: "GST Portal Error (RT-3BGV1008): Invalid Auth Token. Please re-authenticate your GST portal session."
+  },
+  'RT-3BGV1009': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1009): Transaction ID is Invalid."
+  },
+  'RT-3BGV1010': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1010): Return Period is null/empty."
+  },
+  'RT-3BGV1011': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1011): Return period is invalid."
+  },
+  'RT-3BGV1012': {
+    code: 'PROVIDER_AUTH',
+    statusCode: 401,
+    message: "GST Portal Error (RT-3BGV1012): User name is Invalid."
+  },
+  'RT-3BGV1013': {
+    code: 'INVALID_GSTIN',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1013): GSTIN is invalid."
+  },
+  'RT-3BGV1014': {
+    code: 'SESSION_EXPIRED',
+    statusCode: 401,
+    message: "GST Portal Error (RT-3BGV1014): User session is null/empty. Please login with OTP again."
+  },
+  'RT-3BGV1017': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BGV1017): Transaction ID is null/empty."
+  },
+  'RT-R1R3B-1006': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-R1R3B-1006): There are value(s) provided in table 3.1 and/or 3.2 which are significantly different from the system computed value (GSTR-1). Please reconcile before filing."
+  },
+  'RT-R3BQ1001': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-R3BQ1001): Request failed. Please check filing frequency (Monthly vs QRMP)."
+  },
+  'RT-R3BQ1003': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-R3BQ1003): You have not filed GSTR-1Q of the selected tax period. Please file GSTR-1Q first."
+  },
+  'RT-R3BQ1004': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-R3BQ1004): You have not filed GSTR-1 of the selected tax period. Please file GSTR-1 first."
+  },
+  'RT-R2BR3B-1008': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-R2BR3B-1008): Values in Table 3.1, 3.2, or Table 4 are significantly different from auto-computed values (GSTR-2B ITC variance > 20%)."
+  },
+  'RT-3BB0010': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0010): Variance in the interest provided is beyond permissible limit under Section 50."
+  },
+  'RT-3BB0015': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0015): Pending liabilities exist for tax period. Please clear liabilities and continue filing on www.gst.gov.in."
+  },
+  'RT-3BB0016': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0016): Change in extrapolated AATO amount. Please re-compute interest and proceed."
+  },
+  'RT-3BB0017': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0017): Change in status of AATO. Please re-compute interest and proceed."
+  },
+  'RT-3BAS1106': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RT-3BAS1106): Please wait before proceeding as the ITC Reversal and Re-claimed entries for the previous return period are still in progress."
+  },
+  'RT-3BB0023': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0023): Saved records exist in Form GSTR-1A. Please file GSTR-1A before proceeding to Make Payment / Post Credit to Ledger."
+  },
+  'LG9057': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (LG9057): Payment amount should not exceed the outstanding liability."
+  },
+  'LG9017': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (LG9017): Invalid Inputs during ledger offset. Please verify offset breakdown payload."
+  },
+  'IMS002_CD': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (IMS002_CD): GSTR-2B for this return period is not generated. Please compute GSTR-2B manually."
+  },
+  'IMS001_CD': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (IMS001_CD): GSTR-2B generation is underway or recent changes on IMS have not been accounted for. Re-compute GSTR-2B on portal."
+  },
+  'RT-3BAS1108': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BAS1108): Offset request failed as there are no saved values in GSTR-3B. Kindly save GSTR-3B and try again."
+  },
+  'RT-3BB0022': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (RT-3BB0022): The information entered is at variance with auto-populated data. Please refer to system-computed PDF for detailed break-up."
+  },
+  'RT-3BB0024': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: "GST Portal Error (RT-3BB0024): Auto-population is still in progress on GST portal. Please wait until the process is complete."
   }
 };
 

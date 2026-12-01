@@ -242,6 +242,14 @@ app.use(
 /* -------------------------------------------------------------------------- */
 
 const additionalOrigins = parseAdditionalOrigins(process.env.EXTRA_CORS_ORIGINS);
+const allowedExtensionOrigins = new Set(
+  parseAdditionalOrigins(process.env.CHROME_EXTENSION_IDS).map((id) =>
+    id.startsWith('chrome-extension://') ? id : `chrome-extension://${id}`
+  )
+);
+const allowExtensionCors =
+  NODE_ENV !== 'production' ||
+  String(process.env.ALLOW_CHROME_EXTENSION_CORS || '').toLowerCase() === 'true';
 
 app.use(
   cors({
@@ -259,6 +267,13 @@ app.use(
       // Allow explicit additional origins.
       if (additionalOrigins.includes(origin)) {
         return callback(null, true);
+      }
+
+      // Allow Chrome Extension origins (dev by default, or explicit allowlist/flag in prod).
+      if (/^chrome-extension:\/\/[a-z0-9]{16,64}$/i.test(origin)) {
+        if (allowExtensionCors || allowedExtensionOrigins.has(origin)) {
+          return callback(null, true);
+        }
       }
 
       // Allow localhost in development.
@@ -328,7 +343,12 @@ app.use(
   express.json({
     limit: BODY_LIMIT,
     strict: true,
-    reviver: jsonReviver
+    reviver: jsonReviver,
+    verify: (req, res, buf) => {
+      if (req.originalUrl && req.originalUrl.includes('/subscription/webhook')) {
+        req.rawBody = buf;
+      }
+    }
   })
 );
 

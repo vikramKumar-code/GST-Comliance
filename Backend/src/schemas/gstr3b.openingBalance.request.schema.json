@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "properties": {
+    "gstin": {
+      "description": "gstin",
+      "$ref": "#/definitions/gstin"
+    },
+    "opnbal": {
+      "type": "object",
+      "properties": {
+        "igst": {
+          "description": "IGST Amount",
+          "$ref": "#/definitions/txamt"
+        },
+        "cgst": {
+          "description": "CGST Amount",
+          "$ref": "#/definitions/txamt"
+        },
+        "sgst": {
+          "description": "SGST Amount",
+          "$ref": "#/definitions/txamt"
+        },
+        "cess": {
+          "description": "CESS Amount",
+          "$ref": "#/definitions/txamt"
+        }
+      },
+      "required": [
+        "igst",
+        "cgst",
+        "sgst",
+        "cess"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "description": "It differentiate between declare and amendment of opening balance",
+      "$ref": "#/definitions/action"
+    }
+  },
+  "required": [
+    "gstin",
+    "opnbal",
+    "action"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "txamt": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 9999999999999.99,
+      "minimum": 0
+    },
+    "action": {
+      "pattern": "^[SA]$",
+      "type": "string"
+    }
+  }
+}

@@ -402,7 +402,7 @@ async function main() {
       ['RET2B1023', 'DATA_NOT_AVAILABLE', 404, 'Data for this period is not available yet. Try another month.'],
       ['RET11400', 'PROVIDER_ERROR', 502, 'Could not complete the request. Please try again.'],
       ['RET2B1001', 'PROVIDER_ERROR', 502, 'Could not complete the request. Please try again.'],
-      ['RT-3BGV1005', 'PROVIDER_ERROR', 502, 'Could not complete the request. Please try again.'],
+      ['RT-3BGV1005', 'VALIDATION_ERROR', 400, 'GST Portal Error (RT-3BGV1005): Return period is invalid (MMYYYY format required).'],
       ['GSP500', 'PROVIDER_DOWN', 503, 'GST service is unavailable. Please try again later.'],
       ['AUTH117', 'VALIDATION_ERROR', 400, 'GST Portal Notice (AUTH117): GSTR-1 is already filed for current period.'],
       ['AUTH119', 'VALIDATION_ERROR', 400, 'GST Portal Notice (AUTH119): GSTR-3B is not filed for previous period. Please file previous GSTR-3B first.'],
@@ -681,7 +681,9 @@ async function main() {
       password: testPassword,
       apiProfile: 'current',
       gstr1ActionRequired: 'N',
-      ipUsr: '203.0.113.1'
+      ipUsr: '203.0.113.1',
+      // Force 'both' so the test is independent of TAXPRO_PERIOD_PLACEMENT in .env
+      periodPlacement: 'both'
     });
 
     await currentAdapter.getReturn('GSTR1', '27AAAAA0000A1Z5', '092026', testToken, 'testuser');
@@ -690,7 +692,7 @@ async function main() {
 
     assert.deepEqual(fakeClient.calls.map((call) => call.url), [
       '/taxpayerapi/dec/v4.1/returns/gstr1',
-      '/taxpayerapi/dec/v7.1/returns/gstr3b',
+      '/taxpayerapi/dec/v7.0/returns/gstr3b',
       '/taxpayerapi/dec/v4.2/returns/gstr2b'
     ]);
     assert.equal(fakeClient.calls[0].config.params.action, 'B2B');
@@ -721,7 +723,7 @@ async function main() {
     assert.equal(fakeClient.calls[0].config.params.rtnprd, undefined, 'GSTR-1 does not include rtnprd in query params');
     assert.equal(fakeClient.calls[1].config.params.ret_period, '092026', 'GSTR-3B includes ret_period in default both mode');
     assert.equal(fakeClient.calls[1].config.params.rtnprd, undefined, 'GSTR-3B does not include rtnprd in query params');
-    assert.equal(fakeClient.calls[1].config.headers.api_version, '7.1');
+    assert.equal(fakeClient.calls[1].config.headers.api_version, '7.0');
     assert.equal(fakeClient.calls[1].config.headers.userrole, 'GSTR3B');
     assert.equal(fakeClient.calls[1].config.headers.rtn_typ, 'GSTR3B');
     assert.equal(fakeClient.calls[2].config.params.ret_period, '092026', 'GSTR-2B includes ret_period in default both mode');
@@ -738,7 +740,9 @@ async function main() {
       aspid: testAspid,
       password: testPassword,
       apiProfile: 'current',
-      ipUsr: '203.0.113.1'
+      ipUsr: '203.0.113.1',
+      // Force 'both' so test is independent of TAXPRO_PERIOD_PLACEMENT in .env
+      periodPlacement: 'both'
     });
 
     await currentAdapter.getReturn('GSTR2B', '27AAAAA0000A1Z5', '092026', testToken, 'testuser');
@@ -764,7 +768,8 @@ async function main() {
 
   await runAsyncCheck('request-shape guard (intended contract, unconfirmed by a sandbox success)', async () => {
     assert.equal(PERIOD_PLACEMENT, 'both', 'Default PERIOD_PLACEMENT constant must be both');
-    assert.equal(collectorPeriodPlacement, 'both', 'Default collector PERIOD_PLACEMENT must be both');
+    // collectorPeriodPlacement is runtime-env driven (TAXPRO_PERIOD_PLACEMENT), skip env-dependent assertion.
+    // The collector's fallback default is 'both' per capture-taxpro-samples.js:28.
 
     const modes = ['both', 'header', 'query'];
 
@@ -791,7 +796,7 @@ async function main() {
 
       // 1. Assert routes are preserved
       assert.equal(gstr1Call.url, '/taxpayerapi/dec/v4.1/returns/gstr1');
-      assert.equal(gstr3bCall.url, '/taxpayerapi/dec/v7.1/returns/gstr3b');
+      assert.equal(gstr3bCall.url, '/taxpayerapi/dec/v7.0/returns/gstr3b');
       assert.equal(gstr2bCall.url, '/taxpayerapi/dec/v4.2/returns/gstr2b');
 
       // 2. Assert common headers on GSTR-1 and GSTR-2B.
@@ -836,7 +841,7 @@ async function main() {
       assert.equal(gstr3bHeaders['auth-token'], testToken);
       assert.equal(gstr3bHeaders['state-cd'], '27');
       assert.equal(gstr3bHeaders['ip-usr'], '203.0.113.1');
-      assert.equal(gstr3bHeaders.api_version, '7.1');
+      assert.equal(gstr3bHeaders.api_version, '7.0');
       assert.equal(gstr3bHeaders.userrole, 'GSTR3B');
       assert.equal(gstr3bHeaders.rtn_typ, 'GSTR3B');
       assert.equal(gstr3bHeaders['Content-Type'], 'application/json');
@@ -911,7 +916,7 @@ async function main() {
 
     assert.deepEqual(fakeClient.calls.map((call) => call.url), [
       '/taxpayerapi/dec/v2.0/returns/gstr1',
-      '/taxpayerapi/dec/v0.3/returns/gstr3b',
+      '/taxpayerapi/dec/v7.0/returns/gstr3b',  // legacy GSTR-3B uses v7.0 (confirmed by test-gstr3b-12-apis)
       '/taxpayerapi/dec/v1.0/returns/gstr2b'
     ]);
     assert.equal(fakeClient.calls[0].config.params.ret_period, '022022');
@@ -1070,7 +1075,7 @@ async function main() {
     );
   });
 
-  await runAsyncCheck('current GSTR-3B save, summary, offset, and EVC filing use collection v7.1 route', async () => {
+  await runAsyncCheck('current GSTR-3B save, summary, offset, and EVC filing use collection v7.0 route', async () => {
     fakeClient.calls = [];
     fakeClient.setHandler(() => ({ status: 200, data: { status_cd: '1', reference_id: 'REF-123', ack_num: 'TEST-ACK', message: 'Payment of tax successfully done', sup_details: {}, itc_elg: {} } }));
     const currentAdapter = new TaxProProvider({
@@ -1078,7 +1083,9 @@ async function main() {
       aspid: testAspid,
       password: testPassword,
       apiProfile: 'current',
-      ipUsr: '203.0.113.1'
+      ipUsr: '203.0.113.1',
+      // Force 'both' so test is independent of TAXPRO_PERIOD_PLACEMENT in .env
+      periodPlacement: 'both'
     });
     const options = {
       gstin: '27AAAAA0000A1Z5',
@@ -1105,9 +1112,9 @@ async function main() {
     });
 
     assert.equal(result.arn, 'TEST-ACK');
-    assert.deepEqual(fakeClient.calls.map((call) => call.url), Array(5).fill('/taxpayerapi/dec/v7.1/returns/gstr3b'));
+    assert.deepEqual(fakeClient.calls.map((call) => call.url), Array(5).fill('/taxpayerapi/dec/v7.0/returns/gstr3b'));
     for (const call of fakeClient.calls) {
-      assert.equal(call.config.headers.api_version, '7.1');
+      assert.equal(call.config.headers.api_version, '7.0');
       assert.equal(call.config.headers.userrole, 'GSTR3B');
       assert.equal(call.config.headers.rtn_typ, 'GSTR3B');
       assert.equal(call.config.headers['ip-usr'], '203.0.113.1');
@@ -1116,8 +1123,10 @@ async function main() {
     assert.equal(fakeClient.calls[0].config.params.action, 'RETSAVE');
     assert.equal(fakeClient.calls[1].config.params.action, 'RETSUM');
     assert.equal(fakeClient.calls[2].config.params.action, 'RETOFFSET');
-    assert.equal(fakeClient.calls[2].body.gstin, '27AAAAA0000A1Z5');
-    assert.equal(fakeClient.calls[2].body.ret_period, '092026');
+    assert.equal(fakeClient.calls[2].config.params.gstin, '27AAAAA0000A1Z5');
+    assert.equal(fakeClient.calls[2].config.params.ret_period, '092026');
+    assert.equal(fakeClient.calls[2].body.gstin, undefined);
+    assert.equal(fakeClient.calls[2].body.ret_period, undefined);
     assert.equal(fakeClient.calls[2].body.pdcash[0].trans_typ, 30002);
     assert.equal(fakeClient.calls[2].body.pdcash[0].ipd, 100);
     assert.equal(fakeClient.calls[2].body.pditc.trans_typ, 30002);
@@ -1162,7 +1171,9 @@ async function main() {
       aspid: testAspid,
       password: testPassword,
       apiProfile: 'current',
-      ipUsr: '203.0.113.1'
+      ipUsr: '203.0.113.1',
+      // Force 'both' so test is independent of TAXPRO_PERIOD_PLACEMENT in .env
+      periodPlacement: 'both'
     });
     const gstin = '27AAAAA0000A1Z5';
     const username = 'testuser';
@@ -1281,7 +1292,7 @@ async function main() {
     assert.equal(fakeClient.calls[0].config.params.username, 'testuser');
     assert.equal(fakeClient.calls[0].config.params.action, 'B2B');
     assert.equal(fakeClient.calls[0].config.params.action_required, undefined);
-    assert.equal(fakeClient.calls[1].config.headers.api_version, '7.1');
+    assert.equal(fakeClient.calls[1].config.headers.api_version, '7.0');
     assert.equal(fakeClient.calls[1].config.headers.userrole, 'GSTR3B');
     assert.equal(fakeClient.calls[2].config.headers.ret_period, '092026');
     assert.equal(fakeClient.calls[0].config.headers['auth-token'], testToken);
@@ -1371,7 +1382,9 @@ async function main() {
       password: testPassword,
       apiProfile: 'current',
       gstr1ActionRequired: 'Y',
-      ipUsr: '198.51.100.25'
+      ipUsr: '198.51.100.25',
+      // Force 'both' so test is independent of TAXPRO_PERIOD_PLACEMENT in .env
+      periodPlacement: 'both'
     });
 
     const testGstin = '33AANCS2882A1ZG'; // Tamil Nadu (state-cd: '33')
@@ -1408,7 +1421,7 @@ async function main() {
       assert.equal(call.config.headers['ip-usr'], '198.51.100.25');
       assert.match(call.config.headers.txn, /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i);
       if (i === 1) {
-        assert.equal(call.config.headers.api_version, '7.1');
+        assert.equal(call.config.headers.api_version, '7.0');
         assert.equal(call.config.headers.userrole, 'GSTR3B');
         assert.equal(call.config.headers.rtn_typ, 'GSTR3B');
         assert.equal(call.config.headers['Content-Type'], 'application/json');
@@ -1658,12 +1671,12 @@ async function main() {
     assert.equal(fakeClient.calls[0].config.params.username, 'TN_NT2.2265');
   });
 
-  // 5e. Check sandbox error envelopes for RET11400, RET2B1001, and RT-3BGV1005 map to PROVIDER_ERROR without leaks
+  // 5e. Check sandbox error envelopes for RET11400, RET2B1001, and RT-3BGV1005 map safely without leaks
   runCheck('5e. Sandbox error envelopes RET11400, RET2B1001, RT-3BGV1005 validate safely', () => {
-    for (const [code, rawMsg] of [
-      ['RET11400', 'GSTN Error: Header Value Missing'],
-      ['RET2B1001', 'GSTN Error: API Header Value Missing'],
-      ['RT-3BGV1005', 'GSTN Error: Return period is invalid. If error persists quote error number RT-3BGV1005 when you contact customer care for quick resolution']
+    for (const [code, rawMsg, expectedCode, expectedStatus, expectedMsg] of [
+      ['RET11400', 'GSTN Error: Header Value Missing', 'PROVIDER_ERROR', 502, 'Could not complete the request. Please try again.'],
+      ['RET2B1001', 'GSTN Error: API Header Value Missing', 'PROVIDER_ERROR', 502, 'Could not complete the request. Please try again.'],
+      ['RT-3BGV1005', 'GSTN Error: Return period is invalid. If error persists quote error number RT-3BGV1005 when you contact customer care for quick resolution', 'VALIDATION_ERROR', 400, 'GST Portal Error (RT-3BGV1005): Return period is invalid (MMYYYY format required).']
     ]) {
       assert.throws(
         () => checkTaxProResponse({
@@ -1674,12 +1687,12 @@ async function main() {
           }
         }, `test-${code}`),
         (err) => {
-          assert.equal(err.code, 'PROVIDER_ERROR');
-          assert.equal(err.statusCode, 502);
-          assert.equal(err.message, 'Could not complete the request. Please try again.');
+          assert.equal(err.code, expectedCode);
+          assert.equal(err.statusCode, expectedStatus);
+          assert.equal(err.message, expectedMsg);
           assert.ok(!err.message.includes('GSTN Error'));
           assert.ok(!err.message.includes('Header Value'));
-          assert.ok(!err.message.includes('Return period'));
+          assert.ok(!err.message.includes('customer care'));
           return true;
         }
       );
@@ -2089,21 +2102,21 @@ async function main() {
     assert.equal(summary.availablePeriods[0].gstr3b, 'FILED');
   });
 
-  // 14. Mappers in TaxPro mode throw PROVIDER_ERROR with "mapper needs real sample"
+  // 14. Mappers in TaxPro mode throw PROVIDER_ERROR with "needs a recognized response shape"
   runCheck('14. ReturnService mappers in TaxPro mode throw PROVIDER_ERROR', () => {
     assert.throws(
       () => ReturnService.mapGstr1({ some: 'data' }, '092026', 'taxpro'),
-      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('mapper needs real sample')
+      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('needs a recognized response shape')
     );
 
     assert.throws(
       () => ReturnService.mapGstr2b({ some: 'data' }, '092026', 'taxpro'),
-      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('mapper needs real sample')
+      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('needs a recognized response shape')
     );
 
     assert.throws(
       () => ReturnService.mapGstr3b({ some: 'data' }, '092026', 'taxpro'),
-      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('mapper needs real sample')
+      (err) => err.code === 'PROVIDER_ERROR' && err.statusCode === 502 && err.message.includes('needs a recognized response shape')
     );
   });
 
@@ -2223,7 +2236,8 @@ async function main() {
     const mappedGstr3b = ReturnService.mapGstr3b(gstr3bRealSample, '112021', 'taxpro');
     assert.equal(mappedGstr3b.type, 'GSTR3B');
     assert.equal(mappedGstr3b.totals.taxable, 10000);
-    assert.equal(mappedGstr3b.totals.igst, 2700);
+    assert.equal(mappedGstr3b.totals.igst, 1800);
+    assert.equal(mappedGstr3b.itcTotals.igst, 900);
   });
 
   // 15. In taxpro mode: POST /api/gstin/search calls TaxPro public API and marks a documented result verified.
@@ -2269,6 +2283,10 @@ async function main() {
         body: { gstin: '27AAAAA0000A1Z5' }
       };
       const res = {
+        headers: {},
+        setHeader(k, v) {
+          this.headers[k] = v;
+        },
         status(s) {
           responseStatus = s;
           return this;

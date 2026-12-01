@@ -1,0 +1,334 @@
+{
+  "type": "object",
+  "title": "Validate GSTR3B schema",
+  "additionalProperties": false,
+  "properties": {
+    "gstin": {
+      "description": "GSTIN",
+      "$ref": "#/definitions/gstin"
+    },
+    "ret_period": {
+      "description": "Return period",
+      "$ref": "#/definitions/ret_period"
+    },
+    "isValid": {
+      "description": "Valid flag",
+      "$ref": "#/definitions/isValid"
+    },
+    "error_message": {
+      "type": "string",
+      "additionalProperties": false
+    },
+    "sup_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "osup_3_1a": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "osup_3_1b": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "osup_3_1c": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "isup_3_1d": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "osup_3_1e": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "inter_sup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "osup_unreg_3_2": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "additionalProperties": false,
+          "properties": {
+            "pos": {
+              "description": "Place of supply (State/UT)",
+              "$ref": "#/definitions/pos"
+            },
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "osup_comp_3_2": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "additionalProperties": false,
+          "properties": {
+            "pos": {
+              "description": "Place of supply (State/UT)",
+              "$ref": "#/definitions/pos"
+            },
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "osup_uin_3_2": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "additionalProperties": false,
+          "properties": {
+            "pos": {
+              "description": "Place of supply (State/UT)",
+              "$ref": "#/definitions/pos"
+            },
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "eco_dtls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eco_sup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "eco_reg_sup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "elgitc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "itc4a1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "itc4a3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "itc4a4": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "itc4a5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "itc4b2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "itc4d2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "error_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "gstin",
+    "ret_period",
+    "isValid"
+  ],
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "ret_period": {
+      "pattern": "^((0[1-9]|1[012])((19|20)\\d\\d))$",
+      "type": "string"
+    },
+    "isValid": {
+      "type": "string",
+      "enum": [
+        "Y",
+        "N"
+      ]
+    },
+    "pos": {
+      "type": "string",
+      "maxLength": 2,
+      "minLength": 0
+    }
+  }
+}

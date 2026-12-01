@@ -2,6 +2,31 @@ const FinaggMock = require('./finagg.mock');
 const ApiError = require('../utils/apiError');
 const logger = require('../utils/logger');
 
+const LEDGER_CACHE_TTL_MS = Number(process.env.GST_LEDGER_CACHE_TTL_MS || 60 * 1000);
+const CASH_LEDGER_CACHE = new Map();
+const IN_FLIGHT_CASH_LEDGER = new Map();
+
+function ledgerCacheKey(gstin, period) {
+  return `${String(gstin || '').trim().toUpperCase()}:${String(period || '').trim()}`;
+}
+
+function invalidateCashLedgerCache(gstin, period) {
+  const normGstin = String(gstin || '').trim().toUpperCase();
+  if (!normGstin) {
+    CASH_LEDGER_CACHE.clear();
+    return;
+  }
+  if (period) {
+    CASH_LEDGER_CACHE.delete(ledgerCacheKey(normGstin, period));
+    return;
+  }
+  for (const key of CASH_LEDGER_CACHE.keys()) {
+    if (key.startsWith(`${normGstin}:`)) {
+      CASH_LEDGER_CACHE.delete(key);
+    }
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Config helpers                                                             */
 /* -------------------------------------------------------------------------- */
@@ -440,6 +465,22 @@ class FinaggService {
     return fn(type, gstin, period, buildAuthOptions(auth));
   }
 
+  /**
+   * Fetch an individual GSTR-1 table/section (e.g. NIL, SUPECOM, ECOM, RETSUM) gracefully.
+   */
+  static async getGstr1Section(gstin, period, sectionAction, gstToken, options = {}) {
+    const provider = getProvider();
+    if (!provider || typeof provider.getGstr1Section !== 'function') {
+      return null;
+    }
+    const auth = normalizeAuthContext(gstToken, options.username || '', options);
+    return provider.getGstr1Section(gstin, period, sectionAction, {
+      ...auth.options,
+      token: auth.token,
+      username: auth.username || options.username || ''
+    });
+  }
+
   /* ---------------------------------------------------------------------- */
   /* GSTR-1 filing passthroughs                                             */
   /* ---------------------------------------------------------------------- */
@@ -581,7 +622,13 @@ class FinaggService {
     const provider = getProvider();
     const fn = requireProviderMethod(provider, 'offsetGstr3b', 'GSTR-3B liability offset');
 
-    return fn(period, options);
+    const res = await fn(period, options);
+    if (options?.gstin) {
+      invalidateCashLedgerCache(options.gstin, period);
+    } else {
+      CASH_LEDGER_CACHE.clear();
+    }
+    return res;
   }
 
   static async fileGstr3b(period, options = {}) {
@@ -589,6 +636,151 @@ class FinaggService {
     const fn = requireProviderMethod(provider, 'fileGstr3b', 'GSTR-3B RETFILE');
 
     return fn(period, options);
+  }
+
+  static async getCashItcBalance(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getCashItcBalance', 'Cash & ITC balance');
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const forceSync = options?.forceSync === true;
+    const key = ledgerCacheKey(gstin, period);
+
+    if (!isTestEnv && !forceSync) {
+      const cached = CASH_LEDGER_CACHE.get(key);
+      if (cached && Date.now() - cached.ts < LEDGER_CACHE_TTL_MS) {
+        return cached.data;
+      }
+
+      if (IN_FLIGHT_CASH_LEDGER.has(key)) {
+        return IN_FLIGHT_CASH_LEDGER.get(key);
+      }
+    }
+
+    const reqPromise = Promise.resolve()
+      .then(() => fn(gstin, period, options))
+      .then((res) => {
+        if (!isTestEnv && res) {
+          CASH_LEDGER_CACHE.set(key, { ts: Date.now(), data: res });
+        }
+        return res;
+      })
+      .finally(() => {
+        if (!isTestEnv) IN_FLIGHT_CASH_LEDGER.delete(key);
+      });
+
+    if (!isTestEnv && !forceSync) {
+      IN_FLIGHT_CASH_LEDGER.set(key, reqPromise);
+    }
+
+    return reqPromise;
+  }
+
+  static invalidateCashLedgerCache(gstin, period) {
+    invalidateCashLedgerCache(gstin, period);
+  }
+
+  static async generateChallan(payload, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'generateChallan', 'Challan generation');
+
+    const res = await fn(payload, options);
+    invalidateCashLedgerCache(payload?.gstin || options?.gstin);
+    return res;
+  }
+
+  static async getGstr3bAutoLiab(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bAutoLiab', 'GSTR-3B auto liability calculation');
+
+    return fn(gstin, period, options);
+  }
+
+  static async getGstr3bRetInt(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bRetInt', 'GSTR-3B system calculated interest');
+
+    return fn(gstin, period, options);
+  }
+
+  static async validateGstr3bAutoCalculated(gstin, period, payload, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'validateGstr3bAutoCalculated', 'GSTR-3B auto-calculated validation');
+
+    return fn(gstin, period, payload, options);
+  }
+
+  static async recomputeGstr3bInterest(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'recomputeGstr3bInterest', 'GSTR-3B recompute interest');
+
+    return fn(gstin, period, options);
+  }
+
+  static async getGstr3bItcReversalBalance(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bItcReversalBalance', 'GSTR-3B ITC reversal balance');
+
+    return fn(gstin, period, options);
+  }
+
+  static async getGstr3bOpeningBalance(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bOpeningBalance', 'GSTR-3B opening balance');
+
+    return fn(gstin, period, options);
+  }
+
+  static async saveGstr3bOpeningBalance(gstin, period, payload, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'saveGstr3bOpeningBalance', 'GSTR-3B save opening balance');
+
+    return fn(gstin, period, payload, options);
+  }
+
+  static async getGstr3bLatestRcmBalance(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bLatestRcmBalance', 'GSTR-3B latest RCM balance');
+
+    return fn(gstin, period, options);
+  }
+
+  static async saveGstr3bPastLiabilityBreakup(gstin, period, payload, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'saveGstr3bPastLiabilityBreakup', 'GSTR-3B save past liability breakup');
+
+    return fn(gstin, period, payload, options);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Ledgers (Rule 86A ITC Block, ITC, Cash & Liability Ledgers)            */
+  /* ---------------------------------------------------------------------- */
+
+  static async getItcBlockTransactions(gstin, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getItcBlockTransactions', 'ITC block/unblock ledger');
+
+    return fn(gstin, options);
+  }
+
+  static async getItcLedgerDetails(gstin, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getItcLedgerDetails', 'ITC ledger details');
+
+    return fn(gstin, options);
+  }
+
+  static async getCashLedgerDetails(gstin, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getCashLedgerDetails', 'Cash ledger details');
+
+    return fn(gstin, options);
+  }
+
+  static async getLiabilityLedgerDetails(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getLiabilityLedgerDetails', 'Liability ledger details');
+
+    return fn(gstin, period, options);
   }
 
   /* ---------------------------------------------------------------------- */

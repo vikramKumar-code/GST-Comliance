@@ -1,0 +1,82 @@
+{
+  "type": "object",
+  "title": "GSTR3b Save breakup request schema",
+  "properties": {
+    "gstin": {
+      "description": "gstin",
+      "$ref": "#/definitions/gstin"
+    },
+    "ret_period": {
+      "description": "Return period",
+      "$ref": "#/definitions/ret_period"
+    },
+    "breakup": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "ret_period": {
+            "description": "Return prd",
+            "$ref": "#/definitions/ret_period"
+          },
+          "liability": {
+            "type": "object",
+            "properties": {
+              "iamt": {
+                "description": "IGST Amount declared",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "camt": {
+                "description": "CGST Amount declared",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "samt": {
+                "description": "SGST Amount declared",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "csamt": {
+                "description": "Cess Amount declared",
+                "$ref": "#/definitions/nonEmptyCost"
+              }
+            },
+            "required": [
+              "iamt",
+              "camt",
+              "samt",
+              "csamt"
+            ]
+          }
+        },
+        "required": [
+          "ret_period",
+          "liability"
+        ]
+      }
+    }
+  },
+  "required": [
+    "gstin",
+    "ret_period",
+    "breakup"
+  ],
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "ret_period": {
+      "minLength": 1,
+      "pattern": "^((0[1-9]|1[012])((19|20)\\d\\d))$",
+      "type": "string"
+    },
+    "nonEmptyCost": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 9999999999999.99,
+      "minimum": -9999999999999.99
+    }
+  }
+}

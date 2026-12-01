@@ -5,6 +5,13 @@ const Bill = require('../models/Bill');
 const { calculateInvoiceTotals, extractStateCode } = require('../utils/taxCalculator');
 const { isValidGstin } = require('../utils/gstin'); // Added for validation
 
+const VALID_STATE_CODES = new Set([
+  '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
+  '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+  '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
+  '31', '32', '33', '34', '35', '36', '37', '38', '96', '97'
+]);
+
 function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -116,11 +123,61 @@ class ImportService {
 
       if (!invoiceMap.has(invoiceNumber)) {
         const customerGstin = String(row.customerGstin || row['Customer GSTIN'] || row['GSTIN'] || '').trim().toUpperCase();
-        let pos = String(row.placeOfSupply || row['Place of Supply'] || row['POS'] || '').trim();
+        const hasValidCtin = isValidGstin(customerGstin);
+        const supplierState = extractStateCode(supplierGstin) || '27';
 
+        // Raw Document Type string (e.g. 'B2B INVOICE', 'B2C INVOICE', 'B2CL', 'B2CS', 'CREDIT NOTE', 'EXPORT')
+        const rawDocType = String(row.documentType || row['Document Type'] || row['Doc Type'] || row['DocumentType'] || '').trim().toUpperCase();
+
+        // 1. Determine Statutory Document Type (INVOICE, CREDIT_NOTE, DEBIT_NOTE)
+        let docType = 'INVOICE';
+        if (rawDocType.includes('CREDIT') || rawDocType === 'CN') {
+          docType = 'CREDIT_NOTE';
+        } else if (rawDocType.includes('DEBIT') || rawDocType === 'DN') {
+          docType = 'DEBIT_NOTE';
+        }
+
+        // 2. Export Detection (Priority 1: isExport flag, Priority 2: rawDocType hint)
+        let isExport = String(row.isExport || row['Is Export'] || '').trim().toLowerCase() === 'true';
+        if (!isExport && (rawDocType.includes('EXPORT') || rawDocType.startsWith('EXP'))) {
+          isExport = true;
+        }
+        const rawExportType = String(row.exportType || row['Export Type'] || '').trim().toUpperCase();
+        const exportType = isExport ? (rawExportType || (rawDocType.includes('WOPAY') ? 'WOPAY' : 'WPAY')) : '';
+
+        // 3. Priority 1 (Primary): Explicit Place of Supply from row
+        let rawPos = String(row.placeOfSupply || row['Place of Supply'] || row['POS'] || '').trim();
+        let pos = '';
+        if (rawPos) {
+          const match = rawPos.match(/^(\d{1,2})/);
+          if (match) {
+            const padded = match[1].padStart(2, '0');
+            if (VALID_STATE_CODES.has(padded)) {
+              pos = padded;
+            }
+          }
+        }
+
+        // 4. Priority 2 (Secondary Fallback): When POS is missing / invalid ('00', '0', empty)
         if (!pos) {
-          if (isValidGstin(customerGstin)) pos = customerGstin.slice(0, 2);
-          else pos = extractStateCode(supplierGstin) || '27';
+          if (hasValidCtin) {
+            // Priority 1 Statutory: Customer has GSTIN -> POS matches customer's registered state
+            pos = customerGstin.slice(0, 2);
+          } else if (isExport) {
+            // Priority 2 Document Type: Export transaction
+            pos = '96';
+          } else if (
+            rawDocType.includes('B2C') ||
+            rawDocType.includes('B2CS') ||
+            rawDocType.includes('CONSUMER') ||
+            rawDocType.includes('RETAIL')
+          ) {
+            // Priority 2 Document Type: Unregistered B2C / Retail -> safely default to Supplier's home state (Intra-state B2CS)
+            pos = supplierState;
+          } else {
+            // Fallback to supplier's state
+            pos = supplierState;
+          }
         }
 
         const rawAddress = String(row.billingAddress || row['Billing Address'] || row['Customer Address'] || row['Address'] || '').trim();
@@ -129,15 +186,16 @@ class ImportService {
           firstRow: rowNum,
           invoiceNumber,
           customerName,
-          customerGstin: isValidGstin(customerGstin) ? customerGstin : '',
+          customerGstin: hasValidCtin ? customerGstin : '',
           placeOfSupply: pos,
           billingAddress: rawAddress ? { street: rawAddress, stateCode: pos, country: 'India' } : null,
           invoiceDate: parseExcelDate(row.invoiceDate || row['Invoice Date'] || row['Date']),
           dueDate: row.dueDate || row['Due Date'] ? parseExcelDate(row.dueDate || row['Due Date']) : null,
+          documentType: docType,
           status: normalizeInvoiceStatus(row.status),
-          isExport: String(row.isExport || row['Is Export'] || '').trim().toLowerCase() === 'true',
-          exportType: String(row.exportType || row['Export Type'] || '').trim().toUpperCase() || 'WOPAY',
-          isReverseCharge: String(row.isReverseCharge || row['RCM'] || '').trim().toLowerCase() === 'true',
+          isExport,
+          exportType,
+          isReverseCharge: String(row.isReverseCharge || row['RCM'] || '').trim().toLowerCase() === 'true' || rawDocType.includes('RCM'),
           rawItems: []
         });
       }
@@ -151,17 +209,85 @@ class ImportService {
 
       const itemName = String(row.itemName || row['Item Name'] || row['Description'] || 'General Item').trim();
       const quantity = Math.max(0, Number(row.quantity ?? row['Quantity'] ?? row['Qty'] ?? 1) || 1);
-      const rate = Math.max(0, Number(row.rate ?? row['Rate'] ?? row['Price'] ?? 0));
+      let rate = Math.max(0, Number(row.rate ?? row['Rate'] ?? row['Price'] ?? 0));
       const discount = Math.max(0, Number(row['Discount Amount'] ?? row.discount ?? row['Discount'] ?? 0));
-      const gstRate = Math.max(0, Number(row.gstRate ?? row['GST Rate'] ?? row['GST %'] ?? 18));
+
+      // Resolve GST Rate robustly from various column headers
+      let rawGstRate = row.gstRate ??
+        row['GST Rate (%)'] ??
+        row['GST Rate'] ??
+        row['GST %'] ??
+        row['GST(%)'] ??
+        row['Gst Rate (%)'] ??
+        row['Gst Rate'] ??
+        row['Tax Rate (%)'] ??
+        row['Tax Rate'] ??
+        row['Rate (%)'];
+
+      if (rawGstRate === undefined || rawGstRate === null || String(rawGstRate).trim() === '') {
+        const matchingKey = Object.keys(row).find((k) => /gst\s*rate|tax\s*rate|gst\s*%/i.test(k));
+        if (matchingKey) rawGstRate = row[matchingKey];
+      }
+
+      let gstRate = 18;
+      if (rawGstRate !== undefined && rawGstRate !== null && String(rawGstRate).trim() !== '') {
+        const parsed = Number(String(rawGstRate).replace(/[^0-9.]/g, ''));
+        if (!isNaN(parsed)) {
+          // In Excel, 5% is stored as 0.05, 12% as 0.12, 18% as 0.18, 28% as 0.28
+          gstRate = (parsed > 0 && parsed <= 1) ? Math.round(parsed * 100 * 100) / 100 : parsed;
+        }
+      } else {
+        // Fallback: If taxableAmount and tax amounts are given, derive rate:
+        const taxable = Number(row['Taxable Amount'] || row.taxableAmount || 0);
+        const totalTax = Number(row['IGST Amount'] || 0) + Number(row['CGST Amount'] || 0) + Number(row['SGST Amount'] || 0);
+        if (taxable > 0 && totalTax > 0) {
+          gstRate = Math.round((totalTax / taxable) * 100);
+        }
+      }
+
+      // Robust extraction of Taxable Amount & Total Amount from Excel/CSV
+      const rawTaxableVal = row['Taxable Amount'] ?? row.taxableAmount ?? row['Taxable Value'] ?? row['Taxable'] ?? row['taxable_value'];
+      const rawTaxable = (rawTaxableVal !== '' && rawTaxableVal !== null && rawTaxableVal !== undefined) ? Number(rawTaxableVal) : 0;
+
+      const rawTotalVal = row['Total Amount'] ?? row.totalAmount ?? row['Total Value'] ?? row['Invoice Value'] ?? row['Total'];
+      const rawTotal = (rawTotalVal !== '' && rawTotalVal !== null && rawTotalVal !== undefined) ? Number(rawTotalVal) : 0;
+
+      // Extract explicit tax amounts from Excel/CSV if provided
+      const rawCgstVal = row['CGST Amount'] ?? row.cgstAmount ?? row['CGST'] ?? row['Cgst Amount'];
+      const cgstAmt = (rawCgstVal !== '' && rawCgstVal !== null && rawCgstVal !== undefined && !isNaN(Number(rawCgstVal))) ? Number(rawCgstVal) : undefined;
+
+      const rawSgstVal = row['SGST Amount'] ?? row.sgstAmount ?? row['SGST'] ?? row['Sgst Amount'];
+      const sgstAmt = (rawSgstVal !== '' && rawSgstVal !== null && rawSgstVal !== undefined && !isNaN(Number(rawSgstVal))) ? Number(rawSgstVal) : undefined;
+
+      const rawIgstVal = row['IGST Amount'] ?? row.igstAmount ?? row['IGST'] ?? row['Igst Amount'];
+      const igstAmt = (rawIgstVal !== '' && rawIgstVal !== null && rawIgstVal !== undefined && !isNaN(Number(rawIgstVal))) ? Number(rawIgstVal) : undefined;
+
+      // Derive Rate if Rate column is missing/blank in Excel but Taxable/Total Amount is present
+      if (rate === 0) {
+        if (!isNaN(rawTaxable) && rawTaxable > 0) {
+          rate = Math.round(((rawTaxable + discount) / quantity) * 10000) / 10000;
+        } else if (!isNaN(rawTotal) && rawTotal > 0) {
+          const derivedTaxable = gstRate > 0 ? (rawTotal / (1 + (gstRate / 100))) : rawTotal;
+          rate = Math.round(((derivedTaxable + discount) / quantity) * 10000) / 10000;
+        }
+      }
+
       const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
 
       invEntry.rawItems.push({
         name: itemName,
         description: String(row.description || '').trim(),
         hsnSac,
-        unit: String(row.unit || 'PCS').trim().toUpperCase(),
-        quantity, rate, discount, gstRate
+        unit: String(row.unit || row['Unit (UQC)'] || row['Unit'] || 'PCS').trim().toUpperCase(),
+        quantity,
+        rate,
+        discount,
+        gstRate,
+        taxableAmount: !isNaN(rawTaxable) && rawTaxable > 0 ? rawTaxable : undefined,
+        cgstAmount: cgstAmt,
+        sgstAmount: sgstAmt,
+        igstAmount: igstAmt,
+        totalAmount: !isNaN(rawTotal) && rawTotal > 0 ? rawTotal : undefined
       });
     }
 
@@ -250,6 +376,7 @@ class ImportService {
           totalTax: calc.totalTax,
           grandTotal: calc.grandTotal,
           status: inv.status,
+          documentType: inv.documentType || 'INVOICE',
           isExport: inv.isExport,
           exportType: inv.exportType,
           isReverseCharge: inv.isReverseCharge
@@ -324,9 +451,26 @@ class ImportService {
 
       const description = String(row.description || row['Description'] || row['Item Name'] || 'General Expense').trim();
       const quantity = Math.max(0, Number(row.quantity ?? row['Quantity'] ?? row['Qty'] ?? 1) || 1);
-      const rate = Math.max(0, Number(row.rate ?? row['Rate'] ?? row['Price'] ?? 0));
-      const gstRate = Math.max(0, Number(row.gstRate ?? row['GST Rate'] ?? row['GST %'] ?? 18));
+      let rate = Math.max(0, Number(row.rate ?? row['Rate'] ?? row['Price'] ?? 0));
+      const rawGstRate = Number(row.gstRate ?? row['GST Rate (%)'] ?? row['GST Rate'] ?? row['GST %'] ?? 18);
+      const gstRate = Math.max(0, isNaN(rawGstRate) ? 18 : (rawGstRate > 0 && rawGstRate <= 1 ? rawGstRate * 100 : rawGstRate));
       const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
+
+      const rawTaxable = Number(
+        row.taxableAmount ?? row['Taxable Amount'] ?? row['Taxable Value'] ?? row['Taxable'] ?? 0
+      );
+      const rawTotal = Number(
+        row.totalAmount ?? row['Total Amount'] ?? row['Total Value'] ?? row['Bill Value'] ?? row['Invoice Value'] ?? row['Total'] ?? 0
+      );
+
+      if (rate === 0) {
+        if (!isNaN(rawTaxable) && rawTaxable > 0) {
+          rate = rawTaxable / quantity;
+        } else if (!isNaN(rawTotal) && rawTotal > 0) {
+          const derivedTaxable = gstRate > 0 ? (rawTotal / (1 + (gstRate / 100))) : rawTotal;
+          rate = derivedTaxable / quantity;
+        }
+      }
 
       billEntry.rawItems.push({
         name: description, // Map description to name for tax calculator
@@ -334,7 +478,9 @@ class ImportService {
         hsnSac,
         quantity,
         rate,
-        gstRate
+        gstRate,
+        taxableAmount: !isNaN(rawTaxable) && rawTaxable > 0 ? rawTaxable : undefined,
+        totalAmount: !isNaN(rawTotal) && rawTotal > 0 ? rawTotal : undefined
       });
     }
 

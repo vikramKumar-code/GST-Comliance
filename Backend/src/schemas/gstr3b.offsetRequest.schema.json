@@ -1,12 +1,7 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "GSTR3B Offset Liability Request Schema",
-  "type": "object",
   "properties": {
     "pdcash": {
-      "type": "array",
       "items": {
-        "type": "object",
         "properties": {
           "c_intrpd": {
             "description": "Cgst Interest paid through cash",
@@ -69,54 +64,55 @@
             "required": true,
             "pattern": "^(30002|30003)$"
           }
-        }
-      }
+        },
+        "type": "object"
+      },
+      "type": "array"
     },
     "pditc": {
-      "type": "object",
       "properties": {
         "c_pdc": {
-          "description": "Cgst Tax paid through Cgst ITC",
+          "description": "Cgst Tax paid through Cgst ITC ",
           "type": "number",
           "required": true
         },
         "c_pdi": {
-          "description": "Cgst Tax paid through Igst ITC",
+          "description": "Cgst Tax paid through Igst ITC ",
           "type": "number",
           "required": true
         },
         "cs_pdcs": {
-          "description": "Cess Tax paid through Cess ITC",
+          "description": "Cess Tax paid through Cess ITC ",
           "type": "number",
           "required": true
         },
         "i_pdc": {
-          "description": "Igst Tax paid through Cgst ITC",
+          "description": "Igst Tax paid through Cgst ITC ",
           "type": "number",
           "required": true
         },
         "i_pdi": {
-          "description": "Igst Tax paid through Igst ITC",
+          "description": "Igst Tax paid through Igst ITC ",
           "type": "number",
           "required": true
         },
         "i_pds": {
-          "description": "Igst Tax paid through Sgst ITC",
+          "description": "Igst Tax paid through Sgst ITC ",
           "type": "number",
           "required": true
         },
         "liab_ldg_id": {
-          "description": "Liability Id",
+          "description": "Liability Id ",
           "type": "number",
           "required": true
         },
         "s_pdi": {
-          "description": "Sgst Tax paid through Igst ITC",
+          "description": "Sgst Tax paid through Igst ITC ",
           "type": "number",
           "required": true
         },
         "s_pds": {
-          "description": "Sgst Tax paid through Sgst ITC",
+          "description": "Sgst Tax paid through Sgst ITC ",
           "type": "number",
           "required": true
         },
@@ -126,13 +122,12 @@
           "required": true,
           "pattern": "^30002$"
         }
-      }
+      },
+      "type": "object"
     },
     "nettaxpay": {
       "description": "Net tax payable amount",
-      "type": "array",
       "items": {
-        "type": "object",
         "properties": {
           "trans_typ": {
             "description": "Transaction Id",
@@ -148,52 +143,112 @@
             "type": "number"
           },
           "sgst": {
-            "type": "object",
             "properties": {
-              "intr": { "description": "SGST INTEREST Payable", "type": "number" },
-              "tx": { "description": "SGST Tax Payable", "type": "number" },
-              "fee": { "description": "SGST LateFee Payable", "type": "number" }
-            }
+              "intr": {
+                "description": "SGST INTEREST Payable",
+                "type": "number"
+              },
+              "tx": {
+                "description": "SGST Tax Payable",
+                "type": "number"
+              },
+              "fee": {
+                "description": "SGST LateFee Payable",
+                "type": "number"
+              }
+            },
+            "type": "object"
           },
           "cgst": {
-            "type": "object",
             "properties": {
-              "intr": { "description": "CGST INTEREST Payable", "type": "number" },
-              "tx": { "description": "CGST Tax Payable", "type": "number" },
-              "fee": { "description": "CGST LateFee Payable", "type": "number" }
-            }
+              "intr": {
+                "description": "CGST INTEREST Payable",
+                "type": "number"
+              },
+              "tx": {
+                "description": "CGST Tax Payable",
+                "type": "number"
+              },
+              "fee": {
+                "description": "CGST LateFee Payable",
+                "type": "number"
+              }
+            },
+            "type": "object"
           },
           "cess": {
-            "type": "object",
             "properties": {
-              "intr": { "description": "CESS INTEREST Payable", "type": "number" },
-              "tx": { "description": "CESS Tax Payable", "type": "number" }
-            }
+              "intr": {
+                "description": "CESS INTEREST Payable",
+                "type": "number"
+              },
+              "tx": {
+                "description": "CESS Tax Payable",
+                "type": "number"
+              }
+            },
+            "type": "object"
           },
           "igst": {
-            "type": "object",
             "properties": {
-              "intr": { "description": "IGST INTEREST Payable", "type": "number" },
-              "tx": { "description": "IGST Tax Payable", "type": "number" }
-            }
+              "intr": {
+                "description": "IGST INTEREST Payable",
+                "type": "number"
+              },
+              "tx": {
+                "description": "IGST Tax Payable",
+                "type": "number"
+              }
+            },
+            "type": "object"
           }
-        }
-      }
+        },
+        "type": "object"
+      },
+      "type": "array"
     },
     "pdnls": {
-      "type": "array",
       "items": {
-        "type": "object",
         "properties": {
-          "cpd": { "description": "Cgst Tax paid through nls", "type": "number", "minimum": 0, "required": true },
-          "cspd": { "description": "Cgst Tax paid through nls", "type": "number", "minimum": 0, "required": true },
-          "ipd": { "description": "Igst Tax paid through nls", "type": "number", "minimum": 0, "required": true },
-          "liab_ldg_id": { "description": "Liability id", "type": "number", "required": true },
-          "spd": { "description": "Sgst Tax paid through nls", "type": "number", "minimum": 0, "required": true },
-          "trans_typ": { "description": "Transaction code", "type": "number", "required": true, "pattern": "^(30002|30003)$" }
-        }
-      }
+          "cpd": {
+            "description": "Cgst Tax paid through nls",
+            "type": "number",
+            "minimum": 0,
+            "required": true
+          },
+          "cspd": {
+            "description": "Cgst Tax paid through nls",
+            "type": "number",
+            "minimum": 0,
+            "required": true
+          },
+          "ipd": {
+            "description": "Igst Tax paid through nls",
+            "type": "number",
+            "minimum": 0,
+            "required": true
+          },
+          "liab_ldg_id": {
+            "description": "Liability id",
+            "type": "number",
+            "required": true
+          },
+          "spd": {
+            "description": "Sgst Tax paid through nls",
+            "type": "number",
+            "minimum": 0,
+            "required": true
+          },
+          "trans_typ": {
+            "description": "Transaction code",
+            "type": "number",
+            "required": true,
+            "pattern": "^(30002|30003)$"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
     }
   }
 }
-

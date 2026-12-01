@@ -282,7 +282,7 @@ const offsetPayloadField = Joi.any()
       return helpers.error('offsetPayload.type');
     }
 
-    const allowed = new Set(['pdcash', 'pditc', 'pdnls']);
+    const allowed = new Set(['pdcash', 'pditc', 'pdnls', 'nettaxpay']);
 
     for (const key of Object.keys(value)) {
       if (!allowed.has(key)) {
@@ -297,8 +297,14 @@ const offsetPayloadField = Joi.any()
     }
 
     if (value.pdnls !== undefined) {
-      if (!Array.isArray(value.pdnls) || value.pdnls.length === 0) {
+      if (!Array.isArray(value.pdnls)) {
         return helpers.error('offsetPayload.pdnls');
+      }
+    }
+
+    if (value.nettaxpay !== undefined) {
+      if (!Array.isArray(value.nettaxpay) || value.nettaxpay.length === 0) {
+        return helpers.error('offsetPayload.nettaxpay');
       }
     }
 
@@ -311,7 +317,8 @@ const offsetPayloadField = Joi.any()
     const hasAnyPayload =
       value.pdcash !== undefined ||
       value.pditc !== undefined ||
-      value.pdnls !== undefined;
+      value.pdnls !== undefined ||
+      value.nettaxpay !== undefined;
 
     if (!hasAnyPayload) {
       return helpers.error('offsetPayload.empty');
@@ -324,9 +331,10 @@ const offsetPayloadField = Joi.any()
     'offsetPayload.type': 'offsetPayload must be a JSON object.',
     'offsetPayload.unknown': 'offsetPayload contains unsupported field "{{#key}}".',
     'offsetPayload.pdcash': 'offsetPayload.pdcash must be a non-empty array when present.',
-    'offsetPayload.pdnls': 'offsetPayload.pdnls must be a non-empty array when present.',
+    'offsetPayload.pdnls': 'offsetPayload.pdnls must be an array when present.',
+    'offsetPayload.nettaxpay': 'offsetPayload.nettaxpay must be a non-empty array when present.',
     'offsetPayload.pditc': 'offsetPayload.pditc must be a non-empty object when present.',
-    'offsetPayload.empty': 'offsetPayload must contain at least one of pdcash, pditc, or pdnls.'
+    'offsetPayload.empty': 'offsetPayload must contain at least one of pdcash, pditc, pdnls, or nettaxpay.'
   });
 
 /* -------------------------------------------------------------------------- */

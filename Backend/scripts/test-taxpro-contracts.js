@@ -190,6 +190,24 @@ async function runContractTests() {
   assert.equal(file1RegRes.arn, 'ARN-GSTR1-REGULAR');
   console.log('✓ 7. Regular GSTR-1 summary with isnil: "N" cleanly strips isnil and succeeds without 502');
 
+  // 7b. validateGstr1SummaryResponse keeps improved isMultipleOf01 (not overwritten by duplicate declaration)
+  const taxproDefault = require('../src/services/providers/taxpro');
+  const validatedSummary = taxproDefault.validateGstr1SummaryResponse({
+    gstin,
+    ret_period: period,
+    chksum: 'SUM-CHK-FLOAT',
+    sec_sum: [{
+      sec_nm: 'HSN_B2B',
+      ttl_rec: 1,
+      ttl_val: 118.000001,
+      ttl_tax: 1e-7,
+      ttl_igst: 18
+    }]
+  }, gstin, period, false);
+  assert.equal(validatedSummary.sec_sum[0].ttl_val, 118);
+  assert.equal(validatedSummary.sec_sum[0].ttl_tax, 0);
+  console.log('✓ 7b. validateGstr1SummaryResponse preserves single improved isMultipleOf01 rounding/tolerance check');
+
   // 8. fileGstr3b returns both arn and ack_num
   fakeClient.setHandler((url, cfg) => {
     if (url.includes('returns/gstr3b') && cfg.params.action === 'RETSUM') {
@@ -225,6 +243,365 @@ async function runContractTests() {
   assert.equal(file3bRes.arn, 'ARN-GSTR3B-8888888');
   assert.equal(file3bRes.ack_num, 'ARN-GSTR3B-8888888');
   console.log('✓ 8. fileGstr3b returns both arn & ack_num, handling nested ack_num');
+
+  // 9. fileGstr3b maps RT-3BAS1029 with actionable statutory message
+  fakeClient.setHandler((url, cfg) => {
+    if (url.includes('returns/gstr3b') && cfg.params.action === 'RETSUM') {
+      return {
+        status: 200,
+        data: JSON.stringify({ gstin, ret_period: period, sup_details: {}, itc_elg: {} })
+      };
+    }
+    if (url.includes('returns/gstr3b') && cfg.params.action === 'RETFILE') {
+      const err = new Error('Request failed with status code 400');
+      err.response = {
+        status: 400,
+        data: {
+          status_cd: '0',
+          error: {
+            error_cd: 'RT-3BAS1029',
+            message: 'GSTN Error: There is a mismatch between signed data and payload or You cannot file Nil return as there are already saved values in 3B'
+          }
+        }
+      };
+      throw err;
+    }
+    return { status: 200, data: { status_cd: '1' } };
+  });
+
+  try {
+    await provider.fileGstr3b(period, {
+      gstin,
+      username,
+      token: gstToken,
+      pan: 'ABCDE1234F',
+      otp: '123456',
+      mode: 'EVC',
+      evcMode: 'double'
+    });
+    assert.fail('fileGstr3b should have thrown RT-3BAS1029');
+  } catch (err) {
+    assert.equal(err.errorCd, 'RT-3BAS1029');
+    assert.match(err.message, /Cannot file Nil return as saved values or tax liabilities already exist in GSTR-3B/);
+    console.log('✓ 9. fileGstr3b maps RT-3BAS1029 with actionable statutory message');
+  }
+
+  // 9b. buildGstr3bRetFileBody preserves portal final=Y tx_pmt rows (and portal liab_ldg_id) + liab_breakup
+  const portalFinalSummary = {
+    gstin,
+    ret_period: period,
+    ret_status: 'OFFSET',
+    sup_details: { osup_det: { txval: 1000, iamt: 180, camt: 0, samt: 0, csamt: 0 } },
+    itc_elg: { itc_avl: [] },
+    tx_pmt: {
+      pditc: { liab_ldg_id: 482910, trans_typ: 30002, i_pdi: 180, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0 },
+      pdcash: [{ liab_ldg_id: 482910, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }]
+    },
+    liab_breakup: [{ ret_period: period, liability: { iamt: 180, camt: 0, samt: 0, csamt: 0 } }]
+  };
+  const localZeroCashOffset = {
+    pditc: { liab_ldg_id: 30002, trans_typ: 30002, i_pdi: 180, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0 },
+    pdcash: [{ liab_ldg_id: 30002, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }]
+  };
+  const retFileBody = buildGstr3bRetFileBody(portalFinalSummary, gstin, period, false, localZeroCashOffset);
+  assert.equal(retFileBody.ret_status, undefined, 'ret_status must be stripped from RETFILE body');
+  assert.equal(retFileBody.tx_pmt.pdcash[0].liab_ldg_id, 482910, 'portal liab_ldg_id in zero pdcash must NOT be overwritten by pre-offset offsetPayload');
+  assert.equal(retFileBody.tx_pmt.pditc.liab_ldg_id, 482910, 'portal liab_ldg_id in pditc must be preserved');
+  assert.ok(Array.isArray(retFileBody.liab_breakup) && retFileBody.liab_breakup.length === 1, 'liab_breakup from final=Y RETSUM must be preserved');
+  console.log('✓ 9b. buildGstr3bRetFileBody preserves portal final=Y tx_pmt liab_ldg_id & liab_breakup cleanly');
+
+  // 10. Gstr3bService and validate middleware support nettaxpay in offset payload
+  const Gstr3bService = require('../src/services/gstr3b.service');
+  const validOffsetPayload = {
+    pdcash: [{
+      liab_ldg_id: 30002,
+      trans_typ: 30002,
+      ipd: 100,
+      cpd: 0,
+      spd: 0,
+      cspd: 0,
+      i_intrpd: 0,
+      c_intrpd: 0,
+      s_intrpd: 0,
+      cs_intrpd: 0,
+      c_lfeepd: 0,
+      s_lfeepd: 0
+    }],
+    nettaxpay: [{
+      trans_typ: 30002,
+      trans_desc: 'Other than reverse charge',
+      liab_ldg_id: 30002,
+      igst: { tx: 100, intr: 0 },
+      cgst: { tx: 0, intr: 0, fee: 0 },
+      sgst: { tx: 0, intr: 0, fee: 0 },
+      cess: { tx: 0, intr: 0 }
+    }]
+  };
+  assert.equal(Gstr3bService.validateOffsetPayload(validOffsetPayload), true);
+  console.log('✓ 10. Gstr3bService.validateOffsetPayload accepts nettaxpay conforming to GSTN schema');
+
+  // 10b. Portal-assigned liab_ldg_id (e.g. 11191), liab_ldg_id: 0 in pdcash/pditc, and pdnls: [] are accepted
+  const portalOffsetPayload = {
+    pdcash: [{
+      liab_ldg_id: 0,
+      trans_typ: 30002,
+      ipd: 0,
+      cpd: 0,
+      spd: 0,
+      cspd: 0,
+      i_intrpd: 0,
+      c_intrpd: 0,
+      s_intrpd: 0,
+      cs_intrpd: 0,
+      c_lfeepd: 0,
+      s_lfeepd: 0
+    }],
+    pditc: {
+      liab_ldg_id: 0,
+      trans_typ: 30002,
+      i_pdi: 0,
+      i_pdc: 0,
+      i_pds: 0,
+      c_pdi: 0,
+      c_pdc: 25,
+      s_pdi: 0,
+      s_pds: 25,
+      cs_pdcs: 0
+    },
+    nettaxpay: [{
+      trans_typ: 30002,
+      trans_desc: 'Other than reverse charge',
+      liab_ldg_id: 11191,
+      sgst: { intr: 0, tx: 25, fee: 0 },
+      cgst: { intr: 0, tx: 25, fee: 0 },
+      cess: { intr: 0, tx: 0 },
+      igst: { intr: 0, tx: 0 }
+    }],
+    pdnls: []
+  };
+  assert.equal(Gstr3bService.validateOffsetPayload(portalOffsetPayload), true);
+
+  const normalizedNetTaxPay = Gstr3bService.normalizePortalNetTaxPay({
+    data: {
+      tx_pmt: {
+        net_tax_pay: portalOffsetPayload.nettaxpay
+      }
+    }
+  });
+  assert.ok(Array.isArray(normalizedNetTaxPay) && normalizedNetTaxPay.length === 1);
+  assert.equal(normalizedNetTaxPay[0].liab_ldg_id, 11191, 'normalizePortalNetTaxPay must preserve portal liab_ldg_id');
+  assert.equal(normalizedNetTaxPay[0].trans_typ, 30002);
+  console.log('✓ 10b. Portal liab_ldg_id (11191), liab_ldg_id: 0 in pdcash/pditc, and pdnls: [] are preserved and validated');
+
+  // 10c. alignOffsetPayloadWithPortalNetTaxPay syncs portal interest & late fee into pdcash without mutating inputs
+  const portalFeeNetTaxPay = [{
+    trans_typ: 30002,
+    trans_desc: 'Other than reverse charge',
+    liab_ldg_id: 11191,
+    sgst: { intr: 12.5, tx: 25, fee: 250 },
+    cgst: { intr: 12.5, tx: 25, fee: 250 },
+    cess: { intr: 0, tx: 0 },
+    igst: { intr: 45.5, tx: 0 }
+  }];
+  const alignedWithFees = Gstr3bService.alignOffsetPayloadWithPortalNetTaxPay(portalOffsetPayload, portalFeeNetTaxPay);
+  assert.equal(portalOffsetPayload.pdcash[0].c_lfeepd, 0, 'original pdcash must remain unmutated');
+  assert.equal(alignedWithFees.pdcash[0].c_lfeepd, 250, 'cgst late fee must sync into pdcash.c_lfeepd');
+  assert.equal(alignedWithFees.pdcash[0].s_lfeepd, 250, 'sgst late fee must sync into pdcash.s_lfeepd');
+  assert.equal(alignedWithFees.pdcash[0].i_intrpd, 45.5, 'igst interest must sync into pdcash.i_intrpd');
+  assert.equal(alignedWithFees.pdcash[0].c_intrpd, 12.5, 'cgst interest must sync into pdcash.c_intrpd');
+  assert.equal(alignedWithFees.pdcash[0].s_intrpd, 12.5, 'sgst interest must sync into pdcash.s_intrpd');
+  assert.equal(alignedWithFees.nettaxpay[0].liab_ldg_id, 11191);
+  assert.equal(Gstr3bService.validateOffsetPayload(alignedWithFees), true);
+
+  const zeroTaxLateFeeAligned = Gstr3bService.alignOffsetPayloadWithPortalNetTaxPay(
+    {
+      pdcash: [],
+      pditc: { liab_ldg_id: 0, trans_typ: 30002, i_pdi: 0, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0 },
+      nettaxpay: [],
+      pdnls: []
+    },
+    [{
+      trans_typ: 30002,
+      trans_desc: 'Other than reverse charge',
+      liab_ldg_id: 22291,
+      sgst: { intr: 0, tx: 0, fee: 500 },
+      cgst: { intr: 0, tx: 0, fee: 500 },
+      cess: { intr: 0, tx: 0 },
+      igst: { intr: 0, tx: 0 }
+    }]
+  );
+  assert.equal(zeroTaxLateFeeAligned.pdcash.length, 1);
+  assert.equal(zeroTaxLateFeeAligned.pdcash[0].c_lfeepd, 500);
+  assert.equal(zeroTaxLateFeeAligned.pdcash[0].s_lfeepd, 500);
+  assert.equal(Gstr3bService.validateOffsetPayload(zeroTaxLateFeeAligned), true);
+  console.log('✓ 10c. Portal interest & late fee sync cleanly into pdcash without mutation');
+
+  // 10d. normalizePortalNetTaxPay tolerates omitted zero sub-fields & alignOffsetPayload drops unused 30003 rows
+  const sparseNetTaxPay = Gstr3bService.normalizePortalNetTaxPay({
+    data: {
+      tx_pmt: {
+        net_tax_pay: [{
+          trans_typ: 30002,
+          liab_ldg_id: 11191,
+          igst: { tx: 18000 }
+        }]
+      }
+    }
+  });
+  assert.ok(Array.isArray(sparseNetTaxPay) && sparseNetTaxPay.length === 1);
+  assert.equal(sparseNetTaxPay[0].liab_ldg_id, 11191);
+  assert.equal(sparseNetTaxPay[0].cess.tx, 0);
+
+  const prunedOffset = Gstr3bService.alignOffsetPayloadWithPortalNetTaxPay({
+    pdcash: [
+      { liab_ldg_id: 30002, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 },
+      { liab_ldg_id: 30003, trans_typ: 30003, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }
+    ],
+    pditc: { liab_ldg_id: 30002, trans_typ: 30002, i_pdi: 18000, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0 },
+    nettaxpay: []
+  }, sparseNetTaxPay);
+  assert.equal(prunedOffset.pdcash.length, 1);
+  assert.equal(prunedOffset.pdcash[0].trans_typ, 30002);
+  console.log('✓ 10d. Sparse RETSUM net_tax_pay preserves liab_ldg_id and prunes non-existent zero 30003 pdcash rows');
+
+  // 10e. Missing liab_ldg_id defaults to 0 (not 30002/30003) & empty zero 30003 nettaxpay rows drop symmetrically
+  const liveNoLedgerId = Gstr3bService.normalizePortalNetTaxPay({
+    data: {
+      ret_status: '',
+      tx_pmt: {
+        net_tax_pay: [
+          {
+            trans_typ: 30003,
+            igst: { tx: 0, intr: 0, fee: 0 },
+            cgst: { tx: 0, intr: 0, fee: 0 },
+            sgst: { tx: 0, intr: 0, fee: 0 },
+            cess: { tx: 0, intr: 0, fee: 0 }
+          },
+          {
+            trans_typ: 30002,
+            igst: { tx: 0, intr: 0, fee: 0 },
+            cgst: { tx: 25, intr: 0, fee: 0 },
+            sgst: { tx: 25, intr: 0, fee: 0 },
+            cess: { tx: 0, intr: 0, fee: 0 }
+          }
+        ]
+      }
+    }
+  });
+  assert.equal(liveNoLedgerId.length, 2);
+  assert.equal(liveNoLedgerId[0].liab_ldg_id, 0);
+  assert.equal(liveNoLedgerId[1].liab_ldg_id, 0);
+
+  const symmetricAligned = Gstr3bService.alignOffsetPayloadWithPortalNetTaxPay({
+    pdcash: [
+      { liab_ldg_id: 30002, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }
+    ],
+    pditc: { liab_ldg_id: 30002, trans_typ: 30002, i_pdi: 0, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 25, s_pdi: 0, s_pds: 25, cs_pdcs: 0 },
+    nettaxpay: [],
+    pdnls: []
+  }, liveNoLedgerId);
+  assert.equal(symmetricAligned.pdcash.length, 1);
+  assert.equal(symmetricAligned.nettaxpay.length, 1);
+  assert.equal(symmetricAligned.nettaxpay[0].trans_typ, 30002);
+  assert.deepEqual(symmetricAligned.pdnls, []);
+  assert.equal(Gstr3bService.validateOffsetPayload(symmetricAligned), true);
+  console.log('✓ 10e. Missing RETSUM liab_ldg_id avoids synthetic 30002/30003 IDs & drops unmatched empty 30003 rows');
+
+  // 10f. validateGstr3bAutoCalculated strips RETSAVE array tx_pmt while keeping object { pdcash }
+  let capturedValidBody = null;
+  fakeClient.setHandler((_url, cfg) => {
+    capturedValidBody = cfg.body;
+    return { status: 200, data: { status_cd: '1', data: { gstin, ret_period: period, isValid: 'Y' } } };
+  });
+  await provider.validateGstr3bAutoCalculated(gstin, period, {
+    gstin,
+    ret_period: period,
+    sup_details: { osup_det: { txval: 500, iamt: 0, camt: 25, samt: 25, csamt: 0 } },
+    tx_pmt: [{ trans_typ: 30002, liab_ldg_id: 30002 }]
+  }, { username, token: gstToken });
+  assert.equal(capturedValidBody.tx_pmt, undefined, 'Array tx_pmt must be omitted before Step 8 VALID call');
+
+  await provider.validateGstr3bAutoCalculated(gstin, period, {
+    gstin,
+    ret_period: period,
+    tx_pmt: { pdcash: [{ trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }] }
+  }, { username, token: gstToken });
+  assert.ok(capturedValidBody.tx_pmt && Array.isArray(capturedValidBody.tx_pmt.pdcash), 'Object tx_pmt.pdcash must be preserved');
+  console.log('✓ 10f. validateGstr3bAutoCalculated normalizes tx_pmt for VALID schema');
+
+  // 10g. GSTN-EXEC1003 error code maps to actionable 502 ApiError via catalog and HTTP error handler
+  const { resolveGstnCatalogError } = require('../src/services/providers/gstnErrorCatalog');
+  const exec1003Err = resolveGstnCatalogError('GSTN-EXEC1003');
+  assert.ok(exec1003Err, 'GSTN-EXEC1003 must exist in gstnErrorCatalog');
+  assert.equal(exec1003Err.statusCode, 502);
+  assert.equal(exec1003Err.errorCd, 'GSTN-EXEC1003');
+  assert.match(exec1003Err.message, /GSTN-EXEC1003/);
+  console.log('✓ 10g. GSTN-EXEC1003 resolves to actionable 502 PROVIDER_ERROR');
+
+  // 10h. Shared searchGstinCached deduplicates concurrent lookups & PortalCache validates
+  const { searchGstinCached } = require('../src/services/gstinLookup.service');
+  const FinaggService = require('../src/services/finagg.service');
+  const PortalCache = require('../src/models/PortalCache');
+  const origSearchGstin = FinaggService.searchGstin;
+  let searchCalls = 0;
+  FinaggService.searchGstin = async (g) => {
+    searchCalls += 1;
+    await new Promise((r) => setTimeout(r, 15));
+    return { gstin: g, legalName: 'Test Enterprise', tradeName: 'Test Enterprise', verified: true };
+  };
+  try {
+    const [r1, r2, r3] = await Promise.all([
+      searchGstinCached('06AFKPM0525P1Z6'),
+      searchGstinCached('06AFKPM0525P1Z6'),
+      searchGstinCached('06AFKPM0525P1Z6')
+    ]);
+    assert.equal(searchCalls, 1, 'concurrent searchGstinCached calls must coalesce to 1 provider hit');
+    assert.equal(r1.legalName, 'Test Enterprise');
+    assert.equal(r2.legalName, 'Test Enterprise');
+    assert.equal(r3.legalName, 'Test Enterprise');
+  } finally {
+    FinaggService.searchGstin = origSearchGstin;
+  }
+  const cacheDoc = new PortalCache({
+    key: 'RETTRACK:06AFKPM0525P1Z6:2026-27',
+    data: { filings: [] },
+    expiresAt: new Date(Date.now() + 60000)
+  });
+  await cacheDoc.validate();
+  console.log('✓ 10h. searchGstinCached coalesces concurrent TP lookups and PortalCache validates');
+
+  // 11. All GSTR-3B official schemas parse and validate
+  const fs = require('fs');
+  const path = require('path');
+  const schemaDir = path.join(__dirname, '../src/schemas');
+  const schemasToCheck = [
+    'gstr3b.schema.json',
+    'gstr3b.offsetRequest.schema.json',
+    'gstr3b.offsetResponse.schema.json',
+    'gstr3b.fileResponse.schema.json',
+    'gstr3b.autoliab.schema.json',
+    'gstr3b.recomputeInterest.request.schema.json',
+    'gstr3b.recomputeInterest.response.schema.json',
+    'gstr3b.openingBalance.request.schema.json',
+    'gstr3b.openingBalance.response.schema.json',
+    'gstr3b.rcmOpeningBalance.request.schema.json',
+    'gstr3b.rcmOpeningBalance.response.schema.json',
+    'gstr3b.getOpeningBalance.response.schema.json',
+    'gstr3b.validate.request.schema.json',
+    'gstr3b.validate.response.schema.json',
+    'gstr3b.liabilityBreakup.request.schema.json',
+    'gstr3b.liabilityBreakup.response.schema.json',
+    'gstr3b.retInt.response.schema.json',
+    'gstr3b.itcReversalBalance.response.schema.json'
+  ];
+
+  for (const sName of schemasToCheck) {
+    const sPath = path.join(schemaDir, sName);
+    assert.ok(fs.existsSync(sPath), `${sName} must exist`);
+    const parsed = JSON.parse(fs.readFileSync(sPath, 'utf8'));
+    assert.ok(parsed && typeof parsed === 'object', `${sName} must be valid JSON object`);
+  }
+  console.log(`✓ 11. All ${schemasToCheck.length} official GSTR-3B GSTN schemas exist and parse validly`);
 
   console.log('\n🎉 ALL TAXPRO CONTRACT & SCHEMA VERIFICATION TESTS PASSED (100%)!');
 }

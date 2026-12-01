@@ -21,11 +21,16 @@ function ask(query) {
 }
 
 async function runNilFiling() {
-  const gstin = '09AAOPK7749L1ZS';
-  const period = '102026';
-  const username = 'AAOPK7749L-';
-  const pan = 'AAOPK7749L';
-  const token = '0fb3cc5d8336412abab789be88b4c60b';
+  const gstin = process.env.TEST_GSTIN || '27AAAAA0000A1Z5';
+  const period = process.env.TEST_PERIOD || '102026';
+  const username = process.env.TEST_GST_USERNAME || '';
+  const pan = process.env.TEST_PAN || '';
+  const token = process.env.TEST_GST_AUTH_TOKEN || '';
+
+  if (!username || !pan || !token) {
+    console.error('Set TEST_GST_USERNAME, TEST_PAN, and TEST_GST_AUTH_TOKEN env vars before running manual Nil filing test.');
+    process.exit(1);
+  }
 
   const provider = FinaggService.getProvider();
 

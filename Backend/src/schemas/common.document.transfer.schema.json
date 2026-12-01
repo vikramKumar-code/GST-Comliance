@@ -1,0 +1,24 @@
+{
+  "$schema": "Download Document request_schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "ct": {
+      "type": "string",
+      "desc": "Content Type"
+    },
+    "data": {
+      "type": "string",
+      "desc": "Document data in Base64 format"
+    },
+    "doc_nam": {
+      "type": "string",
+      "desc": "Document Name"
+    }
+  },
+  "required": [
+    "ct",
+    "data",
+    "doc_nam"
+  ]
+}

@@ -1,0 +1,452 @@
+{
+  "type": "object",
+  "title": "GSTR3b Get system calculated interest response schema",
+  "properties": {
+    "gstin": {
+      "description": "gstin",
+      "$ref": "#/definitions/gstin"
+    },
+    "ret_period": {
+      "description": "Return period",
+      "$ref": "#/definitions/ret_period"
+    },
+    "filed_period": {
+      "description": "Previous Return period",
+      "$ref": "#/definitions/ret_period"
+    },
+    "filingdt": {
+      "description": "Filing date",
+      "$ref": "#/definitions/date"
+    },
+    "computedt": {
+      "description": "Interest computed date",
+      "$ref": "#/definitions/date"
+    },
+    "txpay": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "IGST Amount payable",
+          "$ref": "#/definitions/negVal"
+        },
+        "camt": {
+          "description": "CGST Amount payable",
+          "$ref": "#/definitions/negVal"
+        },
+        "samt": {
+          "description": "SGST Amount payable",
+          "$ref": "#/definitions/negVal"
+        },
+        "csamt": {
+          "description": "Cess Amount payable",
+          "$ref": "#/definitions/negVal"
+        }
+      }
+    },
+    "pditc": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "IGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "camt": {
+          "description": "CGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "samt": {
+          "description": "SGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "csamt": {
+          "description": "Cess Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        }
+      }
+    },
+    "pdcash": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "IGST Amount paid in cash",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "camt": {
+          "description": "CGST Amount paid in cash",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "samt": {
+          "description": "SGST Amount paid in cash",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "csamt": {
+          "description": "Cess Amount paid in cash",
+          "$ref": "#/definitions/nonEmptyCost"
+        }
+      }
+    },
+    "pdnls": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "IGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "camt": {
+          "description": "CGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "samt": {
+          "description": "SGST Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "csamt": {
+          "description": "Cess Amount paid in ITC",
+          "$ref": "#/definitions/nonEmptyCost"
+        }
+      }
+    },
+    "nettaxpay": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "IGST Amount paid in ITC",
+          "$ref": "#/definitions/negVal"
+        },
+        "camt": {
+          "description": "CGST Amount paid in ITC",
+          "$ref": "#/definitions/negVal"
+        },
+        "samt": {
+          "description": "SGST Amount paid in ITC",
+          "$ref": "#/definitions/negVal"
+        },
+        "csamt": {
+          "description": "Cess Amount paid in ITC",
+          "$ref": "#/definitions/negVal"
+        }
+      }
+    },
+    "interest": {
+      "type": "object",
+      "properties": {
+        "iamt": {
+          "description": "System calcuated IGST interest",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "camt": {
+          "description": "System calcuated CGST interest",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "samt": {
+          "description": "System calcuated SGST interest",
+          "$ref": "#/definitions/nonEmptyCost"
+        },
+        "csamt": {
+          "description": "System calcuated Cess interest",
+          "$ref": "#/definitions/nonEmptyCost"
+        }
+      }
+    },
+    "interestbreakup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ret_period": {
+            "description": "Return period",
+            "$ref": "#/definitions/ret_period"
+          },
+          "profile": {
+            "description": "Profile of user in the return period",
+            "$ref": "#/definitions/profile"
+          },
+          "duedate": {
+            "description": "Due date for filing the return period",
+            "$ref": "#/definitions/date"
+          },
+          "aato": {
+            "description": "Annual aggregate turnover used to compute the interest rate",
+            "$ref": "#/definitions/aato"
+          },
+          "aato_final_flag": {
+            "description": "Flag value to know annual aggregate turnover is finalized",
+            "$ref": "#/definitions/aato_final_flag"
+          },
+          "aato_fy": {
+            "description": "Annual aggregate turnover checked for the corresponding financial year",
+            "$ref": "#/definitions/aato_fy"
+          },
+          "not_name": {
+            "description": "Notification name for the interest rate changes",
+            "$ref": "#/definitions/not_name"
+          },
+          "not_dt": {
+            "description": "Notification date",
+            "$ref": "#/definitions/not_dt"
+          },
+          "txpay": {
+            "type": "object",
+            "properties": {
+              "iamt": {
+                "description": "IGST Amount considered for interest after deductions",
+                "$ref": "#/definitions/negVal"
+              },
+              "camt": {
+                "description": "CGST Amount considered for interest after deductions",
+                "$ref": "#/definitions/negVal"
+              },
+              "samt": {
+                "description": "SGST Amount considered for interest after deductions",
+                "$ref": "#/definitions/negVal"
+              },
+              "csamt": {
+                "description": "Cess Amount considered for interest after deductions",
+                "$ref": "#/definitions/negVal"
+              }
+            }
+          },
+          "txpay_declared": {
+            "type": "object",
+            "properties": {
+              "iamt": {
+                "description": "IGST Amount payable declared for the return period",
+                "$ref": "#/definitions/negVal"
+              },
+              "camt": {
+                "description": "CGST Amount payable declared for the return period",
+                "$ref": "#/definitions/negVal"
+              },
+              "samt": {
+                "description": "SGST Amount payable declared for the return period",
+                "$ref": "#/definitions/negVal"
+              },
+              "csamt": {
+                "description": "Cess Amount payable declared for the return period",
+                "$ref": "#/definitions/negVal"
+              }
+            }
+          },
+          "min_cashldg": {
+            "type": "object",
+            "properties": {
+              "iamt": {
+                "description": "Minimum IGST Amount present in cash Ledger for the return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "camt": {
+                "description": "Minimum CGST Amount present in cash Ledger for the return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "samt": {
+                "description": "Minimum SGST Amount present in cash Ledger for the return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "csamt": {
+                "description": "Minimum CESS Amount present in cash Ledger for the return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              }
+            }
+          },
+          "liab_intrchrg": {
+            "type": "object",
+            "properties": {
+              "iamt": {
+                "description": "IGST Tax Liability attracting the interest charge for the particular return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "camt": {
+                "description": "CGST Tax Liability attracting the interest charge for the particular return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "samt": {
+                "description": "SGST Tax Liability attracting the interest charge for the particular return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              },
+              "csamt": {
+                "description": "CESS Tax Liability attracting the interest charge for the particular return period",
+                "$ref": "#/definitions/nonEmptyCost"
+              }
+            }
+          },
+          "challan": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ret_period": {
+                  "description": " Challan paid return period ",
+                  "$ref": "#/definitions/ret_period"
+                },
+                "pdcash": {
+                  "type": "object",
+                  "properties": {
+                    "iamt": {
+                      "description": "IGST Amount paid in challan",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "camt": {
+                      "description": "CGST Amount paid in challan",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "samt": {
+                      "description": "SGST Amount paid in challan",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "csamt": {
+                      "description": "Cess Amount paid in challan",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "ret_period",
+                "pdcash"
+              ]
+            }
+          },
+          "rates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start_dt": {
+                  "description": "Start date of return period with the corresponding interest rate ",
+                  "$ref": "#/definitions/date"
+                },
+                "end_dt": {
+                  "description": "End date of return period with the corresponding interest rate",
+                  "$ref": "#/definitions/date"
+                },
+                "rate": {
+                  "description": "Interest rate",
+                  "$ref": "#/definitions/rate"
+                },
+                "delay": {
+                  "description": "Days delayed in filing from due date",
+                  "type": "number"
+                },
+                "interest": {
+                  "type": "object",
+                  "properties": {
+                    "iamt": {
+                      "description": "IGST interest calculated in the return period",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "camt": {
+                      "description": "CGST interest calculated in the return period",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "samt": {
+                      "description": "SGST interest calculated in the return period",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    },
+                    "csamt": {
+                      "description": "Cess interest calculated in the return period",
+                      "$ref": "#/definitions/nonEmptyCost"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "start_dt",
+                "end_dt",
+                "delay",
+                "rate",
+                "interest"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ret_period",
+          "profile",
+          "duedate",
+          "txpay",
+          "txpay_declared",
+          "rates"
+        ]
+      }
+    }
+  },
+  "required": [
+    "gstin",
+    "ret_period",
+    "filed_period",
+    "txpay",
+    "filingdt",
+    "computedt",
+    "pdcash",
+    "pditc",
+    "interest",
+    "interestbreakup"
+  ],
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "ret_period": {
+      "minLength": 1,
+      "pattern": "^((0[1-9]|1[012])((19|20)\\d\\d))$",
+      "type": "string"
+    },
+    "nonEmptyCost": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 9999999999999.99,
+      "minimum": 0
+    },
+    "negVal": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 9999999999999.99,
+      "minimum": -9999999999999.99
+    },
+    "rate": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 99.99
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^(0[1-9]|[12][0-9]|3[01])[-](0[1-9]|1[012])[-](19|20)\\d\\d$"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "M",
+        "Q"
+      ]
+    },
+    "aato": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "maximum": 999999999999.99,
+      "minimum": 0
+    },
+    "aato_final_flag": {
+      "type": "string",
+      "enum": [
+        "Y",
+        "N",
+        "D"
+      ]
+    },
+    "aato_fy": {
+      "type": "string",
+      "pattern": "^([0-9]{4})-([0-9][0-9])"
+    },
+    "not_name": {
+      "type": "string",
+      "pattern": "[A-Za-z0-9,\\(\\)\\[\\]\\{\\}\"\\:./_\\s]*-?[A-Za-z0-9,\\(\\)\\[\\]\\{\\}\"\\:./_\\s]*"
+    },
+    "not_dt": {
+      "type": "string",
+      "pattern": "^(0[1-9]|[12][0-9]|3[01])[-](0[1-9]|1[012])[-](19|20)\\d\\d$|^$"
+    }
+  }
+}

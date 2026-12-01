@@ -35,11 +35,23 @@ const DOC_NUM_BY_TYPE = {
 const DEFAULT_UQC = process.env.GSTN_DEFAULT_UQC || 'PCS';
 
 // Statutory B2CL threshold: inter-state supplies to unregistered persons
-// where invoice value exceeds Rs. 5,00,000.
-const B2CL_THRESHOLD = (() => {
-  const n = Number(process.env.GST_GSTR1_B2CL_THRESHOLD);
-  return Number.isFinite(n) && n > 0 ? n : 500000;
-})();
+// CBIC Notification No. 12/2024 - Central Tax (effective from 10 July 2024):
+// Reduced from Rs. 2,50,000 to Rs. 1,00,000.
+function getB2clThreshold(period) {
+  const envVal = Number(process.env.GST_GSTR1_B2CL_THRESHOLD);
+  if (Number.isFinite(envVal) && envVal > 0) return envVal;
+
+  if (typeof period === 'string' && period.length === 6) {
+    const month = parseInt(period.slice(0, 2), 10);
+    const year = parseInt(period.slice(2), 10);
+    if (year < 2024 || (year === 2024 && month < 7)) {
+      return 250000;
+    }
+  }
+  return 100000;
+}
+
+const B2CL_THRESHOLD = getB2clThreshold();
 
 // If true, excluded invoices are reported as cancelled in Table 13 so that
 // net_issue matches the invoices actually included in the filing payload.
@@ -140,13 +152,17 @@ function safeErrorMessage(error) {
 
   const msg = typeof error.message === 'string' ? error.message : '';
 
-  return msg
-    .replace(/https?:\/\/\S+/gi, '[URL_REDACTED]')
-    .replace(
-      /(password|token|secret|authtoken|auth-token|OTP|sid|sign|aspid)\s*[:=]\s*\S+/gi,
-      '$1=[REDACTED]'
-    )
-    .slice(0, 220) || 'unknown';
+  return (
+    msg
+      .replace(/https?:\/\/\S+/gi, '[URL_REDACTED]')
+      .replace(/[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz1-9A-Ja-j][0-9A-Za-z]/gi, '[GSTIN]')
+      .replace(/[A-Z]{5}[0-9]{4}[A-Z]/gi, '[PAN]')
+      .replace(
+        /(password|token|secret|authtoken|auth-token|OTP|sid|sign|aspid)\s*[:=]\s*\S+/gi,
+        '$1=[REDACTED]'
+      )
+      .slice(0, 220) || 'unknown'
+  );
 }
 
 function num(v, fallback = 0) {
@@ -567,6 +583,10 @@ function getEffectiveLineItems(inv) {
     return { items: inv.lineItems, synthesized: false };
   }
 
+  if (Array.isArray(inv?.items) && inv.items.length > 0) {
+    return { items: inv.items, synthesized: false };
+  }
+
   return { items: [buildSyntheticLineItem(inv)], synthesized: true };
 }
 
@@ -703,7 +723,7 @@ class Gstr1Service {
         ? TREAT_EXCLUDED_AS_CANCELLED_DEFAULT
         : Boolean(options.treatExcludedAsCancelled);
 
-    const b2clThreshold = B2CL_THRESHOLD;
+    const b2clThreshold = getB2clThreshold(period);
     const warnings = [];
 
     let supplierStateCode = normGstin.slice(0, 2);
@@ -746,6 +766,9 @@ class Gstr1Service {
       exp: [],
       cdnr: [],
       cdnur: [],
+      nil: [],
+      supeco: [],
+      ecom: [],
       intraUnregNotes: [],
       unclassifiedZeroRate: [],
       invalidHsn: [],
@@ -766,6 +789,12 @@ class Gstr1Service {
     const expMap = new Map();
     const cdnrMap = new Map();
     const cdnurFlat = [];
+    const supecoClttxMap = new Map();
+    const supecoPaytxMap = new Map();
+    const ecomB2bMap = new Map();
+    const ecomB2cMap = new Map();
+    const ecomUrp2bMap = new Map();
+    const ecomUrp2cMap = new Map();
     const hsnMap = new Map();
     const hsnB2bMap = new Map();
     const hsnB2cMap = new Map();
@@ -880,6 +909,21 @@ class Gstr1Service {
           sectionDetails.unclassifiedZeroRate.push(detail);
         }
       }
+
+      const ecomTable = String(inv.ecomReportingTable || '').trim().toUpperCase();
+      const isPureZeroPrefSupply =
+        !isExport &&
+        !isNote &&
+        lineItems.length > 0 &&
+        lineItems.every((item) => {
+          const det = normalizeItmDet(item, { interState: isInterState });
+          return (
+            det.rt === 0 &&
+            round2(det.csamt || 0) === 0 &&
+            KNOWN_ZERO_PREFS.has(resolveTaxPreference(item, inv))
+          );
+        });
+      const skipRegularTableForEcom = !isExport && !isNote && (ecomTable === 'SUPECOM_95' || ecomTable === 'ECOM_95');
 
       if (isNote) {
         const noteType = docTypeOf(inv) === 'CN' ? 'C' : 'D';
@@ -1027,6 +1071,8 @@ class Gstr1Service {
 
           expMap.get(expTyp).push(expInvoice);
         }
+      } else if (skipRegularTableForEcom || isPureZeroPrefSupply) {
+        // Supplies u/s 9(5) go to SUPECOM/ECOM, and pure Nil/Exempt/Non-GST supplies go strictly to Table 8.
       } else if (isB2B) {
         sectionDetails.b2b.push(detail);
 
@@ -1150,8 +1196,12 @@ class Gstr1Service {
         }
       }
 
-      // Nil-rated / exempt / non-GST buckets.
-      if (!isExcluded && !isExport && !isNote) {
+      // Nil-rated / exempt / non-GST buckets (Table 8).
+      if (!isExport && !isNote) {
+        let invNilAmt = 0;
+        let invExptAmt = 0;
+        let invNgsupAmt = 0;
+
         for (const item of lineItems) {
           const det = normalizeItmDet(item, { interState: isInterState });
 
@@ -1160,18 +1210,148 @@ class Gstr1Service {
           const pref = resolveTaxPreference(item, inv);
           if (!KNOWN_ZERO_PREFS.has(pref)) continue;
 
+          const amt = absAmount(item.taxableAmount ?? item.amount);
+          if (amt <= 0) continue;
+
+          if (pref === 'EXEMPT') invExptAmt += amt;
+          else if (pref === 'NON_GST') invNgsupAmt += amt;
+          else invNilAmt += amt;
+        }
+
+        const invZeroTotal = round2(invNilAmt + invExptAmt + invNgsupAmt);
+        if (invZeroTotal > 0) {
           const supplyType = isInterState
             ? (isB2B ? 'INTRB2B' : 'INTRB2C')
             : (isB2B ? 'INTRAB2B' : 'INTRAB2C');
 
-          const amt = absAmount(item.taxableAmount ?? item.amount);
-          if (amt <= 0) continue;
+          sectionDetails.nil.push({
+            ...detail,
+            taxableAmount: invZeroTotal,
+            grandTotal: invZeroTotal,
+            nilAmount: round2(invNilAmt),
+            exptAmount: round2(invExptAmt),
+            ngsupAmount: round2(invNgsupAmt),
+            supplyCategory: supplyType
+          });
 
-          if (pref === 'EXEMPT') nilBuckets[supplyType].expt_amt += amt;
-          else if (pref === 'NON_GST') nilBuckets[supplyType].ngsup_amt += amt;
-          else nilBuckets[supplyType].nil_amt += amt;
+          if (!isExcluded) {
+            nilBuckets[supplyType].nil_amt += invNilAmt;
+            nilBuckets[supplyType].expt_amt += invExptAmt;
+            nilBuckets[supplyType].ngsup_amt += invNgsupAmt;
+            hasNilSupplies = true;
+          }
+        }
+      }
 
-          hasNilSupplies = true;
+      // Table 14 (SUPECOM) & Table 15 (ECOM u/s 9(5)) E-Commerce reporting buckets.
+      if (!isExport && !isNote && (ecomTable === 'SUPECOM_52' || ecomTable === 'SUPECOM_95')) {
+        const rawEtin = String(inv.ecomOperatorGstin || inv.etin || '').trim().toUpperCase();
+        const supecoEtinValid = /^[A-Za-z0-9._\s]{15}$/.test(rawEtin);
+        sectionDetails.supeco.push({
+          ...detail,
+          ecomReportingTable: ecomTable,
+          ecomOperatorGstin: rawEtin,
+          customerGstin: rawEtin || ctin
+        });
+
+        if (!isExcluded) {
+          if (!supecoEtinValid) {
+            warnings.push(
+              `Invoice ${inum} is marked for Table 14 (${ecomTable}) without a valid 15-char E-Commerce Operator GSTIN/TCS ID.`
+            );
+          } else {
+            const targetMap = ecomTable === 'SUPECOM_95' ? supecoPaytxMap : supecoClttxMap;
+            if (!targetMap.has(rawEtin)) {
+              targetMap.set(rawEtin, {
+                etin: rawEtin,
+                suppval: 0,
+                igst: 0,
+                cgst: 0,
+                sgst: 0,
+                cess: 0,
+                flag: 'N'
+              });
+            }
+            const bucket = targetMap.get(rawEtin);
+            bucket.suppval += taxableVal;
+            if (isInterState) {
+              bucket.igst += round2(totalIgst + totalCgst + totalSgst);
+            } else {
+              bucket.cgst += totalCgst;
+              bucket.sgst += totalSgst;
+            }
+            bucket.cess += totalCess;
+          }
+        }
+      } else if (!isExport && !isNote && ecomTable === 'ECOM_95') {
+        const ecomPos = sanitizePosDomestic(inv.placeOfSupply || inv.pos, fallbackPos);
+        const ecomInter = ecomPos !== supplierStateCode;
+        const ecomSplyTy = ecomInter ? 'INTER' : 'INTRA';
+        const rawStin = String(inv.ecomSupplierGstin || '').trim().toUpperCase();
+        const validStin = isValidCtin(rawStin) ? rawStin : '';
+        const validRtin = hasCtin ? ctin : '';
+
+        sectionDetails.ecom.push({
+          ...detail,
+          ecomReportingTable: 'ECOM_95',
+          ecomSupplierGstin: validStin,
+          customerGstin: validRtin || validStin || 'URP'
+        });
+
+        if (!isExcluded) {
+          if (validRtin) {
+            let ecomInvTyp = deriveInvTyp(inv, ecomPos, supplierStateCode, true, totalIgst);
+            if (!['R', 'DE', 'SEWP', 'SEWOP'].includes(ecomInvTyp)) ecomInvTyp = 'R';
+
+            const ecomInvPayload = {
+              inum,
+              idt,
+              flag: 'N',
+              val: grandTotalVal,
+              pos: ecomPos,
+              inv_typ: ecomInvTyp,
+              sply_ty: ecomSplyTy,
+              itms: buildItms(lineItems, { interState: ecomInter })
+            };
+
+            if (validStin) {
+              const key = `${validRtin}|${validStin}`;
+              if (!ecomB2bMap.has(key)) ecomB2bMap.set(key, { rtin: validRtin, stin: validStin, inv: [] });
+              ecomB2bMap.get(key).inv.push(ecomInvPayload);
+            } else {
+              if (!ecomUrp2bMap.has(validRtin)) ecomUrp2bMap.set(validRtin, { rtin: validRtin, inv: [] });
+              ecomUrp2bMap.get(validRtin).inv.push(ecomInvPayload);
+            }
+          } else {
+            for (const item of lineItems) {
+              const det = normalizeItmDet(item, { interState: ecomInter });
+              const rateKey = `${validStin || 'URP'}|${ecomSplyTy}|${ecomPos}|${det.rt}`;
+              const targetMap = validStin ? ecomB2cMap : ecomUrp2cMap;
+              if (!targetMap.has(rateKey)) {
+                targetMap.set(rateKey, {
+                  ...(validStin ? { stin: validStin } : {}),
+                  rt: det.rt,
+                  flag: 'N',
+                  pos: ecomPos,
+                  sply_ty: ecomSplyTy,
+                  txval: 0,
+                  iamt: 0,
+                  camt: 0,
+                  samt: 0,
+                  csamt: 0
+                });
+              }
+              const row = targetMap.get(rateKey);
+              row.txval += absAmount(det.txval);
+              if (ecomInter) {
+                row.iamt += absAmount(det.iamt || 0);
+              } else {
+                row.camt += absAmount(det.camt || 0);
+                row.samt += absAmount(det.samt || 0);
+              }
+              row.csamt += absAmount(det.csamt || 0);
+            }
+          }
         }
       }
 
@@ -1569,6 +1749,14 @@ class Gstr1Service {
     const expStats = calcSectionStats(sectionDetails.exp);
     const cdnrStats = calcSectionStats(sectionDetails.cdnr);
     const cdnurStats = calcSectionStats(sectionDetails.cdnur);
+    const nilStats = calcSectionStats(sectionDetails.nil);
+    const supecoStats = calcSectionStats(sectionDetails.supeco);
+    const ecomStats = calcSectionStats(sectionDetails.ecom);
+
+    const activeNilRows = (sectionDetails.nil || []).filter((i) => !i.isExcluded);
+    const nilAmountTotal = round2(activeNilRows.reduce((a, i) => a + num(i.nilAmount, 0), 0));
+    const exptAmountTotal = round2(activeNilRows.reduce((a, i) => a + num(i.exptAmount, 0), 0));
+    const ngsupAmountTotal = round2(activeNilRows.reduce((a, i) => a + num(i.ngsupAmount, 0), 0));
 
     const summary = {
       totalInvoices: activeInvoices.length,
@@ -1612,6 +1800,20 @@ class Gstr1Service {
         cdnurIncluded: cdnurStats.included,
         cdnurTaxable: cdnurStats.taxable,
         cdnurTax: cdnurStats.tax,
+        nilCount: nilStats.count,
+        nilIncluded: nilStats.included,
+        nilTaxable: nilStats.taxable,
+        nilAmount: nilAmountTotal,
+        exptAmount: exptAmountTotal,
+        ngsupAmount: ngsupAmountTotal,
+        supecoCount: supecoStats.count,
+        supecoIncluded: supecoStats.included,
+        supecoTaxable: supecoStats.taxable,
+        supecoTax: supecoStats.tax,
+        ecomCount: ecomStats.count,
+        ecomIncluded: ecomStats.included,
+        ecomTaxable: ecomStats.taxable,
+        ecomTax: ecomStats.tax,
         hsnCount: allHsnRows.length,
         missingIrnCount: sectionDetails.missingIrn.length,
         docRange,
@@ -1645,15 +1847,12 @@ class Gstr1Service {
     if (cdnur.length > 0) payload.cdnur = cdnur;
     if (exp.length > 0) payload.exp = exp;
 
-    if (useBifurcatedHsn) {
+    // Official GSTN GSTR-1 schema requires Table 12 HSN with hsn_b2b and/or hsn_b2c
+    if (hsnB2bRows.length > 0 || hsnB2cRows.length > 0) {
       const hsnObj = {};
       if (hsnB2bRows.length > 0) hsnObj.hsn_b2b = hsnB2bRows;
       if (hsnB2cRows.length > 0) hsnObj.hsn_b2c = hsnB2cRows;
-      if (Object.keys(hsnObj).length > 0) {
-        payload.hsn = hsnObj;
-      }
-    } else if (allHsnRows.length > 0) {
-      payload.hsn = { data: allHsnRows };
+      payload.hsn = hsnObj;
     }
 
     if (doc_issue) {
@@ -1673,6 +1872,51 @@ class Gstr1Service {
       if (nilInv.length > 0) {
         payload.nil = { inv: nilInv };
       }
+    }
+
+    // Table 14 (SUPECOM) payload
+    const roundSupecoList = (map) =>
+      Array.from(map.values()).map((r) => ({
+        etin: r.etin,
+        suppval: round2(r.suppval),
+        igst: round2(r.igst),
+        cgst: round2(r.cgst),
+        sgst: round2(r.sgst),
+        cess: round2(r.cess),
+        flag: r.flag
+      }));
+    const supecoClttx = roundSupecoList(supecoClttxMap);
+    const supecoPaytx = roundSupecoList(supecoPaytxMap);
+    if (supecoClttx.length > 0 || supecoPaytx.length > 0) {
+      payload.supeco = {};
+      if (supecoClttx.length > 0) payload.supeco.clttx = supecoClttx;
+      if (supecoPaytx.length > 0) payload.supeco.paytx = supecoPaytx;
+    }
+
+    // Table 15 (ECOM u/s 9(5)) payload
+    const roundEcomB2cList = (map) =>
+      Array.from(map.values()).map((r) => ({
+        ...(r.stin ? { stin: r.stin } : {}),
+        rt: round2(r.rt),
+        flag: r.flag,
+        pos: r.pos,
+        sply_ty: r.sply_ty,
+        txval: round2(r.txval),
+        iamt: r.sply_ty === 'INTER' ? round2(r.iamt) : 0,
+        camt: r.sply_ty === 'INTRA' ? round2(r.camt) : 0,
+        samt: r.sply_ty === 'INTRA' ? round2(r.samt) : 0,
+        csamt: round2(r.csamt)
+      }));
+    const ecomB2b = Array.from(ecomB2bMap.values());
+    const ecomUrp2b = Array.from(ecomUrp2bMap.values());
+    const ecomB2c = roundEcomB2cList(ecomB2cMap);
+    const ecomUrp2c = roundEcomB2cList(ecomUrp2cMap);
+    if (ecomB2b.length > 0 || ecomUrp2b.length > 0 || ecomB2c.length > 0 || ecomUrp2c.length > 0) {
+      payload.ecom = {};
+      if (ecomB2b.length > 0) payload.ecom.b2b = ecomB2b;
+      if (ecomB2c.length > 0) payload.ecom.b2c = ecomB2c;
+      if (ecomUrp2b.length > 0) payload.ecom.urp2b = ecomUrp2b;
+      if (ecomUrp2c.length > 0) payload.ecom.urp2c = ecomUrp2c;
     }
 
     const normalizedPayload = normalizeGstr1Payload(payload);

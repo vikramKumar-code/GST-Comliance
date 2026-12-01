@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "title": "GSTR3b Recompute request schema",
+  "properties": {
+    "gstin": {
+      "description": "gstin",
+      "$ref": "#/definitions/gstin"
+    },
+    "ret_period": {
+      "description": "Return period",
+      "$ref": "#/definitions/ret_period"
+    }
+  },
+  "required": [
+    "gstin",
+    "ret_period"
+  ],
+  "definitions": {
+    "gstin": {
+      "maxLength": 15,
+      "minLength": 15,
+      "pattern": "[0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1}",
+      "type": "string"
+    },
+    "ret_period": {
+      "minLength": 1,
+      "pattern": "^((0[1-9]|1[012])((19|20)\\d\\d))$",
+      "type": "string"
+    }
+  }
+}

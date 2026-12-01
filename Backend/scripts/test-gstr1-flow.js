@@ -6,13 +6,18 @@ const FinaggService = require(path.join(__dirname, '../src/services/finagg.servi
 const Gstr1Service = require(path.join(__dirname, '../src/services/gstr1.service'));
 
 async function testGstr1Filing() {
-  // ⚠️ YAHAN APNI REAL/TEST CREDENTIALS DALEIN
-  const gstin = '09AAOPK7749L1ZS';           // Apna GSTIN dalein
-  const period = '102026';                   // October 2026
-  const username = 'AAOPK7749L-';   // Apna GST portal username dalein
-  const token = '0fb3cc5d8336412abab789be88b4c60b';     // Active auth token (OTP login ke baad mila hua)
-  const pan = 'AAOPK7749L';                  // Authorized Signatory ka PAN (GSTIN se nikala hua)
-  const otp = '1D2888';                      // Mobile par aaya hua EVC OTP
+  // Supply manual live test credentials via environment variables before running.
+  const gstin = process.env.TEST_GSTIN || '27AAAAA0000A1Z5';
+  const period = process.env.TEST_PERIOD || '102026';
+  const username = process.env.TEST_GST_USERNAME || '';
+  const token = process.env.TEST_GST_AUTH_TOKEN || '';
+  const pan = process.env.TEST_PAN || '';
+  const otp = process.env.TEST_EVC_OTP || '';
+
+  if (!username || !token || !pan) {
+    console.error('Set TEST_GST_USERNAME, TEST_GST_AUTH_TOKEN, and TEST_PAN env vars before running manual GSTR-1 flow test.');
+    process.exit(1);
+  }
 
   const provider = FinaggService.getProvider();
 
@@ -138,9 +143,7 @@ async function testGstr1Filing() {
       const otpRes = await provider.requestEvcOtp(gstin, username, pan.trim().toUpperCase(), 'R1', token, period);
       console.log('✅', otpRes.message || 'EVC OTP sent successfully!');
       console.log('\n📲 Aapke GST Portal se linked mobile number aur email par EVC OTP bhej diya gaya hai!');
-      console.log(`👉 Ab test-gstr1-flow.js ke line 15 me OTP enter karein:`);
-      console.log(`   const otp = 'YAHAN_OTP_DALEIN';`);
-      console.log(`👉 Aur script ko dobara run karein to file GSTR-1!\n`);
+      console.log('👉 Ab TEST_EVC_OTP environment variable set karke script dubara run karein!\n');
       return;
     }
 

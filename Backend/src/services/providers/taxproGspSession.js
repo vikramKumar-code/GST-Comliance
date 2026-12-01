@@ -1,8 +1,10 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const mongoose = require('mongoose');
 const logger = require('../../utils/logger');
 const ApiError = require('../../utils/apiError');
+const { encrypt, decrypt } = require('../../utils/crypto');
 
 /**
  * WARNING: AES-ECB mode is used here because TaxPro GSP API specification requires it.
@@ -182,6 +184,9 @@ class TaxProGspSession {
       : (process.env.TAXPRO_ASP_PRIVATE_KEY_PASSPHRASE || '');
     this.httpClient = options.httpClient;
     this.now = options.now || (() => Date.now());
+    this.persistSession = options.persistSession !== undefined
+      ? Boolean(options.persistSession)
+      : process.env.NODE_ENV !== 'test';
     this.session = null;
     this.refreshPromise = null;
     this.lastFailure = 0;
@@ -195,8 +200,76 @@ class TaxProGspSession {
     };
   }
 
+  _cacheKey() {
+    return `GSP_SESSION:${this.aspid || 'default'}`;
+  }
+
+  async _loadPersistedSession() {
+    if (!this.persistSession || !this.aspid || mongoose.connection?.readyState !== 1) {
+      return null;
+    }
+
+    try {
+      const PortalCache = require('../../models/PortalCache');
+      const doc = await PortalCache.findOne({ key: this._cacheKey() }).lean();
+      if (!doc || typeof doc.data !== 'string') return null;
+
+      const parsed = decrypt(doc.data, true);
+      if (
+        parsed &&
+        typeof parsed.sessionId === 'string' &&
+        parsed.sessionId &&
+        typeof parsed.key === 'string' &&
+        parsed.key &&
+        Number(parsed.refreshAt) > this.now()
+      ) {
+        return {
+          sessionId: parsed.sessionId,
+          key: parsed.key,
+          refreshAt: Number(parsed.refreshAt)
+        };
+      }
+    } catch {
+      // Non-fatal cache miss
+    }
+
+    return null;
+  }
+
+  async _persistSession(session) {
+    if (!this.persistSession || !this.aspid || !session || mongoose.connection?.readyState !== 1) {
+      return;
+    }
+
+    try {
+      const PortalCache = require('../../models/PortalCache');
+      await PortalCache.findOneAndUpdate(
+        { key: this._cacheKey() },
+        {
+          $set: {
+            data: encrypt(session),
+            expiresAt: new Date(session.refreshAt)
+          }
+        },
+        { upsert: true }
+      );
+    } catch {
+      // Non-fatal persistence failure
+    }
+  }
+
   async getSession() {
     if (this.session && this.session.refreshAt > this.now()) return this.session;
+
+    const restored = await this._loadPersistedSession();
+    if (restored) {
+      this.session = restored;
+      logger.info('Restored cached GSP session across restart', {
+        sessionId: restored.sessionId.slice(0, 8) + '...',
+        refreshAt: new Date(restored.refreshAt).toISOString()
+      });
+      return this.session;
+    }
 
     // Check if we're in backoff period
     if (this.lastFailure && this.now() - this.lastFailure < this.backoffMs) {
@@ -305,6 +378,8 @@ class TaxProGspSession {
       key,
       refreshAt: this.now() + (Number(data.validity_min) - 5) * 60 * 1000
     };
+
+    void this._persistSession(this.session);
 
     logger.info('GSP session established successfully', {
       sessionId: this.session.sessionId.slice(0, 8) + '...',

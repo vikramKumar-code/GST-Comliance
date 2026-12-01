@@ -16,6 +16,7 @@ const routeModules = {
     reconciliation: () => require('./reconciliation.routes'),
     report: () => require('./report.routes'),
     import: () => require('./import.routes'),
+    notices: () => require('./notices.routes'),
     subscription: () => require('./subscription.routes'),
     superAdmin: () => require('./superAdmin.routes')
 };
@@ -45,6 +46,7 @@ router.use('/bills', loadRoute('bill', routeModules.bill));
 router.use('/reconciliation', loadRoute('reconciliation', routeModules.reconciliation));
 router.use('/reports', loadRoute('report', routeModules.report));
 router.use('/import', loadRoute('import', routeModules.import));
+router.use('/notices', loadRoute('notices', routeModules.notices));
 router.use('/subscription', loadRoute('subscription', routeModules.subscription));
 
 // Super Admin Routes (Protected inside superAdmin.routes.js via auth + requireSuperAdmin)

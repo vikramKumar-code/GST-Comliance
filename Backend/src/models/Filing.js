@@ -177,13 +177,26 @@ function normalizeSummary(value) {
   return out;
 }
 
+function normalizeCashLedgerSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return null;
+  }
+}
+
 function normalizeOffsetDetails(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {
       offsetId: null,
       offsetDate: null,
       cashPaid: 0,
-      itcUsed: 0
+      itcUsed: 0,
+      cashLedger: null
     };
   }
 
@@ -191,7 +204,8 @@ function normalizeOffsetDetails(value) {
     offsetId: normalizeOptionalString(value.offsetId),
     offsetDate: value.offsetDate ? new Date(value.offsetDate) : null,
     cashPaid: round2(value.cashPaid),
-    itcUsed: round2(value.itcUsed)
+    itcUsed: round2(value.itcUsed),
+    cashLedger: normalizeCashLedgerSnapshot(value.cashLedger)
   };
 
   if (out.offsetDate && Number.isNaN(out.offsetDate.getTime())) {
@@ -404,6 +418,8 @@ function normalizeSetTarget(target, options = {}) {
         target[key] = round2(target[key]);
       } else if (field === 'offsetDate') {
         target[key] = target[key] ? new Date(target[key]) : null;
+      } else if (field === 'cashLedger') {
+        target[key] = normalizeCashLedgerSnapshot(target[key]);
       } else {
         target[key] = normalizeOptionalString(target[key]);
       }
@@ -725,6 +741,10 @@ const filingSchema = new mongoose.Schema(
       itcUsed: {
         type: Number,
         default: 0
+      },
+      cashLedger: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
       }
     },
 

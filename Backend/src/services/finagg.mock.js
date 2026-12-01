@@ -351,6 +351,41 @@ class FinaggMock {
   }
 
   /**
+   * Fetch mock GSTR-1 individual table section (NIL / SUPECOM / ECOM / RETSUM)
+   */
+  static async getGstr1Section(gstin, period, sectionAction) {
+    const action = String(sectionAction || '').toUpperCase();
+    if (action === 'NIL') {
+      return {
+        nil: {
+          inv: [
+            { sply_ty: 'INTRAB2C', nil_amt: 12000, expt_amt: 8000, ngsup_amt: 2500 }
+          ]
+        }
+      };
+    }
+    if (action === 'SUPECOM') {
+      return {
+        supeco: {
+          clttx: [
+            { etin: '29AABCU9603R1C1', suppval: 45000, igst: 0, cgst: 4050, sgst: 4050, cess: 0, flag: 'N' }
+          ]
+        }
+      };
+    }
+    if (action === 'ECOM') {
+      return {
+        ecom: {
+          urp2c: [
+            { rt: 5, flag: 'N', pos: '27', sply_ty: 'INTRA', txval: 20000, iamt: 0, camt: 500, samt: 500, csamt: 0 }
+          ]
+        }
+      };
+    }
+    return null;
+  }
+
+  /**
    * File GSTR-1 with EVC OTP (Mock)
    */
   static async fileGstr1(period, options = {}) {
@@ -438,6 +473,222 @@ class FinaggMock {
       data: {
         filing_status: 'Filed',
         arn: `AA27${(period || '012026').slice(0, 2)}260012345`
+      }
+    };
+  }
+
+  /**
+   * Get Cash & ITC Balance (Mock)
+   */
+  static async getCashItcBalance(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        cash_bal: {
+          cgst_tot_bal: 100,
+          cgst: { tx: 50, intr: 0, pen: 0, fee: 0, oth: 0 },
+          sgst_tot_bal: 100,
+          sgst: { tx: 50, intr: 0, pen: 0, fee: 0, oth: 0 },
+          igst_tot_bal: 0,
+          igst: { tx: 0, intr: 0, pen: 0, fee: 0, oth: 0 },
+          cess_tot_bal: 0,
+          cess: { tx: 0, intr: 0, pen: 0, fee: 0, oth: 0 }
+        },
+        itc_bal: {
+          cgst_bal: 0,
+          sgst_bal: 0,
+          igst_bal: 0,
+          cess_bal: 0
+        },
+        gstin,
+        dt: new Date().toLocaleDateString('en-GB').replace(/\//g, '-')
+      }
+    };
+  }
+
+  /**
+   * Generate Challan (Mock)
+   */
+  static async generateChallan(payload = {}, options = {}) {
+    const mockCpin = `2611${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    const expDate = new Date(Date.now() + 15 * 86400000).toLocaleDateString('en-GB').replace(/\//g, '-');
+    const tot = payload.total_amt || 100;
+    return {
+      success: true,
+      cpin: mockCpin,
+      chln_cre_dt: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
+      chln_exp_dt: expDate,
+      status: 'CREATED',
+      total_amt: tot,
+      total_amt_word: 'One Hundred Rupees Only',
+      data: {
+        gstin: payload.gstin || '27AAAAA0000A1Z5',
+        cpin: mockCpin,
+        chln_cre_dt: new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
+        chln_exp_dt: expDate,
+        status: 'CREATED',
+        total_amt: tot
+      }
+    };
+  }
+
+  static async getGstr3bAutoLiab(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        gstin,
+        ret_period: period,
+        sec_sum: []
+      }
+    };
+  }
+
+  static async getGstr3bRetInt(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        gstin,
+        ret_period: period,
+        intr_details: {}
+      }
+    };
+  }
+
+  static async validateGstr3bAutoCalculated(gstin, period, payload, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        val_res: 'VALID'
+      }
+    };
+  }
+
+  static async recomputeGstr3bInterest(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        ret_period: period
+      }
+    };
+  }
+
+  static async getGstr3bItcReversalBalance(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        itc_bal: { igst: 0, cgst: 0, sgst: 0, cess: 0 }
+      }
+    };
+  }
+
+  static async getGstr3bOpeningBalance(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        open_bal: {}
+      }
+    };
+  }
+
+  static async saveGstr3bOpeningBalance(gstin, period, payload, options = {}) {
+    const mockAck = 'MOCK-OB-' + Date.now();
+    return {
+      success: true,
+      acknum: mockAck,
+      reference_id: mockAck,
+      ref_id: mockAck,
+      data: { acknum: mockAck }
+    };
+  }
+
+  static async getGstr3bLatestRcmBalance(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        rcm_bal: { igst: 0, cgst: 0, sgst: 0 }
+      }
+    };
+  }
+
+  static async saveGstr3bPastLiabilityBreakup(gstin, period, payload, options = {}) {
+    return {
+      success: true,
+      reference_id: 'MOCK-BKP-' + Date.now()
+    };
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Ledgers: Rule 86A ITC Block / Unblock, ITC & Cash Ledgers              */
+  /* ---------------------------------------------------------------------- */
+
+  static async getItcBlockTransactions(gstin, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        fr_dt: options.fr_dt || '01-01-2026',
+        to_dt: options.to_dt || '27-11-2026',
+        itcBlockDtls: [
+          {
+            ref_no: 'BLK86A20260001',
+            action: 'BLOCK',
+            rule: 'Rule 86A',
+            dt: '14-10-2026',
+            igst: 0,
+            cgst: 4500,
+            sgst: 4500,
+            cess: 0,
+            reason: 'Simulated ITC restriction verification alert for discrepancy test'
+          }
+        ]
+      }
+    };
+  }
+
+  static async getItcLedgerDetails(gstin, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        fr_dt: options.fr_dt || '01-01-2026',
+        to_dt: options.to_dt || '27-11-2026',
+        tr: []
+      }
+    };
+  }
+
+  static async getCashLedgerDetails(gstin, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        fr_dt: options.fr_dt || '01-01-2026',
+        to_dt: options.to_dt || '27-11-2026',
+        tr: []
+      }
+    };
+  }
+
+  static async getLiabilityLedgerDetails(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        ret_period: period || '',
+        tr: []
       }
     };
   }

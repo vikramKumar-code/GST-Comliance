@@ -152,25 +152,16 @@ function signOfInvoice(inv) {
  * Used for stable payload hashing across prepare-filing and file-evc.
  */
 function canonicalJsonStringify(value) {
-  const seen = new WeakSet();
-
   return JSON.stringify(value, function replacer(key, val) {
     if (val === undefined) return undefined;
 
-    if (typeof val === 'object' && val !== null) {
-      if (Array.isArray(val)) return val;
-
-      if (seen.has(val)) return '[Circular]';
-      seen.add(val);
-
+    if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
       const sorted = {};
-
       for (const k of Object.keys(val).sort()) {
         if (val[k] !== undefined) {
           sorted[k] = val[k];
         }
       }
-
       return sorted;
     }
 
@@ -735,6 +726,17 @@ function getNilSummaryValue(obj, depth = 0) {
   return undefined;
 }
 
+function hasPositiveTaxEntry(entry) {
+  if (!isPlainObject(entry)) return false;
+  return (
+    positiveNumber(entry.txval) ||
+    positiveNumber(entry.iamt) ||
+    positiveNumber(entry.camt) ||
+    positiveNumber(entry.samt) ||
+    positiveNumber(entry.csamt)
+  );
+}
+
 function looksLikeNonNilSummary(summary) {
   if (!isPlainObject(summary)) return false;
 
@@ -746,20 +748,21 @@ function looksLikeNonNilSummary(summary) {
   if (positiveNumber(summary.ttl_tax)) return true;
   if (positiveNumber(summary.ttl_val)) return true;
 
-  // GSTR-3B specific indicators: Table 3.1 outward taxable supplies or taxes
-  if (summary.sup_details?.osup_det) {
-    const o = summary.sup_details.osup_det;
-    if (positiveNumber(o.txval) || positiveNumber(o.iamt) || positiveNumber(o.camt) || positiveNumber(o.samt)) {
+  // GSTR-3B Table 3.1 indicators (outward, zero-rated, nil/exempt, RCM inward, non-GST).
+  if (isPlainObject(summary.sup_details)) {
+    const table31Keys = ['osup_det', 'osup_zero', 'osup_nil_exmp', 'osup_nongst', 'isup_rev'];
+    if (table31Keys.some((key) => hasPositiveTaxEntry(summary.sup_details[key]))) {
       return true;
     }
   }
 
-  // GSTR-3B Table 4: Eligible ITC
-  if (Array.isArray(summary.itc_elg?.itc_avl)) {
-    const hasItc = summary.itc_elg.itc_avl.some((item) =>
-      positiveNumber(item.iamt) || positiveNumber(item.camt) || positiveNumber(item.samt)
-    );
-    if (hasItc) return true;
+  // GSTR-3B Table 4: Eligible or reversed ITC
+  if (isPlainObject(summary.itc_elg)) {
+    const hasItcAvl = Array.isArray(summary.itc_elg.itc_avl) && summary.itc_elg.itc_avl.some(hasPositiveTaxEntry);
+    const hasItcRev = Array.isArray(summary.itc_elg.itc_rev) && summary.itc_elg.itc_rev.some(hasPositiveTaxEntry);
+    if (hasItcAvl || hasItcRev || hasPositiveTaxEntry(summary.itc_elg.itc_net)) {
+      return true;
+    }
   }
 
   return false;
