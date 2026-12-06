@@ -1,22 +1,59 @@
 'use strict';
 
+const mongoose = require('mongoose');
 const NoticeService = require('../services/notice.service');
+const FinaggService = require('../services/finagg.service');
 const AuditLog = require('../models/AuditLog');
+const Session = require('../models/Session');
+const Workspace = require('../models/Workspace');
+const { clearSessionCache } = require('../middleware/auth');
 const { resolveWorkspaceId } = require('../utils/workspaceHelper');
 const { shouldSimulateDown } = require('../utils/testHooks');
 const ApiError = require('../utils/apiError');
 
-const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
+async function clearStalePortalSession(req, workspaceId) {
+  NoticeService.clearCache();
+  if (req.session) {
+    req.session.gstTokenEnc = null;
+  }
+  if (req.session?._id) {
+    clearSessionCache(req.session._id);
+  }
+  if (mongoose.connection?.readyState !== 1) {
+    return;
+  }
+  if (req.session?._id) {
+    await Session.updateOne(
+      { _id: req.session._id },
+      { $set: { gstTokenEnc: null } }
+    ).catch(() => {});
+  }
+  if (workspaceId) {
+    await Workspace.updateOne(
+      { _id: workspaceId },
+      {
+        $unset: { 'gstPortalSession.gstTokenEnc': 1 },
+        $set: { 'gstPortalSession.expiresAt': new Date(0) }
+      }
+    ).catch(() => {});
+  }
+}
 
 async function resolveContext(req) {
   const workspaceId = await resolveWorkspaceId(req);
   if (!workspaceId) {
     throw ApiError.validationError('Active workspace could not be identified.');
   }
-  const gstin = String(req.gstin || req.workspace?.gstin || '').trim().toUpperCase();
+
+  let gstin = String(req.gstin || req.workspace?.gstin || '').trim().toUpperCase();
+  if (!gstin) {
+    const ws = await Workspace.findById(workspaceId).lean().catch(() => null);
+    gstin = String(ws?.gstin || '').trim().toUpperCase();
+  }
   if (!gstin) {
     throw ApiError.validationError('Workspace GSTIN is required.');
   }
+
   return {
     workspaceId,
     gstin,
@@ -32,12 +69,6 @@ async function resolveContext(req) {
   };
 }
 
-function assertObjectId(id, label = 'Notice ID') {
-  if (!OBJECT_ID_RE.test(String(id || ''))) {
-    throw ApiError.validationError(`Invalid ${label} format.`);
-  }
-}
-
 async function logAudit(req, ctx, action, status, metadata = {}) {
   await AuditLog.create({
     workspaceId: ctx.workspaceId,
@@ -45,174 +76,78 @@ async function logAudit(req, ctx, action, status, metadata = {}) {
     gstin: ctx.gstin || null,
     action,
     status,
-    period: metadata.period || null,
     ipAddress: req.ip || null,
     metadata
   }).catch(() => {});
 }
 
-exports.getOverview = async (req, res, next) => {
+exports.getNoticeList = async (req, res, next) => {
+  let ctx = null;
+  const isForceSync = req.query?.forceSync === true ||
+    String(req.query?.forceSync || '').toLowerCase() === 'true' ||
+    req.query?.forceSync === '1';
+
   try {
-    const ctx = await resolveContext(req);
-    const data = await NoticeService.getOverview(
-      ctx.workspaceId,
-      ctx.gstin,
-      req.query.period,
-      {
-        ...ctx.providerOptions,
-        fr_dt: req.query.fr_dt,
-        to_dt: req.query.to_dt
+    ctx = await resolveContext(req);
+    const result = await NoticeService.getNoticeList(ctx.gstin, {
+      ...ctx.providerOptions,
+      date: req.query?.date,
+      forceSync: req.query?.forceSync
+    });
+
+    await logAudit(req, ctx, 'NOTICE_LIST_FETCH', 'SUCCESS', {
+      date: result.date,
+      total: result.total,
+      cached: result.cached
+    });
+
+    res.status(200).json({ success: true, ...result });
+  } catch (error) {
+    if (error?.code === 'SESSION_EXPIRED' || error?.statusCode === 401) {
+      await clearStalePortalSession(req, ctx?.workspaceId || req.workspaceId);
+      if (!isForceSync && ctx?.gstin) {
+        const cleanDate = req.query?.date !== undefined && req.query?.date !== null
+          ? String(req.query.date).trim()
+          : '';
+        return res.status(200).json({
+          success: true,
+          gstin: ctx.gstin,
+          date: cleanDate || null,
+          providerName: FinaggService.getProviderNameSafe(),
+          portalConnected: false,
+          cached: false,
+          total: 0,
+          notices: [],
+          sessionExpiredMessage: error.message,
+          raw: null
+        });
       }
-    );
-    res.status(200).json({ success: true, ...data });
-  } catch (error) {
+    }
     next(error);
   }
 };
 
-exports.runLiveRiskCheck = async (req, res, next) => {
+exports.getNoticeDetails = async (req, res, next) => {
+  let ctx = null;
   try {
-    const ctx = await resolveContext(req);
-    const period = req.body?.period || req.query?.period;
-    const result = await NoticeService.runLiveRiskCheck(ctx.workspaceId, ctx.gstin, period, {
+    ctx = await resolveContext(req);
+    const refid = req.params?.refid || req.query?.refid;
+
+    const result = await NoticeService.getNoticeDetails(ctx.gstin, refid, {
       ...ctx.providerOptions,
-      fr_dt: req.body?.fr_dt || req.query?.fr_dt,
-      to_dt: req.body?.to_dt || req.query?.to_dt
+      forceSync: req.query?.forceSync
     });
-    await logAudit(req, ctx, 'NOTICE_LIVE_RISK_CHECK', 'SUCCESS', {
-      period: result.period,
-      okProbes: result.probes.filter((p) => p.ok).length
+
+    await logAudit(req, ctx, 'NOTICE_DETAILS_FETCH', 'SUCCESS', {
+      refid: result.refid,
+      cached: result.cached
     });
+
     res.status(200).json({ success: true, ...result });
   } catch (error) {
-    next(error);
-  }
-};
-
-exports.getItcBlockTransactions = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    const data = await NoticeService.getItcBlockTransactions(ctx.gstin, {
-      ...ctx.providerOptions,
-      fr_dt: req.query.fr_dt,
-      to_dt: req.query.to_dt
-    });
-    await logAudit(req, ctx, 'ITC_BLOCK_CHECK', 'SUCCESS', {
-      count: data.transactions?.length || 0
-    });
-    res.status(200).json({ success: true, ...data });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.getLedgerDetails = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    const data = await NoticeService.getLedgerDetails(req.query.type, ctx.gstin, {
-      ...ctx.providerOptions,
-      period: req.query.period,
-      fr_dt: req.query.fr_dt,
-      to_dt: req.query.to_dt
-    });
-    res.status(200).json({
-      success: true,
-      gstin: ctx.gstin,
-      type: String(req.query.type || 'BAL').toUpperCase(),
-      ...(data?.data || data)
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.listDepartmentNotices = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    const notices = await NoticeService.listDepartmentNotices(ctx.workspaceId, ctx.gstin, req.query);
-    res.status(200).json({ success: true, gstin: ctx.gstin, notices });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.createDepartmentNotice = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    const notice = await NoticeService.createDepartmentNotice(
-      ctx.workspaceId,
-      ctx.gstin,
-      req.userId,
-      req.body
-    );
-    await logAudit(req, ctx, 'DEPT_NOTICE_CREATE', 'SUCCESS', {
-      noticeNumber: notice.noticeNumber,
-      formType: notice.formType
-    });
-    res.status(201).json({ success: true, notice });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.importPortalNotices = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    const result = await NoticeService.importPortalNotices(
-      ctx.workspaceId,
-      ctx.gstin,
-      req.userId,
-      req.body.notices || []
-    );
-    await logAudit(req, ctx, 'DEPT_NOTICE_PORTAL_IMPORT', 'SUCCESS', {
-      created: result.created,
-      updated: result.updated,
-      skipped: result.skipped
-    });
-    res.status(200).json({ success: true, ...result });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.updateDepartmentNotice = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    assertObjectId(req.params.id, 'department notice ID');
-    const notice = await NoticeService.updateDepartmentNotice(ctx.workspaceId, req.params.id, req.body);
-    await logAudit(req, ctx, 'DEPT_NOTICE_UPDATE', 'SUCCESS', {
-      noticeNumber: notice.noticeNumber,
-      status: notice.status
-    });
-    res.status(200).json({ success: true, notice });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.deleteDepartmentNotice = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    assertObjectId(req.params.id, 'department notice ID');
-    const result = await NoticeService.deleteDepartmentNotice(ctx.workspaceId, req.params.id);
-    await logAudit(req, ctx, 'DEPT_NOTICE_DELETE', 'SUCCESS', { id: req.params.id });
-    res.status(200).json({ success: true, ...result });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.getDepartmentAttachment = async (req, res, next) => {
-  try {
-    const ctx = await resolveContext(req);
-    assertObjectId(req.params.id, 'department notice ID');
-    const document = await NoticeService.getDepartmentAttachment(
-      ctx.workspaceId,
-      req.params.id,
-      req.params.attIndex
-    );
-    res.status(200).json({ success: true, document });
-  } catch (error) {
+    if (error?.code === 'SESSION_EXPIRED' || error?.statusCode === 401) {
+      await clearStalePortalSession(req, ctx?.workspaceId || req.workspaceId);
+    }
     next(error);
   }
 };

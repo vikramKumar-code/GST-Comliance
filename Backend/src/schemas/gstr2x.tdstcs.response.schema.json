@@ -1,0 +1,160 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "req_time": {
+      "type": "string",
+      "description": "The Request time"
+    },
+    "tds": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ctin": { "description": "gstin of tax deductor", "$ref": "#/definitions/deductor_gstin" },
+              "inum": { "description": "Deductee Invoice Number", "$ref": "#/definitions/inum" },
+              "idt": { "description": "Deductee Invoice Date", "$ref": "#/definitions/idt" },
+              "ival": { "description": "Deductee Invoice Value", "$ref": "#/definitions/amt" },
+              "amt_ded": { "description": "Taxable value", "$ref": "#/definitions/amt" },
+              "iamt": { "description": "IGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "camt": { "description": "CGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "samt": { "description": "SGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "chksum": { "description": "checksum value", "$ref": "#/definitions/chksum" },
+              "flag": { "description": "record status", "$ref": "#/definitions/actionflag" },
+              "month": { "description": "month in which Tax Deductor has uploaded the record", "$ref": "#/definitions/period" }
+            },
+            "required": ["ctin", "month", "inum", "idt", "ival", "amt_ded", "camt", "samt", "iamt", "chksum", "flag"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ctin": { "description": "gstin of tax deductor", "type": "string", "maxLength": 15, "minLength": 15, "pattern": "^[a-zA-Z0-9]+$" },
+              "amt_ded": { "description": "Taxable value", "type": "number" },
+              "iamt": { "description": "IGST Amount deducted by tax deductor", "type": "number" },
+              "camt": { "description": "CGST Amount deducted by tax deductor", "type": "number" },
+              "samt": { "description": "SGST Amount deducted by tax deductor", "type": "number" },
+              "chksum": { "description": "checksum value", "type": "string" },
+              "flag": { "description": "record status", "type": "string" },
+              "month": { "description": "month in which Tax Deductor has uploaded the record", "type": "string" }
+            }
+          }
+        ]
+      }
+    },
+    "tdsa": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ctin": { "description": "gstin of tax deductor", "$ref": "#/definitions/deductor_gstin" },
+              "inum": { "maxLength": 16, "description": "Deductee Invoice Number", "$ref": "#/definitions/inum" },
+              "idt": { "description": "Deductee Invoice Date", "$ref": "#/definitions/idt" },
+              "ival": { "description": "Deductee Invoice Value", "$ref": "#/definitions/amt" },
+              "amt_ded": { "description": "Taxable value", "$ref": "#/definitions/amt" },
+              "iamt": { "description": "IGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "camt": { "description": "CGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "samt": { "description": "SGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "chksum": { "description": "checksum value", "$ref": "#/definitions/chksum" },
+              "flag": { "description": "record status", "$ref": "#/definitions/actionflag" },
+              "month": { "description": "month in which Tax Deductor has amended the record", "$ref": "#/definitions/period" },
+              "omonth": { "description": "month in which Tax Deductor has uploaded the original record", "$ref": "#/definitions/period" }
+            },
+            "required": ["ctin", "omonth", "month", "inum", "idt", "ival", "amt_ded", "camt", "samt", "iamt", "chksum", "flag"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ctin": { "description": "gstin of tax deductor", "$ref": "#/definitions/deductor_gstin" },
+              "amt_ded": { "description": "Taxable value", "$ref": "#/definitions/amt" },
+              "iamt": { "description": "IGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "camt": { "description": "CGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "samt": { "description": "SGST Amount deducted by tax deductor", "$ref": "#/definitions/amt" },
+              "chksum": { "description": "checksum value", "$ref": "#/definitions/chksum" },
+              "flag": { "description": "record status", "$ref": "#/definitions/actionflag" },
+              "month": { "description": "month in which Tax Deductor has amended the record", "$ref": "#/definitions/period" },
+              "omonth": { "description": "month in which Tax Deductor has uploaded the original record", "$ref": "#/definitions/period" }
+            }
+          }
+        ]
+      }
+    },
+    "tcs": {
+      "type": "array",
+      "items": {
+        "properties": {
+          "ctin": { "description": "gstin of tax collector", "type": "string", "maxLength": 15, "minLength": 15, "pattern": "^[a-zA-Z0-9]+$" },
+          "pos": { "description": "Place of supply", "type": "string", "maxLength": 2, "minLength": 2, "pattern": "^[0-9][0-9]$" },
+          "supR": { "description": "Amount of supplies to registered buyers", "type": "number" },
+          "retsupR": { "description": "Amount of supplies returned by registered buyers", "type": "number" },
+          "supU": { "description": "Amount of supplies to unregistered buyers", "type": "number" },
+          "retsupU": { "description": "Amount of supplies returned by unregistered buyers", "type": "number" },
+          "amt": { "description": "Total Tax collected", "type": "number" },
+          "iamt": { "description": "IGST Amount collected by tax collector", "type": "number" },
+          "camt": { "description": "CGST Amount collected by tax collector", "type": "number" },
+          "samt": { "description": "SGST Amount collected by tax collector", "type": "number" },
+          "chksum": { "description": "checksum value", "type": "string" },
+          "flag": { "description": "record status", "type": "string" },
+          "month": { "description": "month in which Tax Collector has uploaded the record", "type": "string" }
+        }
+      }
+    },
+    "tcsa": {
+      "type": "array",
+      "items": {
+        "properties": {
+          "ctin": { "description": "gstin of tax collector", "type": "string", "maxLength": 15, "minLength": 15, "pattern": "^[a-zA-Z0-9]+$" },
+          "pos": { "description": "Place of supply", "type": "string", "maxLength": 2, "minLength": 2, "pattern": "^[0-9][0-9]$" },
+          "supR": { "description": "Amount of supplies to registered buyers", "type": "number" },
+          "retsupR": { "description": "Amount of supplies returned by registered buyers", "type": "number" },
+          "supU": { "description": "Amount of supplies to unregistered buyers", "type": "number" },
+          "retsupU": { "description": "Amount of supplies returned by unregistered buyers", "type": "number" },
+          "amt": { "description": "Total Tax collected", "type": "number" },
+          "iamt": { "description": "IGST Amount collected by tax collector", "type": "number" },
+          "camt": { "description": "CGST Amount collected by tax collector", "type": "number" },
+          "samt": { "description": "SGST Amount collected by tax collector", "type": "number" },
+          "chksum": { "description": "checksum value", "type": "string" },
+          "flag": { "description": "record status", "type": "string" },
+          "month": { "description": "month in which Tax Collector has amended the record", "type": "string" },
+          "omonth": { "description": "month in which Tax Collector has uploaded the original record", "type": "string" }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "chksum": { "description": "checksum value", "type": "string" },
+        "ret_period": { "description": "month", "type": "string" },
+        "gstin": {
+          "description": "GSTIN of Deductee/Supplier",
+          "type": "string",
+          "maxLength": 15,
+          "minLength": 15,
+          "pattern": "(([0-9]{2}[a-zA-Z]{5}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[Zz1-9A-Ja-j]{1}[0-9a-zA-Z]{1})|([9][9][0-9]{2}[a-zA-Z]{3}[0-9]{5}[O][S][0-9a-zA-Z]{1}))"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "actionflag": { "type": "string", "enum": ["N", "A", "R", "D"] },
+    "deductor_gstin": { "type": "string", "maxLength": 15, "minLength": 15, "pattern": "[0-9]{2}[a-zA-Z]{4}[a-zA-Z0-9]{1}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[D]{1}[0-9a-zA-Z]{1}" },
+    "collector_gstin": { "type": "string", "maxLength": 15, "minLength": 15, "pattern": "[0-9]{2}[a-zA-Z]{4}[a-zA-Z0-9]{1}[0-9]{4}[a-zA-Z]{1}[1-9A-Za-z]{1}[C]{1}[0-9a-zA-Z]{1}" },
+    "inum": { "type": "string", "maxLength": 16, "minLength": 1, "pattern": "^(?=.{1,16}$)([/\\-0]*[a-zA-Z0-9/\\-]*[a-zA-Z1-9]+[a-zA-Z0-9/\\-]*)$" },
+    "idt": { "type": "string", "minLength": 1, "pattern": "^(0[1-9]|1[0-9]|2[0-8]|29((?=-([0][13-9]|1[0-2])|(?=-(0[1-9]|1[0-2])-([0-9]{2}(0[48]|[13579][26]|[2468][048])|([02468][048]|[13579][26])00))))|30(?=-(0[13-9]|1[0-2]))|31(?=-(0[13578]|1[02])))-(0[1-9]|1[0-2])-[0-9]{4}$" },
+    "pos": { "type": "string", "maxLength": 2, "minLength": 2, "pattern": "^[0-9][0-9]$" },
+    "amt": { "type": "number", "multipleOf": 0.01, "minimum": 0, "maximum": 999999999999999.99 },
+    "negamt": { "type": "number", "multipleOf": 0.01, "minimum": -999999999999999.99, "maximum": 999999999999999.99 },
+    "period": { "type": "string", "minLength": 1, "pattern": "^((0[1-9]|1[012])((19|20)\\d\\d))$" },
+    "chksum": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9]+$" },
+    "remarks": { "type": "string", "minLength": 1, "maxLength": 5, "pattern": "^[A-Z]+$" },
+    "comment": { "type": "string", "minLength": 0, "maxLength": 100 }
+  }
+}
+

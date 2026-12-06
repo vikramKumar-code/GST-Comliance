@@ -349,13 +349,12 @@ async function assertNotAlreadyFiled(workspaceId, type, period) {
     workspaceId,
     type,
     period,
-    status: 'Filed',
-    arn: { $exists: true, $nin: [null, ''] }
+    arn: { $type: 'string', $nin: [null, ''] }
   }).lean();
 
   if (existing) {
-    throw ApiError.validationError(
-      `${type} for ${period} is already filed (ARN ${existing.arn || 'n/a'}).`
+    throw ApiError.conflict(
+      `${type} for ${period} already has a filing ARN. Check filing history instead of preparing or filing it again.`
     );
   }
 }
@@ -437,7 +436,11 @@ async function waitForProcessed(provider, refId, ctx, label, { req } = {}) {
       gstToken: ctx.gstToken,
       period: ctx.period,
       ret_period: ctx.period,
-      returnType: label.toUpperCase().includes('3B') ? 'GSTR3B' : 'GSTR1'
+      returnType: label.toUpperCase().includes('2X')
+        ? 'GSTR2X'
+        : label.toUpperCase().includes('3B')
+          ? 'GSTR3B'
+          : 'GSTR1'
     });
 
     const st = String(res?.status_cd || '').toUpperCase();
@@ -648,18 +651,43 @@ function isSameGstr3bCoreData(portal, prepared) {
 
   if (!outwardMatch) return false;
 
-  // Zero-rated & nil/exempt
+  // Zero-rated & nil/exempt & non-GST
   const oz1 = pSup.osup_zero || {};
   const oz2 = qSup.osup_zero || {};
-  if (!amountsMatch(oz1.txval, oz2.txval) || !amountsMatch(oz1.iamt, oz2.iamt)) return false;
+  if (!amountsMatch(oz1.txval, oz2.txval) || !amountsMatch(oz1.iamt, oz2.iamt) || !amountsMatch(oz1.csamt, oz2.csamt)) return false;
 
   const on1 = pSup.osup_nil_exmp || {};
   const on2 = qSup.osup_nil_exmp || {};
   if (!amountsMatch(on1.txval, on2.txval)) return false;
 
+  const ng1 = pSup.osup_nongst || {};
+  const ng2 = qSup.osup_nongst || {};
+  if (!amountsMatch(ng1.txval, ng2.txval)) return false;
+
   const rev1 = pSup.isup_rev || {};
   const rev2 = qSup.isup_rev || {};
-  if (!amountsMatch(rev1.txval, rev2.txval) || !amountsMatch(rev1.iamt, rev2.iamt) || !amountsMatch(rev1.camt, rev2.camt) || !amountsMatch(rev1.samt, rev2.samt)) return false;
+  if (
+    !amountsMatch(rev1.txval, rev2.txval) ||
+    !amountsMatch(rev1.iamt, rev2.iamt) ||
+    !amountsMatch(rev1.camt, rev2.camt) ||
+    !amountsMatch(rev1.samt, rev2.samt) ||
+    !amountsMatch(rev1.csamt, rev2.csamt)
+  ) return false;
+
+  // Table 3.1.1 ECO u/s 9(5)
+  const ecoSup1 = portal.eco_dtls?.eco_sup || {};
+  const ecoSup2 = prepared.eco_dtls?.eco_sup || {};
+  if (
+    !amountsMatch(ecoSup1.txval, ecoSup2.txval) ||
+    !amountsMatch(ecoSup1.iamt, ecoSup2.iamt) ||
+    !amountsMatch(ecoSup1.camt, ecoSup2.camt) ||
+    !amountsMatch(ecoSup1.samt, ecoSup2.samt) ||
+    !amountsMatch(ecoSup1.csamt, ecoSup2.csamt)
+  ) return false;
+
+  const ecoReg1 = portal.eco_dtls?.eco_reg_sup || {};
+  const ecoReg2 = prepared.eco_dtls?.eco_reg_sup || {};
+  if (!amountsMatch(ecoReg1.txval, ecoReg2.txval)) return false;
 
   // Compare itc_elg net ITC
   const itc1 = portal.itc_elg?.itc_net || {};
@@ -703,9 +731,27 @@ function applyPortalNetTaxPayToPrepared(prepared, portalNetTaxPay, options = {})
       prepared.offsetPayload,
       portalNetTaxPay,
       {
-        availableItc: options.availableItc ?? prepared.availableItcPool ?? null
+        availableItc: options.availableItc ?? prepared.availableItcPool ?? null,
+        blockedItc: options.blockedItc ?? prepared.blockedItc ?? null
       }
     )
+  };
+}
+
+function buildFilingOffsetDetails(ctx, prepared, saveRefId, cashLedger) {
+  const Gstr3bService = require('../services/gstr3b.service');
+  const totals =
+    ctx?.offsetTotals ||
+    (ctx?.didRunOffset === false && !ctx?.effectiveOffsetPayload
+      ? { cashPaid: 0, itcUsed: 0 }
+      : Gstr3bService.summarizeOffsetAmounts(ctx?.effectiveOffsetPayload || prepared?.offsetPayload));
+
+  return {
+    offsetId: saveRefId,
+    offsetDate: new Date(),
+    cashPaid: totals.cashPaid,
+    itcUsed: totals.itcUsed,
+    cashLedger: cashLedger || null
   };
 }
 
@@ -970,6 +1016,9 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
 
   // --- Step 11: PUT – RETOFFSET (Liability ko available cash/ITC se offset karo) ---
   if (!requiresOffset) {
+    ctx.didRunOffset = false;
+    ctx.effectiveOffsetPayload = null;
+    ctx.offsetTotals = { cashPaid: 0, itcUsed: 0 };
     logger.info('GSTR-3B has no tax liability, no cash payable, and no ITC; skipping RETOFFSET.', {
       gstin: ctx.gstin,
       period: ctx.period,
@@ -991,17 +1040,27 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
         // Non-fatal pre-check
       }
     }
+    let preOffsetTxPmt = null;
     if (preOffsetSum) {
       const midNetTaxPay = extractPortalNetTaxPay(preOffsetSum);
       if (midNetTaxPay) portalNetTaxPay = midNetTaxPay;
       const midStatus = String(preOffsetSum?.data?.ret_status || preOffsetSum?.ret_status || '').toUpperCase();
       const midTxPmt = preOffsetSum?.data?.tx_pmt || preOffsetSum?.tx_pmt;
+      preOffsetTxPmt = midTxPmt;
       if (midStatus === 'OFFSET' || midStatus === 'FILED' || hasActualPortalOffset(midTxPmt)) {
         isAlreadyOffset = true;
       }
     }
 
     if (isAlreadyOffset) {
+      const Gstr3bService = require('../services/gstr3b.service');
+      const midTotals = Gstr3bService.summarizeOffsetAmounts(preOffsetTxPmt);
+      const hasMidTotals = midTotals.cashPaid > 0 || midTotals.itcUsed > 0;
+      ctx.didRunOffset = false;
+      ctx.effectiveOffsetPayload = hasMidTotals ? preOffsetTxPmt : prepared.offsetPayload;
+      ctx.offsetTotals = hasMidTotals
+        ? midTotals
+        : Gstr3bService.summarizeOffsetAmounts(prepared.offsetPayload);
       logger.info('GSTR-3B return is confirmed OFFSET on GST portal; skipping RETOFFSET dispatch.', {
         gstin: ctx.gstin,
         period: ctx.period
@@ -1009,7 +1068,8 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
     } else {
       await pauseMs(2500);
       const offsetPrepared = applyPortalNetTaxPayToPrepared(prepared, portalNetTaxPay, {
-        availableItc: prepared.availableItcPool || null
+        availableItc: prepared.availableItcPool || null,
+        blockedItc: prepared.blockedItc || null
       });
 
       if (portalNetTaxPay) {
@@ -1029,7 +1089,8 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
       Gstr3bService.validatePreOffsetSufficiency({
         offsetPayload: offsetPrepared.offsetPayload,
         cashLedger: ctx.cashLedger || null,
-        availableItc: prepared.availableItcPool || null
+        availableItc: prepared.availableItcPool || null,
+        blockedItc: prepared.blockedItc || null
       });
 
       await dispatchOffsetWithRetry(provider, ctx, offsetPrepared, req);
@@ -1296,6 +1357,12 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
   const maxAttempts = 3;
   const netCashPayable = Number(prepared.summary?.netCashPayable ?? 0);
   let activeOffsetPayload = prepared.offsetPayload;
+  const Gstr3bService = require('../services/gstr3b.service');
+  const recordCommittedOffset = (payloadForTotals) => {
+    ctx.didRunOffset = true;
+    ctx.effectiveOffsetPayload = payloadForTotals;
+    ctx.offsetTotals = Gstr3bService.summarizeOffsetAmounts(payloadForTotals);
+  };
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -1313,6 +1380,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
         offsetKeys: Object.keys(activeOffsetPayload || {}),
         offsetAmounts: JSON.stringify(summarizeOffsetPayload(activeOffsetPayload))
       });
+
       await provider.offsetGstr3b(ctx.period, {
         gstin: ctx.gstin,
         username: ctx.username,
@@ -1320,6 +1388,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
         gstToken: ctx.gstToken,
         body: activeOffsetPayload
       });
+      recordCommittedOffset(activeOffsetPayload);
       return true;
     } catch (offsetErr) {
       const errCd = offsetErr?.errorCd || offsetErr?.error_cd;
@@ -1330,6 +1399,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
           gstin: ctx.gstin,
           period: ctx.period
         });
+        recordCommittedOffset(activeOffsetPayload);
         return true;
       }
 
@@ -1364,6 +1434,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
               gstin: ctx.gstin,
               period: ctx.period
             });
+            recordCommittedOffset(hasActualPortalOffset(tPmt) ? tPmt : activeOffsetPayload);
             return true;
           }
           freshNetTaxPay = extractPortalNetTaxPay(checkSum);
@@ -1372,7 +1443,6 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
         }
 
         if (attempt < maxAttempts) {
-          const Gstr3bService = require('../services/gstr3b.service');
           if (errCd === 'RT-3BGC-9017') {
             try {
               const latestLedger = typeof provider.getCashItcBalance === 'function'
@@ -1390,7 +1460,10 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
                 ? applyPortalNetTaxPayToPrepared(
                   { ...prepared, offsetPayload: activeOffsetPayload },
                   freshNetTaxPay,
-                  { availableItc: prepared.availableItcPool || null }
+                  {
+                    availableItc: prepared.availableItcPool || null,
+                    blockedItc: prepared.blockedItc || null
+                  }
                 ).offsetPayload
                 : activeOffsetPayload;
 
@@ -1398,7 +1471,8 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
                 Gstr3bService.validatePreOffsetSufficiency({
                   offsetPayload: alignedRetry,
                   cashLedger: latestLedger,
-                  availableItc: prepared.availableItcPool || null
+                  availableItc: prepared.availableItcPool || null,
+                  blockedItc: prepared.blockedItc || null
                 });
               }
               activeOffsetPayload = alignedRetry;
@@ -1420,7 +1494,10 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
                 ? applyPortalNetTaxPayToPrepared(
                   { ...prepared, offsetPayload: activeOffsetPayload },
                   freshNetTaxPay,
-                  { availableItc: prepared.availableItcPool || null }
+                  {
+                    availableItc: prepared.availableItcPool || null,
+                    blockedItc: prepared.blockedItc || null
+                  }
                 )
                 : { ...prepared, offsetPayload: activeOffsetPayload };
               activeOffsetPayload = hasPortalAssignedLedgerIds(freshNetTaxPay)
@@ -1486,6 +1563,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
                   gstin: ctx.gstin,
                   period: ctx.period
                 });
+                recordCommittedOffset(hasActualPortalOffset(vPmt) ? vPmt : activeOffsetPayload);
                 return true;
               }
             } catch {
@@ -1505,6 +1583,9 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
       throw offsetErr;
     }
   }
+  ctx.didRunOffset = true;
+  ctx.effectiveOffsetPayload = activeOffsetPayload;
+  ctx.offsetTotals = require('../services/gstr3b.service').summarizeOffsetAmounts(activeOffsetPayload);
   return true;
 }
 
@@ -1578,6 +1659,7 @@ exports.getSummary = async (req, res, next) => {
     const summary = await ReturnService.getReturnsSummary(gstin, period, req.gstToken, {
       simulateDown,
       forceSync: req.query.forceSync === 'true',
+      fetchRetTrack: req.query.fetchRetTrack === 'true',
       username: getUsername(req),
       workspaceId,
       sessionId: req.session?._id
@@ -1635,6 +1717,55 @@ exports.getGstr2b = async (req, res, next) => {
 
     sendJson(res, 200, {
       ...data,
+      success: true,
+      gstin,
+      period
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.generateGstr2b = async (req, res, next) => {
+  try {
+    const { gstin } = await resolveContext(req);
+    const period = requirePeriod(req.body?.period || req.query?.period, 'period');
+
+    const result = await FinaggService.generateGstr2bOnDemand(gstin, period, {
+      username: getUsername(req),
+      token: req.gstToken,
+      gstToken: req.gstToken
+    });
+
+    sendJson(res, 200, {
+      ...result,
+      success: true,
+      gstin,
+      period
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.getGstr2bStatus = async (req, res, next) => {
+  try {
+    const { gstin } = await resolveContext(req);
+    const period = requirePeriod(req.query?.period, 'period');
+    const refId = String(req.query?.refId || req.query?.int_tran_id || '').trim();
+
+    if (!refId) {
+      throw ApiError.validationError('refId (int_tran_id) is required to check GSTR-2B generation status.');
+    }
+
+    const result = await FinaggService.getGstr2bGenStatus(gstin, period, refId, {
+      username: getUsername(req),
+      token: req.gstToken,
+      gstToken: req.gstToken
+    });
+
+    sendJson(res, 200, {
+      ...result,
       success: true,
       gstin,
       period
@@ -2166,6 +2297,7 @@ exports.seedSampleInvoices = async (req, res, next) => {
 exports.prepareGstr1Filing = async (req, res, next) => {
   let release = () => { };
   let ctxForAudit = {};
+  let preparedForRetry = null;
 
   try {
     if (!isLiveFilingEnabled()) {
@@ -2205,11 +2337,34 @@ exports.prepareGstr1Filing = async (req, res, next) => {
     const prepared = await Gstr1Service.prepareAndValidate(workspaceId, gstin, period, {
       excludedInvoiceIds
     });
+    preparedForRetry = prepared;
 
     if (prepared.summary?.includedInvoices === 0 || prepared.isNil) {
       throw ApiError.validationError(
         'No outward transactions exist for this tax period. Please use the statutory Nil Return filing workflow (CGST Rule 67A) instead of regular filing.'
       );
+    }
+
+    const payloadHash = hashPayload(prepared.payload);
+    const Filing = require('../models/Filing');
+    const previousFailure = await Filing.findOne({
+      workspaceId,
+      type: 'GSTR1',
+      period,
+      status: 'Failed',
+      payloadHash,
+      'errorLog.errorCd': 'PROCESSED_WITH_ERRORS'
+    })
+      .select('errorLog')
+      .lean();
+
+    if (previousFailure) {
+      const cachedError = ApiError.validationError(
+        'The GST portal already rejected this unchanged GSTR-1 payload. Correct the rejected invoice or HSN data before retrying.'
+      );
+      cachedError.errorCd = previousFailure.errorLog?.errorCd || 'PROCESSED_WITH_ERRORS';
+      cachedError.errorReport = previousFailure.errorLog?.errorReport || null;
+      throw cachedError;
     }
 
     const saveRefId = await runGstr1PrepareSteps(
@@ -2225,9 +2380,6 @@ exports.prepareGstr1Filing = async (req, res, next) => {
       step
     );
 
-    const payloadHash = hashPayload(prepared.payload);
-    const Filing = require('../models/Filing');
-
     await Filing.findOneAndUpdate(
       { workspaceId, type: 'GSTR1', period },
       {
@@ -2241,6 +2393,7 @@ exports.prepareGstr1Filing = async (req, res, next) => {
           payloadHash,
           excludedInvoiceIds,
           idempotencyKey,
+          errorLog: {},
           summary: mapGstr1FilingSummary(prepared.summary)
         },
         $setOnInsert: {
@@ -2279,6 +2432,52 @@ exports.prepareGstr1Filing = async (req, res, next) => {
       message: 'GSTR-1 is saved and ready. You can now request the EVC OTP and file.'
     });
   } catch (error) {
+    if (
+      preparedForRetry?.payload &&
+      String(error?.errorCd || '').toUpperCase() === 'PROCESSED_WITH_ERRORS'
+    ) {
+      try {
+        const Filing = require('../models/Filing');
+        await Filing.findOneAndUpdate(
+          {
+            workspaceId: ctxForAudit.workspaceId,
+            type: 'GSTR1',
+            period: ctxForAudit.period
+          },
+          {
+            $set: {
+              workspaceId: ctxForAudit.workspaceId,
+              gstin: ctxForAudit.gstin,
+              type: 'GSTR1',
+              period: ctxForAudit.period,
+              status: 'Failed',
+              payloadHash: hashPayload(preparedForRetry.payload),
+              errorLog: {
+                errorCode: error.code,
+                errorMessage: error.message,
+                errorCd: error.errorCd,
+                errorReport: error.errorReport
+              }
+            },
+            $setOnInsert: {
+              createdAt: new Date()
+            }
+          },
+          {
+            upsert: true,
+            new: true,
+            runValidators: true,
+            setDefaultsOnInsert: true
+          }
+        );
+      } catch (persistError) {
+        logger.error('Failed to cache rejected GSTR-1 payload', {
+          name: persistError.name,
+          code: persistError.code
+        });
+      }
+    }
+
     await writeAudit({
       ...ctxForAudit,
       action: 'GSTR1_PREPARE_FILING',
@@ -2425,6 +2624,7 @@ exports.fileGstr1WithEvc = async (req, res, next) => {
             payloadHash: currentHash,
             excludedInvoiceIds: effectiveExcludedIds,
             idempotencyKey,
+            errorLog: {},
             summary: mapGstr1FilingSummary(prepared.summary)
           },
           $setOnInsert: {
@@ -2664,10 +2864,30 @@ exports.saveGstr3b = async (req, res, next) => {
         throw ApiError.sessionExpired('Active GST Portal session is required to save GSTR-3B payload.');
       }
       const FinaggService = require('../services/finagg.service');
-      const payloadObj = typeof explicitPayload === 'string' ? JSON.parse(explicitPayload) : explicitPayload;
+      const Gstr3bService = require('../services/gstr3b.service');
+      let payloadObj;
+      try {
+        payloadObj = typeof explicitPayload === 'string' ? JSON.parse(explicitPayload) : explicitPayload;
+      } catch {
+        throw ApiError.validationError('Explicit GSTR-3B payload must be valid JSON.');
+      }
 
-      payloadObj.gstin = payloadObj.gstin || gstin;
-      payloadObj.ret_period = payloadObj.ret_period || period;
+      if (!payloadObj || typeof payloadObj !== 'object' || Array.isArray(payloadObj)) {
+        throw ApiError.validationError('GSTR-3B payload must be a valid JSON object.');
+      }
+
+      if (payloadObj.gstin && String(payloadObj.gstin).trim().toUpperCase() !== gstin) {
+        throw ApiError.validationError('GSTR-3B payload GSTIN does not match active workspace GSTIN.');
+      }
+
+      if (payloadObj.ret_period && String(payloadObj.ret_period).trim() !== period) {
+        throw ApiError.validationError('GSTR-3B payload return period does not match requested period.');
+      }
+
+      payloadObj.gstin = gstin;
+      payloadObj.ret_period = period;
+
+      Gstr3bService.validatePayload(payloadObj);
 
       const saveResult = await FinaggService.saveGstr3b(payloadObj, {
         gstin,
@@ -2740,6 +2960,31 @@ exports.offsetGstr3b = async (req, res, next) => {
       body: req.body?.offsetPayload,
       idempotencyKey: getIdempotencyKey(req)
     });
+
+    if (workspaceId && result?.offsetTotals && !result?.skipped) {
+      try {
+        const mongoose = require('mongoose');
+        if (mongoose.connection?.readyState === 1) {
+          const Filing = require('../models/Filing');
+          await Filing.findOneAndUpdate(
+            { workspaceId, type: 'GSTR3B', period, status: { $ne: 'Filed' } },
+            {
+              $set: {
+                'offsetDetails.offsetDate': new Date(),
+                'offsetDetails.cashPaid': result.offsetTotals.cashPaid,
+                'offsetDetails.itcUsed': result.offsetTotals.itcUsed
+              }
+            }
+          );
+        }
+      } catch (syncErr) {
+        logger.warn('Could not sync Filing offsetDetails after GSTR-3B offset', {
+          gstin,
+          period,
+          error: syncErr?.message || String(syncErr)
+        });
+      }
+    }
 
     sendJson(res, 200, {
       success: true,
@@ -3597,13 +3842,7 @@ exports.prepareGstr3bFiling = async (req, res, next) => {
           payloadHash,
           idempotencyKey,
           summary: mapGstr3BFilingSummary(prepared.summary),
-          offsetDetails: {
-            offsetId: saveRefId,
-            offsetDate: new Date(),
-            cashPaid: Number(prepared.summary?.netCashPayable || 0),
-            itcUsed: Number(prepared.summary?.eligibleItc || 0),
-            cashLedger: cashLedger || null
-          }
+          offsetDetails: buildFilingOffsetDetails(ctx, prepared, saveRefId, cashLedger)
         },
         $setOnInsert: {
           createdAt: new Date()
@@ -3813,13 +4052,7 @@ exports.fileGstr3bWithEvc = async (req, res, next) => {
             payloadHash: currentHash,
             idempotencyKey,
             summary: mapGstr3BFilingSummary(prepared.summary),
-            offsetDetails: {
-              offsetId: saveRefId,
-              offsetDate: new Date(),
-              cashPaid: Number(prepared.summary?.netCashPayable || 0),
-              itcUsed: Number(prepared.summary?.eligibleItc || 0),
-              cashLedger: cashLedger || null
-            }
+            offsetDetails: buildFilingOffsetDetails(ctx, prepared, saveRefId, cashLedger)
           },
           $setOnInsert: {
             createdAt: new Date()
@@ -4179,6 +4412,295 @@ exports.executeGstr3bRpaOffset = async (req, res, next) => {
     });
   } catch (error) {
     forwardError(res, next, error);
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/* GSTR-2X (TDS & TCS Credit Received)                                        */
+/* -------------------------------------------------------------------------- */
+
+exports.getGstr2x = async (req, res, next) => {
+  try {
+    const { workspaceId, gstin } = await resolveContext(req);
+    const period = requirePeriod(req.query?.period);
+    const recType = req.query?.recType || req.query?.rec_type || '';
+    const fromTime = req.query?.fromTime || req.query?.from_time || '';
+    const forceSync = ['1', 'true', 'yes'].includes(String(req.query?.forceSync || '').toLowerCase());
+
+    const Gstr2xService = require('../services/gstr2x.service');
+    const data = await Gstr2xService.getGstr2xData(gstin, period, {
+      username: getUsername(req),
+      token: req.gstToken,
+      gstToken: req.gstToken,
+      recType: recType ? String(recType).trim().toUpperCase() : undefined,
+      fromTime: fromTime ? String(fromTime).trim() : undefined,
+      forceSync
+    });
+
+    let filing = null;
+    if (workspaceId && require('mongoose').connection?.readyState === 1) {
+      const Filing = require('../models/Filing');
+      filing = await Filing.findOne({ workspaceId, type: 'GSTR2X', period })
+        .select('status arn ackNumber referenceId filedAt updatedAt')
+        .lean()
+        .catch(() => null);
+    }
+
+    sendJson(res, 200, {
+      success: true,
+      ...data,
+      filing: filing || null
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.saveGstr2x = async (req, res, next) => {
+  let workspaceId = null;
+  let gstin = null;
+  let period = null;
+
+  try {
+    ({ workspaceId, gstin } = await resolveContext(req));
+    period = requirePeriod(req.body?.period || req.body?.fp || req.query?.period);
+
+    if (workspaceId && require('mongoose').connection?.readyState === 1) {
+      await assertNotAlreadyFiled(workspaceId, 'GSTR2X', period);
+    }
+
+    const Gstr2xService = require('../services/gstr2x.service');
+    const FinaggService = require('../services/finagg.service');
+    const provider = FinaggService.getProvider();
+    const providerName = FinaggService.getProviderNameSafe();
+    const username = getUsername(req);
+
+    // Pre-validate locally against official TDS TCS Schema before calling TaxPro
+    const savePayload = Gstr2xService.buildSavePayload(gstin, period, req.body);
+
+    const saved = await FinaggService.saveGstr2x(savePayload, {
+      gstin,
+      period,
+      username,
+      token: req.gstToken,
+      gstToken: req.gstToken
+    });
+
+    const saveRefId = getRequiredRefId(saved, 'GSTR-2X save');
+    if (providerName === 'taxpro' && typeof provider?.trackStatus === 'function') {
+      const ctx = { gstin, period, username, gstToken: req.gstToken };
+      await waitForProcessed(provider, saveRefId, ctx, 'GSTR-2X save', { req });
+    }
+
+    Gstr2xService.clearCache(gstin, period);
+
+    if (workspaceId && require('mongoose').connection?.readyState === 1) {
+      const Filing = require('../models/Filing');
+      await Filing.findOneAndUpdate(
+        { workspaceId, type: 'GSTR2X', period },
+        {
+          $set: {
+            workspaceId,
+            gstin,
+            type: 'GSTR2X',
+            period,
+            status: 'ReadyToEVC',
+            referenceId: saveRefId,
+            idempotencyKey: getIdempotencyKey(req)
+          },
+          $setOnInsert: {
+            createdAt: new Date()
+          }
+        },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      ).catch(() => null);
+    }
+
+    await writeAudit({
+      workspaceId,
+      gstin,
+      action: 'GSTR2X_SAVE',
+      status: 'SUCCESS',
+      metadata: {
+        period,
+        referenceId: saveRefId,
+        counts: {
+          tds: savePayload.tds?.length || 0,
+          tdsa: savePayload.tdsa?.length || 0,
+          tcs: savePayload.tcs?.length || 0,
+          tcsa: savePayload.tcsa?.length || 0
+        }
+      }
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      gstin,
+      period,
+      reference_id: saveRefId,
+      ref_id: saveRefId,
+      message: 'GSTR-2X TDS/TCS accept/reject decisions saved on GST Portal.'
+    });
+  } catch (error) {
+    if (gstin) {
+      await writeAudit({
+        workspaceId,
+        gstin,
+        action: 'GSTR2X_SAVE',
+        status: 'FAILED',
+        metadata: { period, error: safeErrorMessage(error) }
+      });
+    }
+    forwardError(res, next, error);
+  }
+};
+
+exports.fileGstr2xWithEvc = async (req, res, next) => {
+  let release = null;
+  let workspaceId = null;
+  let gstin = null;
+  let period = null;
+
+  try {
+    if (!isLiveFilingEnabled()) {
+      throw ApiError.providerError(
+        'Live GSTR-2X filing is disabled outside production. No return was filed.',
+        503
+      );
+    }
+
+    ({ workspaceId, gstin } = await resolveContext(req));
+    period = requirePeriod(req.body?.period || req.body?.fp);
+
+    const pan = String(req.body?.pan || '').trim().toUpperCase();
+    const otp = String(req.body?.otp || '').trim();
+    if (!PAN_REGEX.test(pan)) {
+      throw ApiError.validationError('A valid 10-character PAN is required for EVC filing.');
+    }
+    if (!isValidEvcOtp(otp)) {
+      throw ApiError.validationError('A valid 4 to 8 character EVC OTP is required.');
+    }
+
+    const lockKey = `${workspaceId || gstin}:GSTR2X:${period}`;
+    release = acquireLock(lockKey);
+
+    if (workspaceId && require('mongoose').connection?.readyState === 1) {
+      await assertNotAlreadyFiled(workspaceId, 'GSTR2X', period);
+    }
+
+    const Gstr2xService = require('../services/gstr2x.service');
+    const FinaggService = require('../services/finagg.service');
+    const provider = FinaggService.getProvider();
+    const providerName = FinaggService.getProviderNameSafe();
+    assertLiveProvider(provider, ['getGstr2xData', 'saveGstr2x', 'fileGstr2x'], 'GSTR-2X');
+
+    const username = getUsername(req);
+    const ctx = { gstin, period, username, gstToken: req.gstToken };
+
+    const hasDecisionArrays =
+      (Array.isArray(req.body?.tds) && req.body.tds.some((r) => r?.flag === 'A' || r?.flag === 'R')) ||
+      (Array.isArray(req.body?.tdsa) && req.body.tdsa.some((r) => r?.flag === 'A' || r?.flag === 'R')) ||
+      (Array.isArray(req.body?.tcs) && req.body.tcs.some((r) => r?.flag === 'A' || r?.flag === 'R')) ||
+      (Array.isArray(req.body?.tcsa) && req.body.tcsa.some((r) => r?.flag === 'A' || r?.flag === 'R'));
+
+    let summaryData = req.body?.summaryData || null;
+
+    if (hasDecisionArrays && !req.body?.alreadyPrepared) {
+      const savePayload = Gstr2xService.buildSavePayload(gstin, period, req.body);
+      const saved = await FinaggService.saveGstr2x(savePayload, {
+        gstin,
+        period,
+        username,
+        token: req.gstToken,
+        gstToken: req.gstToken
+      });
+      const saveRefId = getRequiredRefId(saved, 'GSTR-2X save');
+      if (providerName === 'taxpro' && typeof provider.trackStatus === 'function') {
+        await waitForProcessed(provider, saveRefId, ctx, 'GSTR-2X save', { req });
+      }
+      Gstr2xService.clearCache(gstin, period);
+      summaryData = null; // Force single fresh TDSTCS read below to obtain updated portal summary & chksum
+    }
+
+    if (!summaryData) {
+      const fresh = await Gstr2xService.getGstr2xData(gstin, period, {
+        username,
+        token: req.gstToken,
+        gstToken: req.gstToken,
+        forceSync: true
+      });
+      summaryData = fresh?.summary ? { summary: fresh.summary, gstin, ret_period: period } : fresh;
+    }
+
+    const fileResult = await FinaggService.fileGstr2x(gstin, period, {
+      username,
+      token: req.gstToken,
+      gstToken: req.gstToken,
+      pan,
+      otp,
+      summaryData
+    });
+
+    const arn = String(fileResult?.ack_num || fileResult?.arn || '').trim();
+    Gstr2xService.clearCache(gstin, period);
+    if (typeof FinaggService.invalidateCashLedgerCache === 'function') {
+      FinaggService.invalidateCashLedgerCache(gstin, period);
+    }
+
+    if (workspaceId && require('mongoose').connection?.readyState === 1) {
+      const Filing = require('../models/Filing');
+      await Filing.findOneAndUpdate(
+        { workspaceId, type: 'GSTR2X', period },
+        {
+          $set: {
+            workspaceId,
+            gstin,
+            type: 'GSTR2X',
+            period,
+            status: 'Filed',
+            arn,
+            ackNumber: arn,
+            verificationMode: 'EVC',
+            filedAt: new Date(),
+            idempotencyKey: getIdempotencyKey(req)
+          },
+          $setOnInsert: {
+            createdAt: new Date()
+          }
+        },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      ).catch(() => null);
+    }
+
+    await writeAudit({
+      workspaceId,
+      gstin,
+      action: 'GSTR2X_FILE',
+      status: 'SUCCESS',
+      metadata: { period, arn, mode: 'EVC' }
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      gstin,
+      period,
+      arn,
+      ack_num: arn,
+      message: `GSTR-2X filed successfully with EVC (ARN: ${arn}). Accepted TCS/TDS credits are posted to your Electronic Cash Ledger.`
+    });
+  } catch (error) {
+    if (gstin) {
+      await writeAudit({
+        workspaceId,
+        gstin,
+        action: 'GSTR2X_FILE',
+        status: 'FAILED',
+        metadata: { period, error: safeErrorMessage(error) }
+      });
+    }
+    forwardError(res, next, error);
+  } finally {
+    if (release) release();
   }
 };
 

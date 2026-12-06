@@ -2,6 +2,7 @@ const ImportService = require('../services/import.service');
 const AuditLog = require('../models/AuditLog');
 const ApiError = require('../utils/apiError');
 const { resolveWorkspaceId } = require('../utils/workspaceHelper');
+const { extractStateCode } = require('../utils/taxCalculator');
 const logger = require('../utils/logger');
 
 // ✅ FIX 1: Hard limit to prevent Memory Exhaustion / DoS attacks
@@ -35,8 +36,20 @@ function sanitizeImportRow(row) {
   }
   if (typeof cleaned.placeOfSupply === 'string') {
     const posStr = cleaned.placeOfSupply.trim();
-    const match = posStr.match(/^([0-9]{2})/);
-    cleaned.placeOfSupply = match ? match[1] : (posStr.slice(0, 2).toUpperCase() || '00');
+    const resolvedPos = extractStateCode(posStr);
+    cleaned.placeOfSupply = resolvedPos || posStr;
+  }
+  if (typeof cleaned.ecomOperatorGstin === 'string') {
+    cleaned.ecomOperatorGstin = cleaned.ecomOperatorGstin.trim().toUpperCase().slice(0, 15);
+  }
+  if (typeof cleaned.ecomSupplierGstin === 'string') {
+    cleaned.ecomSupplierGstin = cleaned.ecomSupplierGstin.trim().toUpperCase().slice(0, 15);
+  }
+  if (typeof cleaned.ecomReportingTable === 'string') {
+    cleaned.ecomReportingTable = cleaned.ecomReportingTable.trim().toUpperCase();
+  }
+  if (typeof cleaned.summarySource === 'string') {
+    cleaned.summarySource = cleaned.summarySource.trim().toUpperCase();
   }
   if (typeof cleaned.documentType === 'string') {
     const docType = cleaned.documentType.trim().toUpperCase();
@@ -78,6 +91,12 @@ function sanitizeImportRow(row) {
       cleanItem.igstAmount = Number(cleanItem.igstAmount) || 0;
       cleanItem.cgstAmount = Number(cleanItem.cgstAmount) || 0;
       cleanItem.sgstAmount = Number(cleanItem.sgstAmount) || 0;
+      if (cleanItem.cessRate !== undefined && cleanItem.cessRate !== '') {
+        cleanItem.cessRate = Number(cleanItem.cessRate) || 0;
+      }
+      if (cleanItem.cessAmount !== undefined && cleanItem.cessAmount !== '') {
+        cleanItem.cessAmount = Number(cleanItem.cessAmount) || 0;
+      }
       cleanItem.totalTax = Number(cleanItem.totalTax) || 0;
       cleanItem.totalAmount = Number(cleanItem.totalAmount) || 0;
 
@@ -118,7 +137,10 @@ class ImportController {
         );
       }
 
-      const supplierGstin = req.gstin || req.session?.gstin || '';
+      const resolvedWorkspaceGstin = String(
+        req.gstin || req.session?.gstin || req.workspace?.gstin || options?.sellerGstin || ''
+      ).trim().toUpperCase();
+      const supplierGstinOrState = resolvedWorkspaceGstin || String(req.workspace?.stateCode || '').trim();
 
       logger.info('Processing bulk invoice import', {
         workspaceId,
@@ -129,14 +151,18 @@ class ImportController {
       // ✅ FIX 3: Sanitize ALL rows before passing to service
       const sanitizedRows = rows.map(sanitizeImportRow);
 
-      const result = await ImportService.importInvoices(workspaceId, supplierGstin, sanitizedRows, options);
+      const result = await ImportService.importInvoices(workspaceId, supplierGstinOrState, sanitizedRows, options);
 
       const durationMs = Date.now() - startTime;
+      const importedCount = result.importedCount || 0;
+      const failedCount = result.errors?.length || 0;
+
       logger.info('Bulk invoice import completed', {
         workspaceId,
         totalRows: rows.length,
-        successCount: result.successCount || 0,
-        failedCount: result.failedCount || 0,
+        importedCount,
+        skippedCount: result.skippedCount || 0,
+        failedCount,
         durationMs
       });
 
@@ -144,14 +170,15 @@ class ImportController {
       await AuditLog.create({
         workspaceId,
         userId: req.user?._id || null,
-        gstin: supplierGstin,
+        gstin: resolvedWorkspaceGstin,
         action: 'BULK_IMPORT_INVOICES',
-        status: (result.failedCount > 0 && result.successCount === 0) ? 'FAILURE' : 'SUCCESS',
+        status: (failedCount > 0 && importedCount === 0) ? 'FAILURE' : 'SUCCESS',
         ipAddress: req.ip || null,
         metadata: {
           totalRows: rows.length,
-          successCount: result.successCount || 0,
-          failedCount: result.failedCount || 0,
+          importedCount,
+          skippedCount: result.skippedCount || 0,
+          failedCount,
           durationMs
         }
       }).catch(() => { });
@@ -200,11 +227,15 @@ class ImportController {
       const result = await ImportService.importBills(workspaceId, buyerGstin, sanitizedRows, options);
 
       const durationMs = Date.now() - startTime;
+      const importedCount = result.importedCount || 0;
+      const failedCount = result.errors?.length || 0;
+
       logger.info('Bulk bill import completed', {
         workspaceId,
         totalRows: rows.length,
-        successCount: result.successCount || 0,
-        failedCount: result.failedCount || 0,
+        importedCount,
+        skippedCount: result.skippedCount || 0,
+        failedCount,
         durationMs
       });
 
@@ -214,12 +245,13 @@ class ImportController {
         userId: req.user?._id || null,
         gstin: buyerGstin,
         action: 'BULK_IMPORT_BILLS',
-        status: (result.failedCount > 0 && result.successCount === 0) ? 'FAILURE' : 'SUCCESS',
+        status: (failedCount > 0 && importedCount === 0) ? 'FAILURE' : 'SUCCESS',
         ipAddress: req.ip || null,
         metadata: {
           totalRows: rows.length,
-          successCount: result.successCount || 0,
-          failedCount: result.failedCount || 0,
+          importedCount,
+          skippedCount: result.skippedCount || 0,
+          failedCount,
           durationMs
         }
       }).catch(() => { });

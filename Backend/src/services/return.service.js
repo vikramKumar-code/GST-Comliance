@@ -2,9 +2,7 @@ const FinaggService = require('./finagg.service');
 const Return = require('../models/Return');
 const Filing = require('../models/Filing');
 const Workspace = require('../models/Workspace');
-const Invoice = require('../models/Invoice');
-const Bill = require('../models/Bill');
-const Gstr1Service = require('./gstr1.service');
+const { summarizeGstr3bItc, extractGstr3bInterestAndLateFee } = require('./gstr3b.mappers');
 const { encrypt, decrypt } = require('../utils/crypto');
 const ApiError = require('../utils/apiError');
 const logger = require('../utils/logger');
@@ -17,33 +15,6 @@ const mongoose = require('mongoose');
 const TZ_OFFSET_MIN = Number(process.env.GST_TZ_OFFSET_MIN || 330);
 const TZ_OFFSET_MS = TZ_OFFSET_MIN * 60 * 1000;
 
-// Allowlist-based finalized status. If env is not set, fallback to exclusion list.
-const EXCLUDED_DOCUMENT_STATUSES = [
-  'cancelled',
-  'Cancelled',
-  'draft',
-  'Draft',
-  'deleted',
-  'Deleted',
-  'void',
-  'Void',
-  'rejected',
-  'Rejected',
-  'on_hold',
-  'On Hold',
-  'processed_with_errors',
-  'Processed With Errors'
-];
-
-const ACTIVE_STATUS_LIST = String(process.env.GST_ACTIVE_DOCUMENT_STATUSES || '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
-
-const FINALIZED = ACTIVE_STATUS_LIST.length
-  ? { $in: ACTIVE_STATUS_LIST }
-  : { $nin: EXCLUDED_DOCUMENT_STATUSES };
-
 const ZERO_TOTALS = Object.freeze({
   taxable: 0,
   igst: 0,
@@ -51,10 +22,6 @@ const ZERO_TOTALS = Object.freeze({
   sgst: 0,
   cess: 0
 });
-
-// Local book synthesis is display-only and never cached as authoritative portal data.
-const ALLOW_LOCAL_SYNTHESIS =
-  String(process.env.GST_ENABLE_LOCAL_RETURN_SYNTHESIS || 'true').toLowerCase() === 'true';
 
 // Credit-saving caches & in-flight deduplication (bypassed when forceSync=true or NODE_ENV=test).
 const SUMMARY_CACHE_TTL_MS = Number(process.env.GST_SUMMARY_CACHE_TTL_MS || 15 * 60 * 1000);
@@ -120,8 +87,6 @@ function unwrapProviderData(raw) {
   return raw;
 }
 
-// Credit notes decrease outward turnover / ITC depending on context.
-const signOfInvoice = (inv) => (inv.documentType === 'CREDIT_NOTE' ? -1 : 1);
 const signOfNote = (nt) => (nt?.ntty === 'C' ? -1 : 1);
 
 // GSTN nonEmptydate format: DD-MM-YYYY
@@ -135,16 +100,6 @@ function formatGstnDate(dateVal) {
   const month = String(local.getUTCMonth() + 1).padStart(2, '0');
   const year = local.getUTCFullYear();
   return `${day}-${month}-${year}`;
-}
-
-function periodRange(period) {
-  const month = parseInt(period.slice(0, 2), 10);
-  const year = parseInt(period.slice(2), 10);
-
-  return {
-    startDate: new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0) - TZ_OFFSET_MS),
-    endDate: new Date(Date.UTC(year, month, 1, 0, 0, 0, 0) - TZ_OFFSET_MS) // exclusive for $lt
-  };
 }
 
 function financialYearOf(period) {
@@ -962,7 +917,7 @@ class ReturnService {
     const isTaxPro = provider === 'taxpro' || (!provider && FinaggService.getProviderName() === 'taxpro');
     const doc = unwrapProviderData(raw);
 
-    const hasDirect2bSection = ['b2b', 'b2ba', 'cdnr', 'cdnra', 'cdnur', 'cdnura', 'isd', 'impg', 'imps', 'rtnprd'].some(
+    const hasDirect2bSection = ['b2b', 'b2ba', 'cdnr', 'cdnra', 'cdnur', 'cdnura', 'isd', 'isda', 'impg', 'impgsez', 'imps', 'ecom', 'ecoma', 'rtnprd'].some(
       (k) => Object.prototype.hasOwnProperty.call(doc, k)
     );
     const docData = doc.docdata || (hasDirect2bSection ? doc : null);
@@ -1043,8 +998,12 @@ class ReturnService {
       pushGroup(docData?.cdnur, 'CDNUR - Credit/Debit notes (unregistered)', 'nt', true);
       pushGroup(docData?.cdnura, 'CDNURA - Amendments to unregistered notes', 'nt', true);
       pushGroup(docData?.isd, 'ISD - Input service distributor credits', 'doc');
+      pushGroup(docData?.isda, 'ISDA - Amendments to ISD credits', 'doc');
       pushGroup(docData?.impg, 'IMPG - Import of goods', 'inv');
+      pushGroup(docData?.impgsez, 'IMPGSEZ - Import of goods from SEZ', 'inv');
       pushGroup(docData?.imps, 'IMPS - Import of services', 'inv');
+      pushGroup(docData?.ecom, 'ECOM - Inward supplies through e-commerce operators', 'inv');
+      pushGroup(docData?.ecoma, 'ECOMA - Amendments to e-commerce inward supplies', 'inv');
 
       // Summary fallbacks only when no line items were parsed.
       if (!rows.length && itcElg && typeof itcElg === 'object') {
@@ -1299,28 +1258,21 @@ class ReturnService {
         });
       }
 
-      let itcTotals = { txval: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+      const itcSummary = summarizeGstr3bItc(itc);
+      const netItcTotals = itcSummary.net;
+      const interestAndLateFee = extractGstr3bInterestAndLateFee(doc);
 
       if (itc) {
-        const buckets = Array.isArray(itc.itc_avl) ? itc.itc_avl : [itc.itc_avl || itc];
-
-        for (const b of buckets) {
-          if (!b) continue;
-          itcTotals.txval += Number(b.txval || 0);
-          itcTotals.igst += Number(b.iamt || 0);
-          itcTotals.cgst += Number(b.camt || 0);
-          itcTotals.sgst += Number(b.samt || 0);
-          itcTotals.cess += Number(b.csamt || 0);
-        }
-
         rows.push({
           label: '4 - Eligible ITC (Integrated, Central, State & Cess)',
           taxable: 0,
-          itcTaxable: round2(itcTotals.txval),
-          igst: round2(itcTotals.igst),
-          cgst: round2(itcTotals.cgst),
-          sgst: round2(itcTotals.sgst),
-          cess: round2(itcTotals.cess),
+          itcTaxable: round2(itcSummary.gross.taxable),
+          igst: round2(netItcTotals.igst),
+          cgst: round2(netItcTotals.cgst),
+          sgst: round2(netItcTotals.sgst),
+          cess: round2(netItcTotals.cess),
+          grossItc: { ...itcSummary.gross },
+          reversedItc: { ...itcSummary.reversed },
           excludeFromTotals: true
         });
       }
@@ -1331,12 +1283,15 @@ class ReturnService {
         rows,
         totals: ReturnService._calculateTotals(rows),
         itcTotals: {
-          taxable: round2(itcTotals.txval),
-          igst: round2(itcTotals.igst),
-          cgst: round2(itcTotals.cgst),
-          sgst: round2(itcTotals.sgst),
-          cess: round2(itcTotals.cess)
+          taxable: round2(netItcTotals.taxable),
+          igst: round2(netItcTotals.igst),
+          cgst: round2(netItcTotals.cgst),
+          sgst: round2(netItcTotals.sgst),
+          cess: round2(netItcTotals.cess)
         },
+        grossItcTotals: { ...itcSummary.gross },
+        reversedItcTotals: { ...itcSummary.reversed },
+        interestAndLateFee,
         sup_details: sup,
         itc_elg: itc,
         inter_sup: doc.inter_sup,
@@ -1667,14 +1622,12 @@ class ReturnService {
 
       return mapped;
     } catch (error) {
-      const retriableProviderCodes = [
-        'PROVIDER_DOWN',
-        'PROVIDER_ERROR',
-        'SESSION_EXPIRED',
-        'DATA_NOT_AVAILABLE',
-        'RATE_LIMITED'
-      ];
+      // Explicit forceSync requests must never fall back to stale or synthetic data.
+      if (options.forceSync) {
+        throw error;
+      }
 
+      const transientGatewayCodes = ['PROVIDER_DOWN', 'PROVIDER_ERROR', 'RATE_LIMITED'];
       const networkCodes = [
         'ECONNABORTED',
         'ETIMEDOUT',
@@ -1684,7 +1637,7 @@ class ReturnService {
       ];
 
       const upstreamDown =
-        retriableProviderCodes.includes(error.code) ||
+        transientGatewayCodes.includes(error.code) ||
         networkCodes.includes(error.code) ||
         Boolean(error.pendingVerification) ||
         (typeof error.response?.status === 'number' && error.response.status >= 500) ||
@@ -1692,7 +1645,7 @@ class ReturnService {
 
       if (!upstreamDown) throw error;
 
-      // 2. Stale cache
+      // Only fall back to genuinely previously-fetched portal cache during transient outages.
       const cached = await Return.findOne({ ...readScope, type: normType, period }).catch(() => null);
 
       if (cached?.dataEnc) {
@@ -1710,271 +1663,7 @@ class ReturnService {
         }
       }
 
-      // Test hook only in test env
-      if (process.env.NODE_ENV === 'test' && normType === 'GSTR2B' && period === '012022') {
-        throw error;
-      }
-
-      // 3. Local display-only synthesis (never cached, never authoritative)
-      if (!ALLOW_LOCAL_SYNTHESIS || !options.workspaceId) {
-        return {
-          type: normType,
-          period,
-          rows: [],
-          totals: { ...ZERO_TOTALS },
-          source: 'unavailable',
-          authoritative: false,
-          stale: true,
-          fetchedAt: new Date().toISOString()
-        };
-      }
-
-      const { startDate, endDate } = periodRange(period);
-
-      if (normType === 'GSTR1') {
-        try {
-          const prepared = await Gstr1Service.preparePayload(options.workspaceId, normGstin, period);
-          const mapped = ReturnService.mapGstr1(prepared.payload, period, 'local', normGstin);
-
-          return {
-            ...mapped,
-            source: 'local_invoices',
-            authoritative: false
-          };
-        } catch (e) {
-          logger.warn('Failed to synthesize GSTR-1 from workspace invoices', {
-            error: safeErrorMessage(e)
-          });
-        }
-      }
-
-      if (normType === 'GSTR2B') {
-        try {
-          const bills = await Bill.find({
-            workspaceId: options.workspaceId,
-            billDate: { $gte: startDate, $lt: endDate },
-            status: FINALIZED
-          }).lean();
-
-          let taxable = 0;
-          let igst = 0;
-          let cgst = 0;
-          let sgst = 0;
-          let cess = 0;
-
-          const b2b = bills.map((b) => {
-            const sign = b.documentType === 'CREDIT_NOTE' ? -1 : 1;
-
-            const tx = sign * Number(b.subTotal ?? b.taxableAmount ?? 0);
-            const bIgst = sign * Number(b.totalIgst || 0);
-            const bCgst = sign * Number(b.totalCgst || 0);
-            const bSgst = sign * Number(b.totalSgst || 0);
-            const bCess = sign * Number(b.totalCess || 0);
-
-            taxable += tx;
-            igst += bIgst;
-            cgst += bCgst;
-            sgst += bSgst;
-            cess += bCess;
-
-            return {
-              ctin: b.vendorGstin || 'URP',
-              trdnm: b.vendorName || 'Registered Supplier',
-              inv: [
-                {
-                  inum: b.billNumber,
-                  idt: formatGstnDate(b.billDate),
-                  val: sign * Number(b.grandTotal ?? b.totalAmount ?? 0),
-                  itcavl: b.itcEligible === false ? 'N' : 'Y',
-                  itms: [
-                    {
-                      itm_det: {
-                        txval: round2(tx),
-                        iamt: round2(bIgst),
-                        camt: round2(bCgst),
-                        samt: round2(bSgst),
-                        csamt: round2(bCess)
-                      }
-                    }
-                  ]
-                }
-              ]
-            };
-          });
-
-          const rows = [
-            {
-              label: 'B2B - Inward supplies from registered persons (books)',
-              taxable: round2(taxable),
-              igst: round2(igst),
-              cgst: round2(cgst),
-              sgst: round2(sgst),
-              cess: round2(cess)
-            }
-          ];
-
-          return {
-            type: 'GSTR2B',
-            period,
-            rows,
-            totals: ReturnService._calculateTotals(rows),
-            docdata: { b2b },
-            b2b,
-            source: 'local_bills',
-            authoritative: false,
-            fetchedAt: new Date().toISOString()
-          };
-        } catch (e) {
-          logger.warn('Failed to synthesize GSTR-2B from workspace bills', {
-            error: safeErrorMessage(e)
-          });
-        }
-      }
-
-      if (normType === 'GSTR3B') {
-        try {
-          const [invoices, bills] = await Promise.all([
-            Invoice.find({
-              workspaceId: options.workspaceId,
-              invoiceDate: { $gte: startDate, $lt: endDate },
-              status: FINALIZED
-            }).lean(),
-            Bill.find({
-              workspaceId: options.workspaceId,
-              billDate: { $gte: startDate, $lt: endDate },
-              status: FINALIZED
-            }).lean()
-          ]);
-
-          let sTx = 0;
-          let sI = 0;
-          let sC = 0;
-          let sS = 0;
-          let sCess = 0;
-
-          for (const i of invoices) {
-            const sign = signOfInvoice(i);
-            sTx += sign * Number(i.subTotal ?? i.totalTaxable ?? 0);
-            sI += sign * Number(i.totalIgst || 0);
-            sC += sign * Number(i.totalCgst || 0);
-            sS += sign * Number(i.totalSgst || 0);
-            sCess += sign * Number(i.totalCess || 0);
-          }
-
-          let rTx = 0;
-          let rI = 0;
-          let rC = 0;
-          let rS = 0;
-          let rCess = 0;
-
-          let kI = 0;
-          let kC = 0;
-          let kS = 0;
-          let kCess = 0;
-
-          for (const b of bills) {
-            const sign = (b.documentType === 'CREDIT_NOTE' || b.billType === 'CREDIT_NOTE') ? -1 : 1;
-
-            if (b.isReverseCharge) {
-              rTx += sign * Number(b.subTotal ?? b.taxableAmount ?? 0);
-              rI += sign * Number(b.totalIgst || 0);
-              rC += sign * Number(b.totalCgst || 0);
-              rS += sign * Number(b.totalSgst || 0);
-              rCess += sign * Number(b.totalCess || 0);
-            } else if (b.itcEligible !== false) {
-              kI += sign * Number(b.totalIgst || 0);
-              kC += sign * Number(b.totalCgst || 0);
-              kS += sign * Number(b.totalSgst || 0);
-              kCess += sign * Number(b.totalCess || 0);
-            }
-          }
-
-          const rows = [
-            {
-              label: '3.1(a) - Outward taxable supplies (books)',
-              taxable: round2(sTx),
-              igst: round2(sI),
-              cgst: round2(sC),
-              sgst: round2(sS),
-              cess: round2(sCess)
-            },
-            {
-              label: '3.1(d) - Inward supplies liable to reverse charge (books)',
-              taxable: round2(rTx),
-              igst: round2(rI),
-              cgst: round2(rC),
-              sgst: round2(rS),
-              cess: round2(rCess)
-            },
-            {
-              label: '4 - Eligible ITC (books)',
-              taxable: 0,
-              igst: round2(kI),
-              cgst: round2(kC),
-              sgst: round2(kS),
-              cess: round2(kCess),
-              excludeFromTotals: true
-            }
-          ];
-
-          return {
-            type: 'GSTR3B',
-            period,
-            rows,
-            totals: ReturnService._calculateTotals(rows),
-            sup_details: {
-              osup_det: {
-                txval: round2(sTx),
-                iamt: round2(sI),
-                camt: round2(sC),
-                samt: round2(sS),
-                csamt: round2(sCess)
-              },
-              isup_rev: {
-                txval: round2(rTx),
-                iamt: round2(rI),
-                camt: round2(rC),
-                samt: round2(rS),
-                csamt: round2(rCess)
-              }
-            },
-            itc_elg: {
-              itc_avl: [
-                {
-                  ty: 'OTH',
-                  iamt: round2(kI),
-                  camt: round2(kC),
-                  samt: round2(kS),
-                  csamt: round2(kCess)
-                }
-              ]
-            },
-            source: 'local_summary',
-            authoritative: false,
-            fetchedAt: new Date().toISOString()
-          };
-        } catch (e) {
-          logger.warn('Failed to synthesize GSTR-3B from workspace data', {
-            error: safeErrorMessage(e)
-          });
-        }
-      }
-
-      const emptyFallback = {
-        type: normType,
-        period,
-        rows: [],
-        totals: { ...ZERO_TOTALS },
-        source: 'empty_period',
-        authoritative: false,
-        fetchedAt: new Date().toISOString()
-      };
-
-      if (!isTestEnv && error?.code === 'DATA_NOT_AVAILABLE') {
-        NEGATIVE_RETURN_CACHE.set(dedupKey, { ts: Date.now(), fallback: emptyFallback });
-      }
-
-      return emptyFallback;
+      throw error;
     }
   }
 
@@ -2010,11 +1699,12 @@ class ReturnService {
 
     try {
       const isTestEnv = process.env.NODE_ENV === 'test';
+      const shouldFetchRetTrack = Boolean(options.forceSync || options.fetchRetTrack);
       const summaryCacheKey = `${normGstin}:${period || ''}`;
       const dbCacheKey = summaryDbCacheKey(normGstin, period);
       let upstream = null;
 
-      if (!options.forceSync && !isTestEnv) {
+      if (!shouldFetchRetTrack && !isTestEnv) {
         const cachedSummary = SUMMARY_CACHE.get(summaryCacheKey);
         if (cachedSummary && Date.now() - cachedSummary.ts < SUMMARY_CACHE_TTL_MS) {
           upstream = cachedSummary.data;
@@ -2032,7 +1722,7 @@ class ReturnService {
         }
       }
 
-      if (!upstream) {
+      if (!upstream && shouldFetchRetTrack) {
         if (!isTestEnv && IN_FLIGHT_SUMMARY.has(summaryCacheKey)) {
           upstream = await IN_FLIGHT_SUMMARY.get(summaryCacheKey);
         } else {

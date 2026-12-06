@@ -751,7 +751,7 @@ export default function NilReturnModal({
         }
 
         if (!arn && period) {
-          const summaryRes = await getReturnsSummary(period);
+          const summaryRes = await getReturnsSummary(period, { fetchRetTrack: true });
           const filings = extractFilings(summaryRes);
 
           const found = filings.find((f) => {

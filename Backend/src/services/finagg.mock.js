@@ -423,6 +423,10 @@ class FinaggMock {
   static async offsetGstr3b(period, options = {}) {
     const gstin = options.gstin || '27AAAAA0000A1Z5';
     FinaggMock._checkProviderDown(gstin, options);
+    if (options.body !== undefined && options.body !== null) {
+      const Gstr3bService = require('./gstr3b.service');
+      Gstr3bService.validateOffsetPayload(options.body, { requirePositiveAmounts: false });
+    }
     return {
       success: true,
       message: 'Payment of tax successfully done',
@@ -623,59 +627,55 @@ class FinaggMock {
   }
 
   /* ---------------------------------------------------------------------- */
-  /* Ledgers: Rule 86A ITC Block / Unblock, ITC & Cash Ledgers              */
+  /* Notices (NOTCELIST / NOTCEDETAILS) & Liability Ledger                  */
   /* ---------------------------------------------------------------------- */
 
-  static async getItcBlockTransactions(gstin, options = {}) {
+  static async getNoticeList(gstin, options = {}) {
     FinaggMock._checkProviderDown(gstin, options);
     return {
       success: true,
       data: {
         status_cd: '1',
         gstin,
-        fr_dt: options.fr_dt || '01-01-2026',
-        to_dt: options.to_dt || '27-11-2026',
-        itcBlockDtls: [
+        ...(options.date ? { date: options.date } : {}),
+        notices: [
           {
-            ref_no: 'BLK86A20260001',
-            action: 'BLOCK',
-            rule: 'Rule 86A',
-            dt: '14-10-2026',
-            igst: 0,
-            cgst: 4500,
-            sgst: 4500,
-            cess: 0,
-            reason: 'Simulated ITC restriction verification alert for discrepancy test'
+            refid: 'REF-NTC-2026-001',
+            ntcnum: 'ZD271126000123A',
+            arn: 'AD271126000123A',
+            form_typ: 'ASMT-10',
+            section: 'Section 61',
+            ret_period: '102026',
+            ntc_dt: options.date || '15-11-2026',
+            due_dt: '15-12-2026',
+            status: 'OPEN',
+            desc: 'Mock notice: Discrepancy noticed in GSTR-1 vs GSTR-3B return scrutiny'
           }
         ]
       }
     };
   }
 
-  static async getItcLedgerDetails(gstin, options = {}) {
+  static async getNoticeDetails(gstin, refid, options = {}) {
     FinaggMock._checkProviderDown(gstin, options);
     return {
       success: true,
       data: {
         status_cd: '1',
         gstin,
-        fr_dt: options.fr_dt || '01-01-2026',
-        to_dt: options.to_dt || '27-11-2026',
-        tr: []
-      }
-    };
-  }
-
-  static async getCashLedgerDetails(gstin, options = {}) {
-    FinaggMock._checkProviderDown(gstin, options);
-    return {
-      success: true,
-      data: {
-        status_cd: '1',
-        gstin,
-        fr_dt: options.fr_dt || '01-01-2026',
-        to_dt: options.to_dt || '27-11-2026',
-        tr: []
+        refid,
+        ntcnum: 'ZD271126000123A',
+        arn: 'AD271126000123A',
+        form_typ: 'ASMT-10',
+        section: 'Section 61',
+        ret_period: '102026',
+        ntc_dt: '15-11-2026',
+        due_dt: '15-12-2026',
+        status: 'OPEN',
+        subject: 'Scrutiny notice under Section 61 (Mock)',
+        desc: 'Simulated TaxPro NOTCEDETAILS response for offline testing.',
+        demand: { tax: 12500, interest: 1200, penalty: 0, fee: 0, total: 13700 },
+        documents: []
       }
     };
   }
@@ -690,6 +690,118 @@ class FinaggMock {
         ret_period: period || '',
         tr: []
       }
+    };
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* GSTR-2X (TDS & TCS Credit Received)                                    */
+  /* ---------------------------------------------------------------------- */
+
+  static async getGstr2xData(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    const recType = String(options.recType || options.rec_type || '').trim().toUpperCase();
+    const tcsList = recType === 'TDS'
+      ? []
+      : [
+        {
+          ctin: '29AAFCI1234C1Z1',
+          pos: '06',
+          month: period || '102026',
+          supR: 12000,
+          retsupR: 2000,
+          supU: 45000,
+          retsupU: 5000,
+          amt: 50000,
+          iamt: 500,
+          camt: 0,
+          samt: 0,
+          chksum: 'MOCKCHKSUMTCS0001',
+          flag: 'N'
+        }
+      ];
+
+    return {
+      success: true,
+      empty: false,
+      data: {
+        req_time: '04-12-2026 20:45',
+        tds: [],
+        tdsa: [],
+        tcs: tcsList,
+        tcsa: [],
+        summary: {
+          chksum: 'MOCKCHKSUMGSTR2XSUM0001',
+          gstin,
+          ret_period: period || '102026',
+          tds: {
+            accepted: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 },
+            rejected: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 }
+          },
+          tdsa: {
+            accepted: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 },
+            rejected: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 }
+          },
+          tcs: {
+            totalRec: tcsList.length,
+            accepted: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 },
+            rejected: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 }
+          },
+          tcsa: {
+            totalRec: 0,
+            accepted: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 },
+            rejected: { tot_count: 0, tot_amt: 0, tot_iamt: 0, tot_camt: 0, tot_samt: 0 }
+          }
+        }
+      }
+    };
+  }
+
+  static async saveGstr2x(payload, options = {}) {
+    FinaggMock._checkProviderDown(payload?.gstin, options);
+    return {
+      success: true,
+      reference_id: 'MOCK_2X_REF_001',
+      ref_id: 'MOCK_2X_REF_001',
+      data: { reference_id: 'MOCK_2X_REF_001' }
+    };
+  }
+
+  static async fileGstr2x(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    if (!options.pan || !options.otp) {
+      throw ApiError.validationError('PAN and EVC OTP are required for GSTR-2X filing.');
+    }
+    const ack = `AA2X${String(gstin || '').slice(0, 2)}${String(period || '').slice(0, 4)}0001Z`;
+    return {
+      success: true,
+      arn: ack,
+      ack_num: ack,
+      data: { ack_num: ack }
+    };
+  }
+
+  static async generateGstr2bOnDemand(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    const refId = `MOCK2B${String(period || '').slice(0, 6)}001`;
+    return {
+      success: true,
+      reference_id: refId,
+      ref_id: refId,
+      int_tran_id: refId,
+      data: { reference_id: refId }
+    };
+  }
+
+  static async getGstr2bGenStatus(gstin, _period, refId, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      status_cd: 'P',
+      status: 'P',
+      err_cd: '',
+      err_msg: '',
+      int_tran_id: String(refId || 'MOCK2B001'),
+      data: { status_cd: 'P', err_cd: '', err_msg: '' }
     };
   }
 }

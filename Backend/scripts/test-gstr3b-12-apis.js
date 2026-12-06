@@ -8,7 +8,7 @@ const FinaggService = require('../src/services/finagg.service');
 const FinaggMock = require('../src/services/finagg.mock');
 
 async function testAll12Gstr3bApis() {
-  console.log('--- Testing All 12 GSTR-3B TaxPro v7.0 APIs ---\n');
+  console.log('--- Testing GSTR-3B TaxPro v7.0/v7.1 and legacy routes ---\n');
 
   const gstin = '06AFAPT9615D1ZH';
   const period = '102026';
@@ -287,21 +287,73 @@ async function testAll12Gstr3bApis() {
   await legacyProvider.saveGstr3bOpeningBalance(gstin, period, { opnbal: { igst: 0, cgst: 0, sgst: 0, cess: 0 } }, opts);
   await legacyProvider.getGstr3bLatestRcmBalance(gstin, period, opts);
   await legacyProvider.saveGstr3bPastLiabilityBreakup(gstin, period, { breakup: [] }, opts);
-  assert.equal(dispatchedCalls.length, 10);
+  await legacyProvider.offsetGstr3b(period, {
+    ...opts,
+    body: {
+      pdcash: [{
+        liab_ldg_id: 0,
+        trans_typ: 30002,
+        ipd: 100,
+        cpd: 0,
+        spd: 0,
+        cspd: 0,
+        i_intrpd: 0,
+        c_intrpd: 0,
+        s_intrpd: 0,
+        cs_intrpd: 0,
+        c_lfeepd: 0,
+        s_lfeepd: 0
+      }],
+      pdnls: []
+    }
+  });
+  assert.equal(dispatchedCalls.length, 11);
   const seenTxns = new Set();
   for (const call of dispatchedCalls) {
+    assert.equal(call.path, '/taxpayerapi/dec/v0.3/returns/gstr3b');
     assert.match(call.config.headers.txn, /^[0-9a-f]{32}$/, `Missing 32-char txn header on ${call.config.params.action}`);
     assert.equal(call.config.headers.aspid, 'TEST_ASPID');
     assert.equal(call.config.headers.password, 'TEST_PASSWORD');
     assert.equal(call.config.headers['auth-token'], gstToken);
-    assert.equal(call.config.headers.api_version, '7.0');
+    assert.equal(call.config.headers.api_version, '0.3');
     seenTxns.add(call.config.headers.txn);
   }
-  assert.equal(seenTxns.size, 10, 'Each legacy GSTR-3B call must get a unique txn ID');
-  console.log('✓ 15. Legacy GSTR-3B v7.0 methods include unique txn, aspid, password & auth-token headers');
+  assert.equal(seenTxns.size, 11, 'Each legacy GSTR-3B call must get a unique txn ID');
+  console.log('✓ 15. Legacy GSTR-3B v0.3 methods include unique txn, aspid, password & auth-token headers');
+
+  // 16. GSTR-3B can use v7.1 without moving GSTR-1 off the legacy profile
+  const scopedProvider = new TaxProProvider({
+    baseURL: 'https://gstsandbox.charteredinfo.com',
+    aspid: 'TEST_ASPID',
+    password: 'TEST_PASSWORD',
+    httpClient: fakeClient,
+    apiProfile: 'legacy',
+    gstr3bApiProfile: 'current',
+    gstr3bApiVersion: '7.1'
+  });
+  dispatchedCalls.length = 0;
+  await scopedProvider.getGstr3bRetSum(gstin, period, opts);
+  assert.equal(dispatchedCalls[0].path, '/taxpayerapi/dec/v7.1/returns/gstr3b');
+  assert.equal(dispatchedCalls[0].config.headers.api_version, '7.1');
+  assert.equal(dispatchedCalls[0].config.headers.userrole, 'GSTR3B');
+  assert.equal(dispatchedCalls[0].config.params.action, 'RETSUM');
+  assert.equal(dispatchedCalls[0].config.params.aspid, undefined);
+
+  dispatchedCalls.length = 0;
+  await scopedProvider.getReturn('GSTR3B', gstin, period, gstToken, username);
+  assert.equal(dispatchedCalls[0].path, '/taxpayerapi/dec/v7.1/returns/gstr3b');
+  assert.equal(dispatchedCalls[0].config.headers.api_version, '7.1');
+  assert.equal(dispatchedCalls[0].config.params.action, 'RETSUM');
+
+  dispatchedCalls.length = 0;
+  await scopedProvider.getReturn('GSTR1', gstin, period, gstToken, username);
+  assert.equal(dispatchedCalls[0].path, '/taxpayerapi/dec/v2.0/returns/gstr1');
+  assert.equal(dispatchedCalls[0].config.headers.aspid, 'TEST_ASPID');
+  assert.equal(dispatchedCalls[0].config.headers['auth-token'], gstToken);
+  console.log('✓ 16. GSTR-3B APIs use v7.1 while GSTR-1 stays on legacy v2.0');
 
   console.log('\n======================================================');
-  console.log('🎉 ALL 12 GSTR-3B TAXPRO v7.0 APIs FULLY VERIFIED 100%!');
+  console.log('🎉 GSTR-3B TaxPro profile/version routing fully verified!');
   console.log('======================================================\n');
 }
 

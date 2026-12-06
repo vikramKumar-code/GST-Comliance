@@ -732,8 +732,9 @@ export function sumGstr3bTaxHeads(rows = []) {
 }
 
 /**
- * Unwrap GST portal PMT-02 ITC and PMT-05 Electronic Cash Ledger balances
- * across all TaxPro/GSTN envelope shapes (`cur_bal.*`, `data.cur_bal.*`, top-level).
+ * Unwrap GST portal PMT-02 ITC (including Rule 86A `blk_itc`) and PMT-05 Electronic Cash Ledger
+ * across TaxPro/GSTN envelope shapes (`cur_bal.*`, `data.cur_bal.*`, explicit top-level wrappers).
+ * Avoids confusing flat cash objects (`{ cgst: 500 }`) as Opening ITC.
  */
 export function extractLedgerBalances(cashLedger) {
   const itcBalObj =
@@ -741,8 +742,6 @@ export function extractLedgerBalances(cashLedger) {
     cashLedger?.itc_bal ||
     cashLedger?.data?.cur_bal?.itc_bal ||
     cashLedger?.data?.itc_bal ||
-    cashLedger?.data ||
-    cashLedger ||
     null;
 
   const cashBalObj =
@@ -750,30 +749,95 @@ export function extractLedgerBalances(cashLedger) {
     cashLedger?.cash_bal ||
     cashLedger?.data?.cur_bal?.cash_bal ||
     cashLedger?.data?.cash_bal ||
-    cashLedger?.data ||
-    cashLedger ||
     null;
 
-  const openingCgstItc = Number(itcBalObj?.cgst_bal ?? itcBalObj?.cgst ?? 0) || 0;
-  const openingSgstItc = Number(itcBalObj?.sgst_bal ?? itcBalObj?.sgst ?? 0) || 0;
-  const openingIgstItc = Number(itcBalObj?.igst_bal ?? itcBalObj?.igst ?? 0) || 0;
-  const openingCessItc = Number(itcBalObj?.cess_bal ?? itcBalObj?.cess ?? 0) || 0;
+  const blkBalObj =
+    cashLedger?.cur_bal?.blk_itc ||
+    cashLedger?.blk_itc ||
+    cashLedger?.blocked_itc ||
+    cashLedger?.data?.cur_bal?.blk_itc ||
+    cashLedger?.data?.blk_itc ||
+    null;
+
+  const rootCandidate =
+    cashLedger?.data && typeof cashLedger.data === 'object' ? cashLedger.data : cashLedger;
+  const hasExplicitItcBal = Boolean(itcBalObj && typeof itcBalObj === 'object');
+  const hasRootItcBalKeys = Boolean(
+    rootCandidate &&
+    typeof rootCandidate === 'object' &&
+    ['igst_bal', 'cgst_bal', 'sgst_bal', 'cess_bal'].some(
+      (k) => rootCandidate[k] !== undefined && rootCandidate[k] !== null
+    )
+  );
+
+  const readItcHead = (balKey, rawKey) => {
+    if (hasExplicitItcBal) {
+      return Math.max(0, roundCurrency(Number(itcBalObj?.[balKey] ?? itcBalObj?.[rawKey] ?? 0) || 0));
+    }
+    if (hasRootItcBalKeys) {
+      return Math.max(0, roundCurrency(Number(rootCandidate?.[balKey] ?? 0) || 0));
+    }
+    return 0;
+  };
+
+  const openingCgstItc = readItcHead('cgst_bal', 'cgst');
+  const openingSgstItc = readItcHead('sgst_bal', 'sgst');
+  const openingIgstItc = readItcHead('igst_bal', 'igst');
+  const openingCessItc = readItcHead('cess_bal', 'cess');
   const totalOpeningItc = roundCurrency(
     openingCgstItc + openingSgstItc + openingIgstItc + openingCessItc
   );
 
-  const cgstCashBal = Number(cashBalObj?.cgst?.tx ?? (typeof cashBalObj?.cgst === 'number' ? cashBalObj.cgst : 0)) || 0;
-  const sgstCashBal = Number(cashBalObj?.sgst?.tx ?? (typeof cashBalObj?.sgst === 'number' ? cashBalObj.sgst : 0)) || 0;
-  const igstCashBal = Number(cashBalObj?.igst?.tx ?? (typeof cashBalObj?.igst === 'number' ? cashBalObj.igst : 0)) || 0;
-  const cessCashBal = Number(cashBalObj?.cess?.tx ?? (typeof cashBalObj?.cess === 'number' ? cashBalObj.cess : 0)) || 0;
+  const blockedCgstItc = Math.max(0, roundCurrency(Number(blkBalObj?.cgst_bal ?? blkBalObj?.cgst ?? 0) || 0));
+  const blockedSgstItc = Math.max(0, roundCurrency(Number(blkBalObj?.sgst_bal ?? blkBalObj?.sgst ?? 0) || 0));
+  const blockedIgstItc = Math.max(0, roundCurrency(Number(blkBalObj?.igst_bal ?? blkBalObj?.igst ?? 0) || 0));
+  const blockedCessItc = Math.max(0, roundCurrency(Number(blkBalObj?.cess_bal ?? blkBalObj?.cess ?? 0) || 0));
+  const totalBlockedItc = roundCurrency(
+    blockedCgstItc + blockedSgstItc + blockedIgstItc + blockedCessItc
+  );
 
-  const cgstIntrBal = Number(cashBalObj?.cgst?.intr ?? cashBalObj?.cgst?.int ?? 0) || 0;
-  const sgstIntrBal = Number(cashBalObj?.sgst?.intr ?? cashBalObj?.sgst?.int ?? 0) || 0;
-  const igstIntrBal = Number(cashBalObj?.igst?.intr ?? cashBalObj?.igst?.int ?? 0) || 0;
-  const cessIntrBal = Number(cashBalObj?.cess?.intr ?? cashBalObj?.cess?.int ?? 0) || 0;
-  const cgstFeeBal = Number(cashBalObj?.cgst?.fee ?? 0) || 0;
-  const sgstFeeBal = Number(cashBalObj?.sgst?.fee ?? 0) || 0;
+  const hasCashWrapper = Boolean(cashBalObj && typeof cashBalObj === 'object');
+  const hasCashMinorHeadObjects = Boolean(
+    !hasCashWrapper &&
+    rootCandidate &&
+    typeof rootCandidate === 'object' &&
+    ['igst', 'cgst', 'sgst', 'cess'].some(
+      (k) => rootCandidate[k] && typeof rootCandidate[k] === 'object'
+    )
+  );
+  const cashSource = hasCashWrapper
+    ? cashBalObj
+    : (!hasExplicitItcBal && !hasRootItcBalKeys && !blkBalObj) || hasCashMinorHeadObjects
+      ? rootCandidate
+      : null;
+
+  const cgstCashBal = Math.max(
+    0,
+    roundCurrency(Number(cashSource?.cgst?.tx ?? (typeof cashSource?.cgst === 'number' ? cashSource.cgst : 0)) || 0)
+  );
+  const sgstCashBal = Math.max(
+    0,
+    roundCurrency(Number(cashSource?.sgst?.tx ?? (typeof cashSource?.sgst === 'number' ? cashSource.sgst : 0)) || 0)
+  );
+  const igstCashBal = Math.max(
+    0,
+    roundCurrency(Number(cashSource?.igst?.tx ?? (typeof cashSource?.igst === 'number' ? cashSource.igst : 0)) || 0)
+  );
+  const cessCashBal = Math.max(
+    0,
+    roundCurrency(Number(cashSource?.cess?.tx ?? (typeof cashSource?.cess === 'number' ? cashSource.cess : 0)) || 0)
+  );
+
+  const cgstIntrBal = Math.max(0, roundCurrency(Number(cashSource?.cgst?.intr ?? cashSource?.cgst?.int ?? 0) || 0));
+  const sgstIntrBal = Math.max(0, roundCurrency(Number(cashSource?.sgst?.intr ?? cashSource?.sgst?.int ?? 0) || 0));
+  const igstIntrBal = Math.max(0, roundCurrency(Number(cashSource?.igst?.intr ?? cashSource?.igst?.int ?? 0) || 0));
+  const cessIntrBal = Math.max(0, roundCurrency(Number(cashSource?.cess?.intr ?? cashSource?.cess?.int ?? 0) || 0));
+  const cgstFeeBal = Math.max(0, roundCurrency(Number(cashSource?.cgst?.fee ?? 0) || 0));
+  const sgstFeeBal = Math.max(0, roundCurrency(Number(cashSource?.sgst?.fee ?? 0) || 0));
   const totalCashBal = roundCurrency(cgstCashBal + sgstCashBal + igstCashBal + cessCashBal);
+  const totalMinorIntrFeeBal = roundCurrency(
+    cgstIntrBal + sgstIntrBal + igstIntrBal + cessIntrBal + cgstFeeBal + sgstFeeBal
+  );
 
   return {
     openingCgstItc,
@@ -781,6 +845,11 @@ export function extractLedgerBalances(cashLedger) {
     openingIgstItc,
     openingCessItc,
     totalOpeningItc,
+    blockedCgstItc,
+    blockedSgstItc,
+    blockedIgstItc,
+    blockedCessItc,
+    totalBlockedItc,
     cgstCashBal,
     sgstCashBal,
     igstCashBal,
@@ -791,13 +860,110 @@ export function extractLedgerBalances(cashLedger) {
     cessIntrBal,
     cgstFeeBal,
     sgstFeeBal,
-    totalCashBal
+    totalCashBal,
+    totalMinorIntrFeeBal
+  };
+}
+
+/**
+ * Split a scalar fallback tax amount evenly to whole paise (CGST + SGST === amount).
+ */
+export function splitScalarToCgstSgst(amount) {
+  const safe = Math.max(0, roundCurrency(amount));
+  if (safe === 0) return { cgst: 0, sgst: 0 };
+  const cgst = Math.floor(Math.round(safe * 100) / 2) / 100;
+  const sgst = roundCurrency(safe - cgst);
+  return { cgst, sgst };
+}
+
+/**
+ * Extract portal Interest & Late Fee payable from `gstr3bData`
+ * (preferring post-3BGC `tx_pmt` / mapped `interestAndLateFee`, falling back to `intr_ltfee`).
+ */
+export function extractGstr3bInterestAndLateFeeFromReturn(gstr3bData) {
+  const zero = {
+    igst: { intr: 0 },
+    cgst: { intr: 0, fee: 0 },
+    sgst: { intr: 0, fee: 0 },
+    cess: { intr: 0 },
+    totalInterest: 0,
+    totalLateFee: 0,
+    total: 0
+  };
+  if (!gstr3bData || typeof gstr3bData !== 'object') return zero;
+
+  const preMapped = gstr3bData.interestAndLateFee;
+  if (preMapped && typeof preMapped === 'object') {
+    const igstIntr = Math.max(0, roundCurrency(preMapped.igst?.intr));
+    const cgstIntr = Math.max(0, roundCurrency(preMapped.cgst?.intr));
+    const cgstFee = Math.max(0, roundCurrency(preMapped.cgst?.fee));
+    const sgstIntr = Math.max(0, roundCurrency(preMapped.sgst?.intr));
+    const sgstFee = Math.max(0, roundCurrency(preMapped.sgst?.fee));
+    const cessIntr = Math.max(0, roundCurrency(preMapped.cess?.intr));
+    const totalInterest = roundCurrency(igstIntr + cgstIntr + sgstIntr + cessIntr);
+    const totalLateFee = roundCurrency(cgstFee + sgstFee);
+    return {
+      igst: { intr: igstIntr },
+      cgst: { intr: cgstIntr, fee: cgstFee },
+      sgst: { intr: sgstIntr, fee: sgstFee },
+      cess: { intr: cessIntr },
+      totalInterest,
+      totalLateFee,
+      total: roundCurrency(totalInterest + totalLateFee)
+    };
+  }
+
+  const netPayRows = Array.isArray(gstr3bData.tx_pmt)
+    ? gstr3bData.tx_pmt
+    : Array.isArray(gstr3bData.tx_pmt?.net_tax_pay)
+      ? gstr3bData.tx_pmt.net_tax_pay
+      : [];
+
+  let igstIntr = 0;
+  let cgstIntr = 0;
+  let sgstIntr = 0;
+  let cessIntr = 0;
+  let cgstFee = 0;
+  let sgstFee = 0;
+
+  for (const row of netPayRows) {
+    igstIntr = roundCurrency(igstIntr + Number(row?.igst?.intr || 0));
+    cgstIntr = roundCurrency(cgstIntr + Number(row?.cgst?.intr || 0));
+    sgstIntr = roundCurrency(sgstIntr + Number(row?.sgst?.intr || 0));
+    cessIntr = roundCurrency(cessIntr + Number(row?.cess?.intr || 0));
+    cgstFee = roundCurrency(cgstFee + Number(row?.cgst?.fee || 0));
+    sgstFee = roundCurrency(sgstFee + Number(row?.sgst?.fee || 0));
+  }
+
+  if (igstIntr + cgstIntr + sgstIntr + cessIntr + cgstFee + sgstFee === 0) {
+    const intrDet = gstr3bData.intr_ltfee?.intr_details || {};
+    const ltfeeDet = gstr3bData.intr_ltfee?.ltfee_details || {};
+    igstIntr = Math.max(0, roundCurrency(intrDet.iamt));
+    cgstIntr = Math.max(0, roundCurrency(intrDet.camt));
+    sgstIntr = Math.max(0, roundCurrency(intrDet.samt));
+    cessIntr = Math.max(0, roundCurrency(intrDet.csamt));
+    cgstFee = Math.max(0, roundCurrency(ltfeeDet.camt));
+    sgstFee = Math.max(0, roundCurrency(ltfeeDet.samt));
+  }
+
+  const totalInterest = roundCurrency(igstIntr + cgstIntr + sgstIntr + cessIntr);
+  const totalLateFee = roundCurrency(cgstFee + sgstFee);
+
+  return {
+    igst: { intr: igstIntr },
+    cgst: { intr: cgstIntr, fee: cgstFee },
+    sgst: { intr: sgstIntr, fee: sgstFee },
+    cess: { intr: cessIntr },
+    totalInterest,
+    totalLateFee,
+    total: roundCurrency(totalInterest + totalLateFee)
   };
 }
 
 /**
  * Compute full CGST Rule 88A ITC cross-utilization (including CGST/SGST surplus -> IGST),
- * Cess-only ITC utilization, Section 49(4) 100%-cash RCM liability, and Electronic Cash Ledger shortage preview,
+ * Cess-only ITC utilization, Section 49(4) 100%-cash RCM liability, Rule 86A blocked ITC deduction,
+ * and Electronic Cash Ledger minor-head shortage preview (Tax, Interest & Late Fee),
  * matching Backend `gstr3b.service.js`.
  */
 export function computeGstr3bOffsetPreview({
@@ -813,14 +979,27 @@ export function computeGstr3bOffsetPreview({
   cgstTable4Itc = 0,
   sgstTable4Itc = 0,
   cessTable4Itc = 0,
+  igstInterest = 0,
+  cgstInterest = 0,
+  sgstInterest = 0,
+  cessInterest = 0,
+  cgstLateFee = 0,
+  sgstLateFee = 0,
+  interestAndLateFee = null,
   cashLedger = null
 }) {
   const balances = extractLedgerBalances(cashLedger);
 
-  const cgstItcBal = roundCurrency(balances.openingCgstItc + Number(cgstTable4Itc || 0));
-  const sgstItcBal = roundCurrency(balances.openingSgstItc + Number(sgstTable4Itc || 0));
-  const igstItcBal = roundCurrency(balances.openingIgstItc + Number(igstTable4Itc || 0));
-  const cessItcBal = roundCurrency(balances.openingCessItc + Number(cessTable4Itc || 0));
+  const rawCgstItcBal = roundCurrency(balances.openingCgstItc + Math.max(0, Number(cgstTable4Itc || 0)));
+  const rawSgstItcBal = roundCurrency(balances.openingSgstItc + Math.max(0, Number(sgstTable4Itc || 0)));
+  const rawIgstItcBal = roundCurrency(balances.openingIgstItc + Math.max(0, Number(igstTable4Itc || 0)));
+  const rawCessItcBal = roundCurrency(balances.openingCessItc + Math.max(0, Number(cessTable4Itc || 0)));
+
+  // Rule 86A blocked ITC is deducted from usable credit pool before Rule 88A offset
+  const cgstItcBal = Math.max(0, roundCurrency(rawCgstItcBal - balances.blockedCgstItc));
+  const sgstItcBal = Math.max(0, roundCurrency(rawSgstItcBal - balances.blockedSgstItc));
+  const igstItcBal = Math.max(0, roundCurrency(rawIgstItcBal - balances.blockedIgstItc));
+  const cessItcBal = Math.max(0, roundCurrency(rawCessItcBal - balances.blockedCessItc));
   const totalItcBal = roundCurrency(cgstItcBal + sgstItcBal + igstItcBal + cessItcBal);
 
   let balLiabIgst = Math.max(0, Number(igstLiability || 0));
@@ -908,17 +1087,34 @@ export function computeGstr3bOffsetPreview({
     }
   }
 
-  // Step 5: RCM (Table 3.1(d)) must be paid 100% in Cash under Section 49(4) — ITC cannot offset RCM
+  // Step 5: RCM (Table 3.1(d)) and Interest / Late Fee are 100% payable in Cash (CGST s.49)
   const rcmCgst = Math.max(0, roundCurrency(rcmCgstLiability));
   const rcmSgst = Math.max(0, roundCurrency(rcmSgstLiability));
   const rcmIgst = Math.max(0, roundCurrency(rcmIgstLiability));
   const rcmCess = Math.max(0, roundCurrency(rcmCessLiability));
   const totalRcmLiability = roundCurrency(rcmCgst + rcmSgst + rcmIgst + rcmCess);
 
-  const totalCgstLiability = roundCurrency(Math.max(0, Number(cgstLiability || 0)) + rcmCgst);
-  const totalSgstLiability = roundCurrency(Math.max(0, Number(sgstLiability || 0)) + rcmSgst);
-  const totalIgstLiability = roundCurrency(Math.max(0, Number(igstLiability || 0)) + rcmIgst);
-  const totalCessLiability = roundCurrency(Math.max(0, Number(cessLiability || 0)) + rcmCess);
+  const igstIntrNeeded = Math.max(0, roundCurrency(interestAndLateFee?.igst?.intr ?? igstInterest));
+  const cgstIntrNeeded = Math.max(0, roundCurrency(interestAndLateFee?.cgst?.intr ?? cgstInterest));
+  const sgstIntrNeeded = Math.max(0, roundCurrency(interestAndLateFee?.sgst?.intr ?? sgstInterest));
+  const cessIntrNeeded = Math.max(0, roundCurrency(interestAndLateFee?.cess?.intr ?? cessInterest));
+  const cgstFeeNeeded = Math.max(0, roundCurrency(interestAndLateFee?.cgst?.fee ?? cgstLateFee));
+  const sgstFeeNeeded = Math.max(0, roundCurrency(interestAndLateFee?.sgst?.fee ?? sgstLateFee));
+
+  const totalInterestPayable = roundCurrency(
+    igstIntrNeeded + cgstIntrNeeded + sgstIntrNeeded + cessIntrNeeded
+  );
+  const totalLateFeePayable = roundCurrency(cgstFeeNeeded + sgstFeeNeeded);
+
+  const totalCgstTaxLiability = roundCurrency(Math.max(0, Number(cgstLiability || 0)) + rcmCgst);
+  const totalSgstTaxLiability = roundCurrency(Math.max(0, Number(sgstLiability || 0)) + rcmSgst);
+  const totalIgstTaxLiability = roundCurrency(Math.max(0, Number(igstLiability || 0)) + rcmIgst);
+  const totalCessTaxLiability = roundCurrency(Math.max(0, Number(cessLiability || 0)) + rcmCess);
+
+  const totalCgstLiability = roundCurrency(totalCgstTaxLiability + cgstIntrNeeded + cgstFeeNeeded);
+  const totalSgstLiability = roundCurrency(totalSgstTaxLiability + sgstIntrNeeded + sgstFeeNeeded);
+  const totalIgstLiability = roundCurrency(totalIgstTaxLiability + igstIntrNeeded);
+  const totalCessLiability = roundCurrency(totalCessTaxLiability + cessIntrNeeded);
   const totalLiability = roundCurrency(
     totalCgstLiability + totalSgstLiability + totalIgstLiability + totalCessLiability
   );
@@ -929,16 +1125,55 @@ export function computeGstr3bOffsetPreview({
   const cessPaidViaItc = roundCurrency(cessUsedForCess);
   const totalPaidViaItc = roundCurrency(cgstPaidViaItc + sgstPaidViaItc + igstPaidViaItc + cessPaidViaItc);
 
-  const netCgstNeeded = roundCurrency(balLiabCgst + rcmCgst);
-  const netSgstNeeded = roundCurrency(balLiabSgst + rcmSgst);
-  const netIgstNeeded = roundCurrency(balLiabIgst + rcmIgst);
-  const netCessNeeded = roundCurrency(balLiabCess + rcmCess);
-  const totalNetCashNeeded = roundCurrency(netCgstNeeded + netSgstNeeded + netIgstNeeded + netCessNeeded);
+  const netCgstTaxNeeded = roundCurrency(balLiabCgst + rcmCgst);
+  const netSgstTaxNeeded = roundCurrency(balLiabSgst + rcmSgst);
+  const netIgstTaxNeeded = roundCurrency(balLiabIgst + rcmIgst);
+  const netCessTaxNeeded = roundCurrency(balLiabCess + rcmCess);
+  const totalTaxCashNeeded = roundCurrency(
+    netCgstTaxNeeded + netSgstTaxNeeded + netIgstTaxNeeded + netCessTaxNeeded
+  );
 
-  const cgstShortage = roundCurrency(Math.max(0, netCgstNeeded - balances.cgstCashBal));
-  const sgstShortage = roundCurrency(Math.max(0, netSgstNeeded - balances.sgstCashBal));
-  const igstShortage = roundCurrency(Math.max(0, netIgstNeeded - balances.igstCashBal));
-  const cessShortage = roundCurrency(Math.max(0, netCessNeeded - balances.cessCashBal));
+  const netCgstNeeded = roundCurrency(netCgstTaxNeeded + cgstIntrNeeded + cgstFeeNeeded);
+  const netSgstNeeded = roundCurrency(netSgstTaxNeeded + sgstIntrNeeded + sgstFeeNeeded);
+  const netIgstNeeded = roundCurrency(netIgstTaxNeeded + igstIntrNeeded);
+  const netCessNeeded = roundCurrency(netCessTaxNeeded + cessIntrNeeded);
+  const totalNetCashNeeded = roundCurrency(
+    netCgstNeeded + netSgstNeeded + netIgstNeeded + netCessNeeded
+  );
+
+  // Minor-head shortfall calculation (Tax cash cannot auto-adjust Interest or Late Fee)
+  const shortfallHeads = {
+    igst: {
+      tx: roundCurrency(Math.max(0, netIgstTaxNeeded - balances.igstCashBal)),
+      intr: roundCurrency(Math.max(0, igstIntrNeeded - balances.igstIntrBal))
+    },
+    cgst: {
+      tx: roundCurrency(Math.max(0, netCgstTaxNeeded - balances.cgstCashBal)),
+      intr: roundCurrency(Math.max(0, cgstIntrNeeded - balances.cgstIntrBal)),
+      fee: roundCurrency(Math.max(0, cgstFeeNeeded - balances.cgstFeeBal))
+    },
+    sgst: {
+      tx: roundCurrency(Math.max(0, netSgstTaxNeeded - balances.sgstCashBal)),
+      intr: roundCurrency(Math.max(0, sgstIntrNeeded - balances.sgstIntrBal)),
+      fee: roundCurrency(Math.max(0, sgstFeeNeeded - balances.sgstFeeBal))
+    },
+    cess: {
+      tx: roundCurrency(Math.max(0, netCessTaxNeeded - balances.cessCashBal)),
+      intr: roundCurrency(Math.max(0, cessIntrNeeded - balances.cessIntrBal))
+    }
+  };
+
+  const requiredMinorHeads = {
+    igst: { tx: netIgstTaxNeeded, intr: igstIntrNeeded },
+    cgst: { tx: netCgstTaxNeeded, intr: cgstIntrNeeded, fee: cgstFeeNeeded },
+    sgst: { tx: netSgstTaxNeeded, intr: sgstIntrNeeded, fee: sgstFeeNeeded },
+    cess: { tx: netCessTaxNeeded, intr: cessIntrNeeded }
+  };
+
+  const cgstShortage = roundCurrency(shortfallHeads.cgst.tx + shortfallHeads.cgst.intr + shortfallHeads.cgst.fee);
+  const sgstShortage = roundCurrency(shortfallHeads.sgst.tx + shortfallHeads.sgst.intr + shortfallHeads.sgst.fee);
+  const igstShortage = roundCurrency(shortfallHeads.igst.tx + shortfallHeads.igst.intr);
+  const cessShortage = roundCurrency(shortfallHeads.cess.tx + shortfallHeads.cess.intr);
   const totalShortage = roundCurrency(cgstShortage + sgstShortage + igstShortage + cessShortage);
 
   const surplusCgst = roundCurrency(remItcCgst);
@@ -955,6 +1190,14 @@ export function computeGstr3bOffsetPreview({
     cessItcBal,
     totalItcBal,
     totalRcmLiability,
+    totalInterestPayable,
+    totalLateFeePayable,
+    igstIntrNeeded,
+    cgstIntrNeeded,
+    sgstIntrNeeded,
+    cessIntrNeeded,
+    cgstFeeNeeded,
+    sgstFeeNeeded,
     totalCgstLiability,
     totalSgstLiability,
     totalIgstLiability,
@@ -970,6 +1213,11 @@ export function computeGstr3bOffsetPreview({
     igstPaidViaItc,
     cessPaidViaItc,
     totalPaidViaItc,
+    netCgstTaxNeeded,
+    netSgstTaxNeeded,
+    netIgstTaxNeeded,
+    netCessTaxNeeded,
+    totalTaxCashNeeded,
     netCgstNeeded,
     netSgstNeeded,
     netIgstNeeded,
@@ -980,10 +1228,96 @@ export function computeGstr3bOffsetPreview({
     igstShortage,
     cessShortage,
     totalShortage,
+    shortfallHeads,
+    requiredMinorHeads,
     surplusCgst,
     surplusSgst,
     surplusIgst,
     surplusCess,
     totalSurplusItc
+  };
+}
+
+/**
+ * Shared GSTR-3B table breakdown + Rule 88A/86A/minor-head cash preview builder
+ * used consistently across Gstr3bView, PreFilingReviewModal, and GstReturnHubPage.
+ */
+export function computeGstr3bHubPreview({
+  gstr3bData = null,
+  g3bOutwardRows = [],
+  g3bRcmRows = [],
+  g3bItcRows = [],
+  outwardLiability = 0,
+  rcmLiability = 0,
+  g3bItcAvailable = 0,
+  outwardTaxableTurnover = 0,
+  cashLedger = null
+}) {
+  const outwardHeads = Array.isArray(g3bOutwardRows) && g3bOutwardRows.length > 0
+    ? sumGstr3bTaxHeads(g3bOutwardRows)
+    : (() => {
+      const split = splitScalarToCgstSgst(outwardLiability);
+      return {
+        igst: 0,
+        cgst: split.cgst,
+        sgst: split.sgst,
+        cess: 0,
+        taxable: roundCurrency(outwardTaxableTurnover || 0),
+        totalTax: roundCurrency(outwardLiability || 0)
+      };
+    })();
+
+  const rcmHeads = Array.isArray(g3bRcmRows) && g3bRcmRows.length > 0
+    ? sumGstr3bTaxHeads(g3bRcmRows)
+    : (() => {
+      const split = splitScalarToCgstSgst(rcmLiability);
+      return {
+        igst: 0,
+        cgst: split.cgst,
+        sgst: split.sgst,
+        cess: 0,
+        taxable: 0,
+        totalTax: roundCurrency(rcmLiability || 0)
+      };
+    })();
+
+  const itcHeads = Array.isArray(g3bItcRows) && g3bItcRows.length > 0
+    ? sumGstr3bTaxHeads(g3bItcRows)
+    : (() => {
+      const split = splitScalarToCgstSgst(g3bItcAvailable);
+      return {
+        igst: 0,
+        cgst: split.cgst,
+        sgst: split.sgst,
+        cess: 0,
+        taxable: 0,
+        totalTax: roundCurrency(g3bItcAvailable || 0)
+      };
+    })();
+
+  const interestAndLateFee = extractGstr3bInterestAndLateFeeFromReturn(gstr3bData);
+  const offset = computeGstr3bOffsetPreview({
+    igstLiability: outwardHeads.igst,
+    cgstLiability: outwardHeads.cgst,
+    sgstLiability: outwardHeads.sgst,
+    cessLiability: outwardHeads.cess,
+    rcmIgstLiability: rcmHeads.igst,
+    rcmCgstLiability: rcmHeads.cgst,
+    rcmSgstLiability: rcmHeads.sgst,
+    rcmCessLiability: rcmHeads.cess,
+    igstTable4Itc: itcHeads.igst,
+    cgstTable4Itc: itcHeads.cgst,
+    sgstTable4Itc: itcHeads.sgst,
+    cessTable4Itc: itcHeads.cess,
+    interestAndLateFee,
+    cashLedger
+  });
+
+  return {
+    outwardHeads,
+    rcmHeads,
+    itcHeads,
+    interestAndLateFee,
+    ...offset
   };
 }

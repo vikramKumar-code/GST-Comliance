@@ -149,7 +149,7 @@ exports.createInvoice = async (req, res, next) => {
     const {
       invoiceNumber: customNumber, invoiceDate, dueDate, customerId,
       customerName, customerGstin, placeOfSupply, billingAddress,
-      lineItems = [], status = 'Draft', notes, terms,
+      lineItems = [], status = 'Sent', notes, terms,
       isReverseCharge, isExport, exportType,
       isEcommerce, ecomReportingTable, ecomOperatorGstin, ecomSupplierGstin
     } = req.body;
@@ -206,7 +206,7 @@ exports.createInvoice = async (req, res, next) => {
       totalIgst: calculation.totalIgst,
       totalTax: calculation.totalTax,
       grandTotal: calculation.grandTotal,
-      status: status || 'Draft',
+      status: status || 'Sent',
       notes: notes !== undefined ? String(notes).trim() : 'Thanks for your business.',
       terms: terms !== undefined ? String(terms).trim() : 'Payment due upon receipt.',
       isReverseCharge: Boolean(isReverseCharge),

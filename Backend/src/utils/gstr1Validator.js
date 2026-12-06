@@ -2520,7 +2520,7 @@ function flattenCdnurLike(list) {
  * - Removes empty strings
  * - Removes empty arrays/objects by default
  * - Normalizes doc_issue 'canc' → 'cancel'
- * - Normalizes hsn_b2b / hsn_b2c → 'data' array and deletes legacy keys
+ * - Preserves bifurcated hsn_b2b / hsn_b2c (and legacy data) arrays
  * - Normalizes user_desc → desc and deletes user_desc
  * - Flattens grouped cdnur / cdnura into flat note arrays
  * - Normalizes flag strings to uppercase

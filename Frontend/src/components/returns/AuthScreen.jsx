@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   RefreshCw,
+  ArrowLeft,
   ArrowRight,
   Clock,
   Info,
@@ -156,7 +157,11 @@ export function AuthScreen({
   setAuthErrorMsg,
   authSuccessMsg,
   setAuthSuccessMsg,
-  onVerifySuccess
+  onVerifySuccess,
+  contextNotice = null,
+  submitVerifyLabel = 'Verify OTP →',
+  onCancelRedirect = null,
+  cancelRedirectLabel = 'Back'
 }) {
   const [errorMeta, setErrorMeta] = useState(null);
   const [resendSeconds, setResendSeconds] = useState(0);
@@ -568,6 +573,20 @@ export function AuthScreen({
   return (
     <div className="min-h-[75vh] flex items-center justify-center p-4">
       <div className="w-full max-w-lg bg-surface rounded-2xl border border-surface-border shadow-card p-8 sm:p-10 space-y-6">
+        {typeof onCancelRedirect === 'function' && (
+          <div>
+            <button
+              type="button"
+              onClick={onCancelRedirect}
+              disabled={authLoading}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer disabled:opacity-50"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{cancelRedirectLabel || 'Back'}</span>
+            </button>
+          </div>
+        )}
+
         {/* Header */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-brand-50 border border-brand-200 text-brand-600 shadow-xs mb-1">
@@ -583,6 +602,13 @@ export function AuthScreen({
             live return preparation &amp; filing.
           </p>
         </div>
+
+        {contextNotice && (
+          <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs flex items-start gap-2.5">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
+            <span className="leading-relaxed">{contextNotice}</span>
+          </div>
+        )}
 
         {/* Error banner */}
         {authErrorMsg && (
@@ -789,7 +815,7 @@ export function AuthScreen({
                   disabled={!canSubmitOtpVerify}
                   className="shrink-0"
                 >
-                  {authLoading ? 'Verifying...' : 'Verify OTP →'}
+                  {authLoading ? 'Verifying...' : submitVerifyLabel}
                 </Button>
               </div>
 

@@ -7,21 +7,27 @@ const connectDB = async () => {
     const conn = await mongoose.connect(MONGO_URI);
     logger.info(`MongoDB connected: ${conn.connection.host}`);
 
-    // Ensure models are registered and partialFilterExpression indexes synced
-    try {
-      const Workspace = require('../models/Workspace');
-      const User = require('../models/User');
-      await Promise.all([
-        Workspace.syncIndexes().catch(() => {}),
-        User.syncIndexes().catch(() => {})
-      ]);
-    } catch {
-      // Non-fatal index sync
+    // Keep the nullable ARN index aligned with the Filing schema.
+    const modelsWithManagedIndexes = [
+      require('../models/Workspace'),
+      require('../models/User'),
+      require('../models/Filing')
+    ];
+
+    for (const Model of modelsWithManagedIndexes) {
+      try {
+        await Model.syncIndexes();
+      } catch (error) {
+        logger.error(`Failed to synchronize ${Model.modelName} indexes; continuing startup`, {
+          name: error.name,
+          code: error.code
+        });
+      }
     }
 
     return conn;
   } catch (error) {
-    logger.error('MongoDB connection failed', { name: error.name, code: error.code });
+    logger.error('MongoDB startup failed', { name: error.name, code: error.code });
     throw error;
   }
 };

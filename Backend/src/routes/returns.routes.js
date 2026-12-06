@@ -8,7 +8,7 @@ const rateLimit = require('express-rate-limit');
 const returnsController = require('../controllers/returns.controller');
 const auth = require('../middleware/auth');
 const workspaceRole = require('../middleware/workspaceRole');
-const { validate, periodQuerySchema } = require('../middleware/validate');
+const { validate, periodQuerySchema, offsetGstr3bBodySchema } = require('../middleware/validate');
 const MongoRateLimitStore = require('../services/mongoRateLimitStore');
 const ApiError = require('../utils/apiError');
 const logger = require('../utils/logger');
@@ -663,6 +663,31 @@ router.get(
 );
 
 /**
+ * POST /api/returns/gstr2b/generate
+ * Trigger on-demand GSTR-2B generation (GEN2B) on GST portal
+ */
+router.post(
+    '/gstr2b/generate',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    requirePeriod(true),
+    restrictBodyKeys(['period']),
+    returnsController.generateGstr2b
+);
+
+/**
+ * GET /api/returns/gstr2b/status
+ * Check on-demand GSTR-2B generation status (GENSTS2B)
+ */
+router.get(
+    '/gstr2b/status',
+    auth,
+    workspaceRole(...READ_ROLES),
+    requirePeriod(true),
+    returnsController.getGstr2bStatus
+);
+
+/**
  * GET /api/returns/gstr3b
  * Fetch GSTR-3B return data
  */
@@ -816,6 +841,16 @@ router.post(
         'idempotencyKey'
     ]),
     requirePeriod(true),
+    (req, _res, next) => {
+        if (!req.body || typeof req.body !== 'object') {
+            req.body = {};
+        }
+        if (!req.body.period && req.period) {
+            req.body.period = req.period;
+        }
+        next();
+    },
+    validate(offsetGstr3bBodySchema),
     returnsController.offsetGstr3b
 );
 
@@ -957,6 +992,78 @@ router.get(
     workspaceRole(...READ_ROLES),
     validate(periodQuerySchema, 'query'),
     returnsController.getGstr3bClosingBalance
+);
+
+/* -------------------------------------------------------------------------- */
+/* GSTR-2X (TDS & TCS Credit Received)                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * GET /api/returns/gstr2x
+ * Fetch TDS & TCS credit received details (TDSTCS) on demand.
+ */
+router.get(
+    '/gstr2x',
+    auth,
+    workspaceRole(...READ_ROLES),
+    requirePeriod(true),
+    returnsController.getGstr2x
+);
+
+/**
+ * PUT/POST /api/returns/gstr2x/save
+ * Save Accept/Reject TDS/TCS decisions on GST Portal (RETSAVE).
+ */
+router.put(
+    '/gstr2x/save',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    attachIdempotencyKey,
+    restrictBodyKeys(['period', 'fp', 'tds', 'tdsa', 'tcs', 'tcsa', 'username', 'idempotencyKey']),
+    requirePeriod(true),
+    returnsController.saveGstr2x
+);
+
+router.post(
+    '/gstr2x/save',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    saveTimeout,
+    saveLimiter,
+    attachIdempotencyKey,
+    restrictBodyKeys(['period', 'fp', 'tds', 'tdsa', 'tcs', 'tcsa', 'username', 'idempotencyKey']),
+    requirePeriod(true),
+    returnsController.saveGstr2x
+);
+
+/**
+ * POST /api/returns/gstr2x/file-evc
+ * File GSTR-2X return with EVC verification (RETFILE) to credit Cash Ledger.
+ */
+router.post(
+    '/gstr2x/file-evc',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    evcLimiter,
+    attachIdempotencyKey,
+    restrictBodyKeys([
+        'period',
+        'otp',
+        'pan',
+        'alreadyPrepared',
+        'tds',
+        'tdsa',
+        'tcs',
+        'tcsa',
+        'summaryData',
+        'username',
+        'idempotencyKey'
+    ]),
+    validateFilingBody,
+    returnsController.fileGstr2xWithEvc
 );
 
 /**

@@ -1,7 +1,9 @@
-import { ArrowDownLeft, RefreshCw, Scale, CheckCircle2, Lock, FileText } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDownLeft, RefreshCw, Scale, CheckCircle2, Lock, FileText, Sparkles, Clock } from 'lucide-react';
 import Button from '../ui/Button';
 import MetricCard from '../ui/MetricCard';
 import { formatCurrency, formatPeriod } from '../../utils/format';
+import { generateGstr2bOnDemand, getGstr2bGenStatus } from '../../api/returns.api';
 
 /**
  * GSTR-2B ITC statement view
@@ -28,6 +30,14 @@ export function Gstr2bView({
   gstr2bListedItc = 0,
   onFetchGstr2b
 }) {
+  const [genLoading, setGenLoading] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [genState, setGenState] = useState({ period: '', refId: '', status: null, error: '' });
+
+  const genRefId = genState.period === period ? genState.refId : '';
+  const genStatus = genState.period === period ? genState.status : null;
+  const genError = genState.period === period ? genState.error : '';
+
   const itcDisplayAmount = gstr2bListedItc || g2bTotalTax || 0;
 
   const handleRefresh = () => {
@@ -35,6 +45,43 @@ export function Gstr2bView({
       fetchGstr2bData(period);
     } else if (onFetchGstr2b) {
       onFetchGstr2b();
+    }
+  };
+
+  const handleGenerateOnDemand = async () => {
+    setGenLoading(true);
+    setGenState({ period, refId: '', status: null, error: '' });
+    try {
+      const res = await generateGstr2bOnDemand(period);
+      const refId = res?.reference_id || res?.int_tran_id || res?.ref_id || '';
+      setGenState({ period, refId, status: null, error: '' });
+    } catch (err) {
+      setGenState({
+        period,
+        refId: '',
+        status: null,
+        error: err?.message || 'Failed to request on-demand GSTR-2B generation.'
+      });
+    } finally {
+      setGenLoading(false);
+    }
+  };
+
+  const handleCheckGenStatus = async () => {
+    if (!genRefId) return;
+    setStatusLoading(true);
+    setGenState((prev) => ({ ...prev, period, error: '' }));
+    try {
+      const res = await getGstr2bGenStatus(period, genRefId);
+      setGenState({ period, refId: genRefId, status: res, error: '' });
+    } catch (err) {
+      setGenState((prev) => ({
+        ...prev,
+        period,
+        error: err?.message || 'Failed to check GSTR-2B generation status.'
+      }));
+    } finally {
+      setStatusLoading(false);
     }
   };
 
@@ -57,6 +104,17 @@ export function Gstr2bView({
           <Button
             variant="outline"
             size="sm"
+            onClick={handleGenerateOnDemand}
+            disabled={otherReturnsLoading || genLoading}
+            className="shrink-0 bg-white hover:bg-slate-50 border-indigo-300 text-indigo-700"
+            title="Request portal to generate GSTR-2B on demand (only click when needed)"
+          >
+            <Sparkles className={`w-3.5 h-3.5 mr-1.5 ${genLoading ? 'animate-spin' : ''}`} />
+            <span>{genLoading ? 'Generating 2B...' : 'Generate 2B On Demand'}</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={handleRefresh}
             disabled={otherReturnsLoading}
             className="shrink-0 bg-white hover:bg-slate-50 border-blue-300 text-blue-700"
@@ -75,6 +133,48 @@ export function Gstr2bView({
           </Button>
         </div>
       </div>
+
+      {/* On-demand GSTR-2B status/reference banner */}
+      {(genRefId || genError) && (
+        <div
+          className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+            genError
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : genStatus?.status_cd === 'P'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div>
+            {genError ? (
+              <span>⚠️ {genError}</span>
+            ) : (
+              <div>
+                <div className="font-semibold">
+                  On-Demand GSTR-2B Generation Requested (Ref: <span className="font-mono">{genRefId}</span>)
+                </div>
+                <div className="opacity-85 mt-0.5">
+                  {genStatus
+                    ? `Portal Status: ${genStatus.status_cd}${genStatus.status_cd === 'P' ? ' (Processed — you can now click Fetch 2B from Portal)' : ''}${genStatus.err_msg ? ` — ${genStatus.err_msg}` : ''}`
+                    : 'Click "Check Status" after a few seconds to confirm generation before fetching 2B.'}
+                </div>
+              </div>
+            )}
+          </div>
+          {genRefId && !genError && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCheckGenStatus}
+              disabled={statusLoading}
+              className="shrink-0 bg-white border-amber-300 text-amber-900 hover:bg-amber-100"
+            >
+              <Clock className={`w-3.5 h-3.5 mr-1.5 ${statusLoading ? 'animate-spin' : ''}`} />
+              <span>{statusLoading ? 'Checking...' : 'Check Generation Status'}</span>
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* On-demand Fetch Prompt (before user clicks Fetch) */}
       {!gstr2bData ? (

@@ -224,6 +224,7 @@ function normalizeErrorLog(value, status) {
     errorCode: normalizeOptionalString(source.errorCode),
     errorMessage: normalizeOptionalString(source.errorMessage),
     errorCd: normalizeOptionalString(source.errorCd),
+    errorReport: source.errorReport ?? null,
     failedAt: source.failedAt ? new Date(source.failedAt) : null
   };
 
@@ -565,7 +566,7 @@ const filingSchema = new mongoose.Schema(
       type: String,
       required: true,
       maxlength: 10,
-      enum: ['GSTR1', 'GSTR2B', 'GSTR3B'],
+      enum: ['GSTR1', 'GSTR2B', 'GSTR3B', 'GSTR2X'],
       set: normalizeUpperString
     },
 
@@ -716,6 +717,10 @@ const filingSchema = new mongoose.Schema(
         default: null,
         maxlength: MAX_LEN.errorCd,
         set: normalizeOptionalString
+      },
+      errorReport: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
       },
       failedAt: {
         type: Date,

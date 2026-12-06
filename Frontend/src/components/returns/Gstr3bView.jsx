@@ -19,7 +19,7 @@ import {
 import Button from '../ui/Button';
 import MetricCard from '../ui/MetricCard';
 import { formatCurrency, formatPeriod } from '../../utils/format';
-import { computeGstr3bOffsetPreview, sumGstr3bTaxHeads } from '../../utils/returnHelpers';
+import { computeGstr3bHubPreview } from '../../utils/returnHelpers';
 import { getCashLedgerBalance, saveGstr3b } from '../../api/returns.api';
 import ChallanModal from './ChallanModal';
 import OpeningBalanceModal from './OpeningBalanceModal';
@@ -139,36 +139,10 @@ export function Gstr3bView({
     };
   }, [period, gstin, fetchCashLedger]);
 
-  // Outward (3.1 a/b), RCM (3.1 d), and Table 4 ITC tax heads
-  const outwardHeads = useMemo(() => {
-    if (Array.isArray(g3bOutwardRows) && g3bOutwardRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bOutwardRows);
-    }
-    const fallback = outwardLiability != null && outwardLiability > 0 ? Math.round(outwardLiability / 2) : 0;
-    return { igst: 0, cgst: fallback, sgst: fallback, cess: 0, totalTax: fallback * 2 };
-  }, [g3bOutwardRows, outwardLiability]);
-
-  const rcmHeads = useMemo(() => {
-    if (Array.isArray(g3bRcmRows) && g3bRcmRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bRcmRows);
-    }
-    const fallback = rcmLiability != null && rcmLiability > 0 ? Math.round(rcmLiability / 2) : 0;
-    return { igst: 0, cgst: fallback, sgst: fallback, cess: 0, totalTax: fallback * 2 };
-  }, [g3bRcmRows, rcmLiability]);
-
-  const itcHeads = useMemo(() => {
-    if (Array.isArray(g3bItcRows) && g3bItcRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bItcRows);
-    }
-    const fallback = g3bItcAvailable != null && g3bItcAvailable > 0 ? Math.round(g3bItcAvailable / 2) : 0;
-    return { igst: 0, cgst: fallback, sgst: fallback, cess: 0, totalTax: fallback * 2 };
-  }, [g3bItcRows, g3bItcAvailable]);
-
-  const totalTable4Itc = itcHeads.totalTax;
-
-  // Unified PMT-02/PMT-05 balance extraction + Rule 88A + Section 49(4) RCM (100% cash) + Cess
+  // Unified PMT-02/PMT-05 balance extraction + Rule 88A + Rule 86A + Section 49(4) RCM + Interest/Late Fee
   const {
     totalOpeningItc,
+    totalBlockedItc,
     cgstItcBal,
     sgstItcBal,
     igstItcBal,
@@ -178,8 +152,22 @@ export function Gstr3bView({
     sgstCashBal,
     igstCashBal,
     cessCashBal,
+    cgstIntrBal,
+    sgstIntrBal,
+    igstIntrBal,
+    cessIntrBal,
+    cgstFeeBal,
+    sgstFeeBal,
     totalCashBal,
     totalRcmLiability,
+    totalInterestPayable,
+    totalLateFeePayable,
+    igstIntrNeeded,
+    cgstIntrNeeded,
+    sgstIntrNeeded,
+    cessIntrNeeded,
+    cgstFeeNeeded,
+    sgstFeeNeeded,
     totalCgstLiability: cgstLiability,
     totalSgstLiability: sgstLiability,
     totalIgstLiability: igstLiability,
@@ -200,26 +188,30 @@ export function Gstr3bView({
     igstShortage,
     cessShortage,
     totalShortage,
+    shortfallHeads,
+    requiredMinorHeads,
     surplusCgst,
     surplusSgst,
     surplusIgst,
     surplusCess,
-    totalSurplusItc
-  } = computeGstr3bOffsetPreview({
-    igstLiability: outwardHeads.igst,
-    cgstLiability: outwardHeads.cgst,
-    sgstLiability: outwardHeads.sgst,
-    cessLiability: outwardHeads.cess,
-    rcmIgstLiability: rcmHeads.igst,
-    rcmCgstLiability: rcmHeads.cgst,
-    rcmSgstLiability: rcmHeads.sgst,
-    rcmCessLiability: rcmHeads.cess,
-    igstTable4Itc: itcHeads.igst,
-    cgstTable4Itc: itcHeads.cgst,
-    sgstTable4Itc: itcHeads.sgst,
-    cessTable4Itc: itcHeads.cess,
-    cashLedger
-  });
+    totalSurplusItc,
+    itcHeads
+  } = useMemo(
+    () =>
+      computeGstr3bHubPreview({
+        gstr3bData,
+        g3bOutwardRows,
+        g3bRcmRows,
+        g3bItcRows,
+        outwardLiability,
+        rcmLiability,
+        g3bItcAvailable,
+        cashLedger
+      }),
+    [gstr3bData, g3bOutwardRows, g3bRcmRows, g3bItcRows, outwardLiability, rcmLiability, g3bItcAvailable, cashLedger]
+  );
+
+  const totalTable4Itc = itcHeads.totalTax;
 
   const isSufficient = cashLedger != null && totalShortage === 0;
   const hasNonNil3bActivity =
@@ -586,8 +578,26 @@ export function Gstr3bView({
                 <td className="py-2.5 px-3.5 font-medium text-slate-800">Central Tax (CGST)</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(cgstLiability)}</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-emerald-700">{formatCurrency(cgstPaidViaItc)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(netCgstNeeded)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">{formatCurrency(cgstCashBal)}</td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">
+                  {formatCurrency(netCgstNeeded)}
+                  {(cgstIntrNeeded > 0 || cgstFeeNeeded > 0) && (
+                    <div className="text-[10px] text-amber-700 font-normal">
+                      {cgstIntrNeeded > 0 ? `Intr: ${formatCurrency(cgstIntrNeeded)}` : ''}
+                      {cgstIntrNeeded > 0 && cgstFeeNeeded > 0 ? ' • ' : ''}
+                      {cgstFeeNeeded > 0 ? `Fee: ${formatCurrency(cgstFeeNeeded)}` : ''}
+                    </div>
+                  )}
+                </td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">
+                  {formatCurrency(cgstCashBal)}
+                  {(cgstIntrNeeded > 0 || cgstFeeNeeded > 0) && (
+                    <div className="text-[10px] text-slate-500 font-normal">
+                      {cgstIntrNeeded > 0 ? `Intr: ${formatCurrency(cgstIntrBal)}` : ''}
+                      {cgstIntrNeeded > 0 && cgstFeeNeeded > 0 ? ' • ' : ''}
+                      {cgstFeeNeeded > 0 ? `Fee: ${formatCurrency(cgstFeeBal)}` : ''}
+                    </div>
+                  )}
+                </td>
                 <td className="py-2.5 px-3.5 text-center">
                   {cgstShortage > 0 ? (
                     <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
@@ -606,8 +616,26 @@ export function Gstr3bView({
                 <td className="py-2.5 px-3.5 font-medium text-slate-800">State Tax (SGST)</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(sgstLiability)}</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-emerald-700">{formatCurrency(sgstPaidViaItc)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(netSgstNeeded)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">{formatCurrency(sgstCashBal)}</td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">
+                  {formatCurrency(netSgstNeeded)}
+                  {(sgstIntrNeeded > 0 || sgstFeeNeeded > 0) && (
+                    <div className="text-[10px] text-amber-700 font-normal">
+                      {sgstIntrNeeded > 0 ? `Intr: ${formatCurrency(sgstIntrNeeded)}` : ''}
+                      {sgstIntrNeeded > 0 && sgstFeeNeeded > 0 ? ' • ' : ''}
+                      {sgstFeeNeeded > 0 ? `Fee: ${formatCurrency(sgstFeeNeeded)}` : ''}
+                    </div>
+                  )}
+                </td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">
+                  {formatCurrency(sgstCashBal)}
+                  {(sgstIntrNeeded > 0 || sgstFeeNeeded > 0) && (
+                    <div className="text-[10px] text-slate-500 font-normal">
+                      {sgstIntrNeeded > 0 ? `Intr: ${formatCurrency(sgstIntrBal)}` : ''}
+                      {sgstIntrNeeded > 0 && sgstFeeNeeded > 0 ? ' • ' : ''}
+                      {sgstFeeNeeded > 0 ? `Fee: ${formatCurrency(sgstFeeBal)}` : ''}
+                    </div>
+                  )}
+                </td>
                 <td className="py-2.5 px-3.5 text-center">
                   {sgstShortage > 0 ? (
                     <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
@@ -626,8 +654,22 @@ export function Gstr3bView({
                 <td className="py-2.5 px-3.5 font-medium text-slate-800">Integrated Tax (IGST)</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(igstLiability)}</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-emerald-700">{formatCurrency(igstPaidViaItc)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(netIgstNeeded)}</td>
-                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">{formatCurrency(igstCashBal)}</td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">
+                  {formatCurrency(netIgstNeeded)}
+                  {igstIntrNeeded > 0 && (
+                    <div className="text-[10px] text-amber-700 font-normal">
+                      Intr: {formatCurrency(igstIntrNeeded)}
+                    </div>
+                  )}
+                </td>
+                <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">
+                  {formatCurrency(igstCashBal)}
+                  {igstIntrNeeded > 0 && (
+                    <div className="text-[10px] text-slate-500 font-normal">
+                      Intr: {formatCurrency(igstIntrBal)}
+                    </div>
+                  )}
+                </td>
                 <td className="py-2.5 px-3.5 text-center">
                   {igstShortage > 0 ? (
                     <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
@@ -641,13 +683,27 @@ export function Gstr3bView({
                 </td>
               </tr>
 
-              {(cessLiability > 0 || cessItcBal > 0 || cessCashBal > 0) && (
+              {(cessLiability > 0 || cessItcBal > 0 || cessCashBal > 0 || cessIntrNeeded > 0) && (
                 <tr className="hover:bg-slate-50/50">
                   <td className="py-2.5 px-3.5 font-medium text-slate-800">Compensation Cess</td>
                   <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(cessLiability)}</td>
                   <td className="py-2.5 px-3.5 text-right font-mono text-emerald-700">{formatCurrency(cessPaidViaItc)}</td>
-                  <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">{formatCurrency(netCessNeeded)}</td>
-                  <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">{formatCurrency(cessCashBal)}</td>
+                  <td className="py-2.5 px-3.5 text-right font-mono text-slate-900">
+                    {formatCurrency(netCessNeeded)}
+                    {cessIntrNeeded > 0 && (
+                      <div className="text-[10px] text-amber-700 font-normal">
+                        Intr: {formatCurrency(cessIntrNeeded)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-right font-mono text-indigo-700">
+                    {formatCurrency(cessCashBal)}
+                    {cessIntrNeeded > 0 && (
+                      <div className="text-[10px] text-slate-500 font-normal">
+                        Intr: {formatCurrency(cessIntrBal)}
+                      </div>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3.5 text-center">
                     {cessShortage > 0 ? (
                       <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
@@ -717,6 +773,16 @@ export function Gstr3bView({
             Reverse Charge (Table 3.1(d)) of <strong>{formatCurrency(totalRcmLiability)}</strong> is payable 100% in Cash under CGST Section 49(4); ITC cannot offset RCM liability.
           </div>
         )}
+        {(totalInterestPayable > 0 || totalLateFeePayable > 0) && (
+          <div className="px-4 py-2 bg-amber-50/70 border-t border-amber-100 text-[11px] text-amber-900">
+            Portal Interest ({formatCurrency(totalInterestPayable)}) &amp; Late Fee ({formatCurrency(totalLateFeePayable)}) must be funded under Interest / Late Fee minor cash heads (Tax balance cannot auto-adjust them).
+          </div>
+        )}
+        {totalBlockedItc > 0 && (
+          <div className="px-4 py-2 bg-rose-50/70 border-t border-rose-100 text-[11px] text-rose-900">
+            Rule 86A Blocked ITC of <strong>{formatCurrency(totalBlockedItc)}</strong> has been deducted from usable credit before Table 6.1 offset calculation.
+          </div>
+        )}
       </div>
       </>
       )}
@@ -734,7 +800,8 @@ export function Gstr3bView({
           sgst: cashLedger ? sgstShortage : netSgstNeeded,
           igst: cashLedger ? igstShortage : netIgstNeeded,
           cess: cashLedger ? cessShortage : netCessNeeded,
-          total: cashLedger ? totalShortage : totalNetCashNeeded
+          total: cashLedger ? totalShortage : totalNetCashNeeded,
+          shortfallHeads: cashLedger ? shortfallHeads : requiredMinorHeads
         }}
         onBalanceUpdated={(fresh) => {
           const data = fresh?.data || fresh;

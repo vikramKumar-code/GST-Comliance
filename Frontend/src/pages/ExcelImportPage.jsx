@@ -1,10 +1,17 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { importInvoices, importBills } from '../api/import.api';
 import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
+import PeriodSelector from '../components/PeriodSelector';
+import { getLastMonthPeriod } from '../utils/validators';
+import {
+  parseFlipkartGstrReport,
+  buildFlipkartImportPayload,
+  resolveIndianStateCode
+} from '../utils/flipkartImportParser';
 
 const SAMPLE_SALES = [
   {
@@ -26,6 +33,10 @@ const SAMPLE_SALES = [
     'IGST Amount': 0,
     'CGST Amount': 9,
     'SGST Amount': 9,
+    'Cess Amount': 0,
+    'Tax Preference': 'TAXABLE',
+    'E-Commerce Table': '',
+    'E-Com Operator GSTIN': '',
     'Total Amount': 118
   },
   {
@@ -47,6 +58,10 @@ const SAMPLE_SALES = [
     'IGST Amount': 0,
     'CGST Amount': 45,
     'SGST Amount': 45,
+    'Cess Amount': 0,
+    'Tax Preference': 'TAXABLE',
+    'E-Commerce Table': 'SUPECOM_52',
+    'E-Com Operator GSTIN': '06AACCF0683K1ZL',
     'Total Amount': 590
   }
 ];
@@ -80,15 +95,26 @@ export default function ExcelImportPage() {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [parsedRows, setParsedRows] = useState([]);
+  const [flipkartReport, setFlipkartReport] = useState(null);
+  const [flipkartPeriod, setFlipkartPeriod] = useState(() => getLastMonthPeriod());
   const [skipDuplicates, setSkipDuplicates] = useState(true);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
+  const flipkartPrepared = useMemo(() => {
+    if (!flipkartReport) return null;
+    return buildFlipkartImportPayload(flipkartReport, {
+      period: flipkartPeriod,
+      sellerGstinFallback: user?.currentWorkspace?.gstin || user?.gstin || ''
+    });
+  }, [flipkartReport, flipkartPeriod, user]);
+
   const resetState = () => {
     setSelectedFile(null);
     setParsedRows([]);
+    setFlipkartReport(null);
     setError(null);
     setResult(null);
   };
@@ -115,6 +141,17 @@ export default function ExcelImportPage() {
         if (!firstSheetName) {
           throw new Error('Workbook contains no sheets or readable data.');
         }
+
+        if (importType === 'sales') {
+          const fkParsed = parseFlipkartGstrReport(workbook);
+          if (fkParsed) {
+            setFlipkartReport(fkParsed);
+            setParsedRows([]);
+            return;
+          }
+        }
+
+        setFlipkartReport(null);
         const worksheet = workbook.Sheets[firstSheetName];
         // defval: '' ensures empty cells become empty strings, not undefined
         const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
@@ -149,6 +186,29 @@ export default function ExcelImportPage() {
   };
 
   const handleImport = async () => {
+    if (flipkartReport && flipkartPrepared) {
+      if (flipkartPrepared.rows.length === 0 && flipkartPrepared.docSeries.length === 0) {
+        setError(new Error('No net taxable supplies or document series found in this Flipkart report.'));
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      setResult(null);
+      try {
+        const res = await importInvoices(flipkartPrepared.rows, {
+          skipDuplicates,
+          docSeries: flipkartPrepared.docSeries,
+          sellerGstin: flipkartReport.sellerGstin || ''
+        });
+        setResult(res);
+      } catch (err) {
+        setError(err);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (parsedRows.length === 0) return;
     setLoading(true);
     setError(null);
@@ -327,7 +387,7 @@ export default function ExcelImportPage() {
               {selectedFile ? selectedFile.name : 'Choose an Excel (.xlsx, .xls) or CSV (.csv) file or drag and drop it here'}
             </div>
             <div className="text-muted small mb-3">
-              Supports Microsoft Excel (.xlsx, .xls) & standard CSV with column headers.
+              Supports standard Sales/Purchase Excel &amp; CSV sheets plus Flipkart GSTR-1 &amp; GSTR-8 multi-sheet reports.
             </div>
             <input
               id="excelFileInput"
@@ -344,6 +404,183 @@ export default function ExcelImportPage() {
           {error && (
             <div className="mt-3">
               <ErrorMessage error={error} />
+            </div>
+          )}
+
+          {/* Flipkart GSTR-1 / GSTR-8 Summary Preview */}
+          {flipkartReport && flipkartPrepared && !result && (
+            <div className="mt-4 pt-3 border-top">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                <div>
+                  <div className="fw-bold text-dark d-flex align-items-center gap-2">
+                    <span>🛒</span>
+                    <span>Flipkart GSTR-1 &amp; GSTR-8 Summary Report Detected</span>
+                    {flipkartReport.isEmpty ? (
+                      <span className="badge bg-warning-subtle text-warning border border-warning-subtle">
+                        No Sales / Nil Period
+                      </span>
+                    ) : (
+                      <span className="badge bg-success-subtle text-success border border-success-subtle">
+                        Ready to Import
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-muted small mt-1">
+                    Seller GSTIN: <strong>{flipkartReport.sellerGstin || '—'}</strong>
+                    {flipkartReport.operatorGstin && (
+                      <> • Flipkart Operator (Table 14a TCS): <strong className="font-monospace">{flipkartReport.operatorGstin}</strong></>
+                    )}
+                  </div>
+                </div>
+                <div className="d-flex align-items-center gap-2">
+                  <span className="small fw-semibold text-dark">Target Return Period:</span>
+                  <PeriodSelector
+                    selectedPeriod={flipkartPeriod}
+                    onPeriodChange={setFlipkartPeriod}
+                  />
+                </div>
+              </div>
+
+              {flipkartReport.isEmpty && (
+                <div className="alert alert-info py-2 px-3 small mb-3">
+                  ℹ️ This Flipkart report contains <strong>0 taxable supply or TCS rows</strong> across all sheets ({(flipkartReport.sheetNames || []).join(', ') || 'workbook'}). If you had no sales in this period, file a <strong>Nil GSTR-1</strong> directly from GST Return Hub.
+                </div>
+              )}
+
+              {flipkartReport.sellerGstin &&
+                (user?.currentWorkspace?.gstin || user?.gstin) &&
+                flipkartReport.sellerGstin !== String(user?.currentWorkspace?.gstin || user?.gstin).toUpperCase() && (
+                <div className="alert alert-warning py-2 px-3 small mb-3">
+                  ⚠️ Report Seller GSTIN (<strong>{flipkartReport.sellerGstin}</strong>) does not match your active workspace GSTIN (<strong>{user?.currentWorkspace?.gstin || user?.gstin}</strong>).
+                </div>
+              )}
+
+              <div className="row g-2 mb-3">
+                <div className="col-6 col-md-3">
+                  <div className="p-2.5 bg-light border rounded-2">
+                    <div className="text-[10px] text-muted font-monospace fw-bold">NET B2CS TAXABLE</div>
+                    <div className="fw-bold text-dark fs-6 mt-1">₹{flipkartReport.totals.netTaxable.toFixed(2)}</div>
+                    <div className="text-[11px] text-teal-600">{flipkartPrepared.rows.length} Net Invoice Entry(s)</div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2.5 bg-light border rounded-2">
+                    <div className="text-[10px] text-muted font-monospace fw-bold">NET GST LIABILITY</div>
+                    <div className="fw-bold text-dark fs-6 mt-1">₹{flipkartReport.totals.netTax.toFixed(2)}</div>
+                    <div className="text-[11px] text-primary">Table 7 &amp; Table 14(a)</div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2.5 bg-light border rounded-2">
+                    <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 12 HSN</div>
+                    <div className="fw-bold text-dark fs-6 mt-1">
+                      {flipkartReport.hsnRows[0]?.hsn || '—'}
+                    </div>
+                    <div className="text-[11px] text-success">
+                      Qty: {flipkartReport.hsnRows[0]?.qty ?? 0} NOS
+                    </div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2.5 bg-light border rounded-2">
+                    <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 13 SERIES</div>
+                    <div className="fw-bold text-dark fs-6 mt-1">
+                      {flipkartReport.docSeriesRows[0]?.totnum ?? 0} Invoices
+                    </div>
+                    <div className="text-[11px] text-secondary truncate">
+                      {flipkartReport.docSeriesRows[0]
+                        ? `${flipkartReport.docSeriesRows[0].from} → ${flipkartReport.docSeriesRows[0].to}`
+                        : 'No series sheet'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {(flipkartReport.intraB2csRows.length > 0 || flipkartReport.interB2csRows.length > 0) && (
+                <div className="table-responsive border rounded mb-3" style={{ maxHeight: '220px' }}>
+                  <table className="table table-sm table-hover mb-0 small">
+                    <thead className="table-light sticky-top">
+                      <tr>
+                        <th>Section / State (POS)</th>
+                        <th className="text-end">Gross (₹)</th>
+                        <th className="text-end">Returns (₹)</th>
+                        <th className="text-end">Net Taxable (₹)</th>
+                        <th className="text-end">Tax (₹)</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {flipkartReport.intraB2csRows.map((r, i) => (
+                        <tr key={`7a-${i}`}>
+                          <td>7(A)(2) Intra-State</td>
+                          <td className="text-end">{r.grossTaxable.toFixed(2)}</td>
+                          <td className="text-end">{r.returnTaxable.toFixed(2)}</td>
+                          <td className="text-end fw-semibold">{r.netTaxable.toFixed(2)}</td>
+                          <td className="text-end">{(r.cgstAmount + r.sgstAmount).toFixed(2)}</td>
+                          <td>
+                            {r.netTaxable > 0
+                              ? <span className="badge bg-success-subtle text-success">Import to Table 7 &amp; 14a</span>
+                              : <span className="badge bg-secondary-subtle text-secondary">Net ₹0 (Returns offset)</span>}
+                          </td>
+                        </tr>
+                      ))}
+                      {flipkartReport.interB2csRows.map((r, i) => (
+                        <tr key={`7b-${i}`}>
+                          <td>7(B)(2) {r.stateName} ({r.posCode || r.stateCodeIso || '?'})</td>
+                          <td className="text-end">{r.grossTaxable.toFixed(2)}</td>
+                          <td className="text-end">{r.returnTaxable.toFixed(2)}</td>
+                          <td className="text-end fw-semibold">{r.netTaxable.toFixed(2)}</td>
+                          <td className="text-end">{r.igstAmount.toFixed(2)}</td>
+                          <td>
+                            {r.netTaxable > 0
+                              ? <span className="badge bg-success-subtle text-success">Import to Table 7 &amp; 14a</span>
+                              : <span className="badge bg-secondary-subtle text-secondary">Net ₹0 (Returns offset)</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div className="d-flex align-items-center gap-3">
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    onClick={resetState}
+                    disabled={loading}
+                  >
+                    Clear File
+                  </button>
+                  <label className="form-check-label small text-muted d-flex align-items-center gap-1">
+                    <input
+                      type="checkbox"
+                      className="form-check-input mt-0"
+                      checked={skipDuplicates}
+                      onChange={(e) => setSkipDuplicates(e.target.checked)}
+                    />
+                    Skip duplicate entries
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm px-4 fw-semibold d-flex align-items-center gap-2"
+                  onClick={handleImport}
+                  disabled={loading || (flipkartPrepared.rows.length === 0 && flipkartPrepared.docSeries.length === 0)}
+                >
+                  {loading ? (
+                    <>
+                      <Loader size="sm" />
+                      <span>Importing Flipkart Summary...</span>
+                    </>
+                  ) : (
+                    <span>
+                      Import {flipkartPrepared.rows.length} Net Entry(s) &amp; Table 13 Series
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -373,21 +610,40 @@ export default function ExcelImportPage() {
                 const b2csRows = [];
                 const cdnrRows = [];
                 const expRows = [];
+                const nilRows = [];
+                const ecomRows = [];
 
                 for (const row of parsedRows) {
                   const docType = String(row['Document Type'] || row['documentType'] || 'INVOICE').toUpperCase();
-                  const pos = String(row['Place of Supply'] || row['pos'] || '').trim();
+                  const rawPos = String(
+                    row['Place of Supply'] ||
+                    row['Delivered State Code'] ||
+                    row['Delivered State (PoS)'] ||
+                    row['pos'] ||
+                    ''
+                  ).trim();
+                  const pos = resolveIndianStateCode(rawPos, rawPos);
                   const gstin = String(row['Customer GSTIN'] || row['customerGstin'] || '').trim().toUpperCase();
                   const totalAmount = Number(row['Total Amount'] || row['totalAmount'] || 0);
+                  const taxPref = String(row['Tax Preference'] || row['taxPreference'] || 'TAXABLE').trim().toUpperCase();
+                  const ecomTable = String(row['E-Commerce Table'] || row['ecomReportingTable'] || '').trim().toUpperCase();
+                  const ecomOp = String(row['E-Com Operator GSTIN'] || row['ecomOperatorGstin'] || '').trim();
 
-                  // ✅ Fixed Logic: Use Document Type for CDNR, valid GSTIN length for B2B
+                  if (ecomTable || ecomOp) {
+                    ecomRows.push(row);
+                  }
+
                   if (docType === 'CREDIT_NOTE' || docType === 'DEBIT_NOTE') {
                     cdnrRows.push(row);
                   } else if (pos === '96' || String(row['isExport'] || row['Is Export']).toLowerCase() === 'true') {
                     expRows.push(row);
+                  } else if (['NIL', 'EXEMPT', 'NON_GST'].includes(taxPref)) {
+                    nilRows.push(row);
+                  } else if (ecomTable === 'SUPECOM_95' || ecomTable === 'ECOM_95') {
+                    // Handled strictly in Table 14(b) / Table 15
                   } else if (gstin.length === 15) {
                     b2bRows.push(row);
-                  } else if (totalAmount > 250000 && pos.length === 2) {
+                  } else if (totalAmount > 100000 && pos.length === 2) {
                     b2clRows.push(row);
                   } else {
                     b2csRows.push(row);
@@ -401,7 +657,7 @@ export default function ExcelImportPage() {
                         <span>📊</span>
                         <span>Auto-Distributed GSTR-1 Sections Preview</span>
                       </span>
-                      <span className="text-muted text-[11px]">Based on GSTIN, POS, and Amount</span>
+                      <span className="text-muted text-[11px]">Based on GSTIN, POS, Amount &amp; E-Com Table</span>
                     </div>
 
                     <div className="row g-2">
@@ -417,7 +673,7 @@ export default function ExcelImportPage() {
                         <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
                           <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 5 (B2CL)</div>
                           <div className="fw-bold text-dark fs-6 mt-1">{b2clRows.length} Invoices</div>
-                          <div className="text-[11px] text-indigo-600">Inter-state &gt; 2.5L</div>
+                          <div className="text-[11px] text-indigo-600">Inter-state &gt; ₹1L</div>
                         </div>
                       </div>
 
@@ -426,6 +682,14 @@ export default function ExcelImportPage() {
                           <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 7 (B2CS)</div>
                           <div className="fw-bold text-dark fs-6 mt-1">{b2csRows.length} Invoices</div>
                           <div className="text-[11px] text-teal-600">Consumer / Small</div>
+                        </div>
+                      </div>
+
+                      <div className="col-6 col-md">
+                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 8 (NIL)</div>
+                          <div className="fw-bold text-dark fs-6 mt-1">{nilRows.length} Invoices</div>
+                          <div className="text-[11px] text-info">Nil / Exempt / Non-GST</div>
                         </div>
                       </div>
 
@@ -442,6 +706,14 @@ export default function ExcelImportPage() {
                           <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 6A (EXP)</div>
                           <div className="fw-bold text-dark fs-6 mt-1">{expRows.length} Invoices</div>
                           <div className="text-[11px] text-purple-600">Exports</div>
+                        </div>
+                      </div>
+
+                      <div className="col-6 col-md">
+                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 14/15 (E-COM)</div>
+                          <div className="fw-bold text-dark fs-6 mt-1">{ecomRows.length} Rows</div>
+                          <div className="text-[11px] text-secondary">E-Com / TCS</div>
                         </div>
                       </div>
                     </div>
@@ -489,7 +761,7 @@ export default function ExcelImportPage() {
                   type="button"
                   className="btn btn-primary btn-sm px-4 fw-semibold d-flex align-items-center gap-2"
                   onClick={handleImport}
-                  disabled={loading}
+                  disabled={loading || parsedRows.length === 0}
                 >
                   {loading ? (
                     <>
@@ -513,9 +785,12 @@ export default function ExcelImportPage() {
                     {result.errors?.length > 0 ? '⚠️ Import Completed with Warnings' : '✓ Import Completed Successfully!'}
                   </div>
                   <div>
-                    <span className="badge bg-success me-1">{result.importedCount || result.successCount} Imported</span>
+                    <span className="badge bg-success me-1">{result.importedCount || 0} Imported</span>
                     {result.skippedCount > 0 && (
                       <span className="badge bg-secondary me-1">{result.skippedCount} Skipped</span>
+                    )}
+                    {result.docSeriesImportedCount > 0 && (
+                      <span className="badge bg-info text-dark me-1">{result.docSeriesImportedCount} Table 13 Series</span>
                     )}
                     {result.errors?.length > 0 && (
                       <span className="badge bg-danger">{result.errors.length} Failed</span>
@@ -523,7 +798,7 @@ export default function ExcelImportPage() {
                   </div>
                 </div>
                 <p className="small mb-2">
-                  Processed {result.totalProcessed || parsedRows.length} transactions into your active workspace.
+                  Processed {result.totalProcessed || parsedRows.length} transaction(s) into your active workspace.
                 </p>
                 <div className="d-flex gap-2 flex-wrap">
                   {importType === 'sales' ? (
@@ -577,9 +852,9 @@ export default function ExcelImportPage() {
           <div className="row g-3 small text-secondary">
             <div className="col-md-6">
               <div className="p-3 border rounded bg-light">
-                <div className="fw-bold text-dark mb-1">Sales Invoices Format</div>
+                <div className="fw-bold text-dark mb-1">Sales Invoices &amp; Flipkart Report Format</div>
                 <p className="mb-0">
-                  Includes Invoice Number, Invoice Date (DD-MM-YYYY), Document Type (INVOICE/CREDIT_NOTE), Customer Name, Customer GSTIN, Place of Supply (e.g., 06), Item Name, HSN/SAC, Unit (UQC), Quantity, Rate, Discount, Taxable Amount, GST Rate (%), IGST, CGST, SGST, and Total Amount.
+                  Includes Invoice Number, Invoice Date (DD-MM-YYYY), Document Type (INVOICE/CREDIT_NOTE), Customer Name, Customer GSTIN, Place of Supply (e.g., 06 or IN-GJ / Gujarat), Item Name, HSN/SAC, Unit (UQC), Quantity, Rate, Discount, Taxable Amount, GST Rate (%), IGST, CGST, SGST, Cess Amount, Tax Preference (TAXABLE/NIL/EXEMPT/NON_GST), E-Commerce Table (SUPECOM_52/SUPECOM_95/ECOM_95), E-Com Operator GSTIN, and Total Amount. Multi-sheet Flipkart GSTR-1/GSTR-8 reports are also auto-detected.
                 </p>
               </div>
             </div>

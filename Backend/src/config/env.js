@@ -28,6 +28,8 @@ const config = {
   TAXPRO_EINV_GSTIN: process.env.TAXPRO_EINV_GSTIN || (isDevOrTest ? '34AACCC1596Q002' : ''),
   TAXPRO_APP_VERSION: process.env.TAXPRO_APP_VERSION || 'CandidTax/1.0',
   TAXPRO_API_PROFILE: (process.env.TAXPRO_API_PROFILE || '').trim().toLowerCase(),
+  TAXPRO_GSTR3B_API_PROFILE: (process.env.TAXPRO_GSTR3B_API_PROFILE || '').trim().toLowerCase(),
+  TAXPRO_GSTR3B_API_VERSION: (process.env.TAXPRO_GSTR3B_API_VERSION || '').trim(),
   TAXPRO_GSTR1_ACTION_REQUIRED: (process.env.TAXPRO_GSTR1_ACTION_REQUIRED || '').trim().toUpperCase(),
   TAXPRO_DEC_PRODUCTION_APPROVED: (process.env.TAXPRO_DEC_PRODUCTION_APPROVED || '').trim(),
   FINAGG_BASE_URL: process.env.FINAGG_BASE_URL || '',
@@ -221,6 +223,12 @@ if (config.isProduction) {
     }
     if (!['legacy', 'current'].includes(config.TAXPRO_API_PROFILE)) {
       issues.push('TAXPRO_API_PROFILE must explicitly be legacy or current');
+    }
+    if (config.TAXPRO_GSTR3B_API_PROFILE && !['legacy', 'current'].includes(config.TAXPRO_GSTR3B_API_PROFILE)) {
+      issues.push('TAXPRO_GSTR3B_API_PROFILE must be legacy or current');
+    }
+    if (config.TAXPRO_GSTR3B_API_VERSION && !['0.3', '7.0', '7.1'].includes(config.TAXPRO_GSTR3B_API_VERSION)) {
+      issues.push('TAXPRO_GSTR3B_API_VERSION must be 0.3, 7.0, or 7.1');
     }
     if (config.TAXPRO_API_PROFILE === 'current' && !['Y', 'N'].includes(config.TAXPRO_GSTR1_ACTION_REQUIRED)) {
       issues.push('TAXPRO_GSTR1_ACTION_REQUIRED must be confirmed as Y or N for the current GSTR-1 API');

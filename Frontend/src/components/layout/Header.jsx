@@ -49,13 +49,13 @@ export default function Header({ onOpenSidebar }) {
   const userInitial = userName.charAt(0).toUpperCase();
 
   return (
-    <header className="h-14 bg-white border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-2xs">
+    <header className="ct-app-header h-14 bg-white border-b border-slate-200/90 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 shadow-2xs">
       {/* Left Area: Mobile Menu + Workspace Switcher + Verified GSTIN */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         {/* Mobile Toggle Button */}
         <button
           type="button"
-          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"
+          className="lg:hidden min-h-11 min-w-11 shrink-0 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"
           onClick={onOpenSidebar}
           aria-label="Open navigation sidebar"
         >
@@ -67,7 +67,7 @@ export default function Header({ onOpenSidebar }) {
       </div>
 
       {/* Right Area: Quick Action + User Profile */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
         {/* Quick Action Button (+ New) */}
         <div className="relative" ref={quickActionRef}>
           <Button
@@ -174,7 +174,7 @@ export default function Header({ onOpenSidebar }) {
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-popover border border-slate-200/90 p-2 z-50 animate-in fade-in text-xs divide-y divide-slate-100">
+            <div className="ct-profile-menu absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-popover border border-slate-200/90 p-2 z-50 animate-in fade-in text-xs divide-y divide-slate-100">
               <div className="p-3">
                 <div className="flex items-center gap-2.5 mb-2">
                   <div className="w-9 h-9 rounded-full bg-indigo-600 text-white font-bold text-sm flex items-center justify-center shrink-0">

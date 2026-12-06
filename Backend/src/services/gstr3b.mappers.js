@@ -11,6 +11,128 @@ function toNum(v) {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
 }
 
+function sumItcBucketList(rawList) {
+  const totals = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+  if (!rawList) return totals;
+  const rows = Array.isArray(rawList) ? rawList : [rawList];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    totals.taxable = toNum(totals.taxable + Number(row.txval || 0));
+    totals.igst = toNum(totals.igst + Number(row.iamt || 0));
+    totals.cgst = toNum(totals.cgst + Number(row.camt || 0));
+    totals.sgst = toNum(totals.sgst + Number(row.samt || 0));
+    totals.cess = toNum(totals.cess + Number(row.csamt || 0));
+  }
+  return totals;
+}
+
+/**
+ * Summarize GSTN Table 4 ITC using official `itc_net` (4C) when available,
+ * or `max(0, 4A itc_avl - 4B itc_rev)`.
+ */
+function summarizeGstr3bItc(itc) {
+  const zero = { taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 };
+  if (!itc || typeof itc !== 'object') {
+    return { gross: { ...zero }, reversed: { ...zero }, net: { ...zero } };
+  }
+
+  const avlSource = itc.itc_avl ?? (
+    itc.iamt !== undefined || itc.camt !== undefined || itc.samt !== undefined || itc.csamt !== undefined
+      ? itc
+      : null
+  );
+  const gross = sumItcBucketList(avlSource);
+  const reversed = sumItcBucketList(itc.itc_rev);
+
+  const hasItcNet =
+    itc.itc_net &&
+    typeof itc.itc_net === 'object' &&
+    ['iamt', 'camt', 'samt', 'csamt'].some((k) => Number.isFinite(Number(itc.itc_net[k])));
+
+  const net = hasItcNet
+    ? {
+      taxable: gross.taxable,
+      igst: Math.max(0, toNum(itc.itc_net.iamt)),
+      cgst: Math.max(0, toNum(itc.itc_net.camt)),
+      sgst: Math.max(0, toNum(itc.itc_net.samt)),
+      cess: Math.max(0, toNum(itc.itc_net.csamt))
+    }
+    : {
+      taxable: gross.taxable,
+      igst: Math.max(0, toNum(gross.igst - reversed.igst)),
+      cgst: Math.max(0, toNum(gross.cgst - reversed.cgst)),
+      sgst: Math.max(0, toNum(gross.sgst - reversed.sgst)),
+      cess: Math.max(0, toNum(gross.cess - reversed.cess))
+    };
+
+  return { gross, reversed, net };
+}
+
+/**
+ * Extract head-wise Interest and Late Fee payable from GSTN RETSUM
+ * (`tx_pmt.net_tax_pay` post-3BGC or `intr_ltfee`).
+ */
+function extractGstr3bInterestAndLateFee(doc) {
+  const fromTxPmt = {
+    igstIntr: 0,
+    cgstIntr: 0,
+    sgstIntr: 0,
+    cessIntr: 0,
+    cgstFee: 0,
+    sgstFee: 0
+  };
+
+  const netPayRows = Array.isArray(doc?.tx_pmt)
+    ? doc.tx_pmt
+    : Array.isArray(doc?.tx_pmt?.net_tax_pay)
+      ? doc.tx_pmt.net_tax_pay
+      : [];
+
+  for (const row of netPayRows) {
+    if (!row || typeof row !== 'object') continue;
+    fromTxPmt.igstIntr = toNum(fromTxPmt.igstIntr + Number(row?.igst?.intr || 0));
+    fromTxPmt.cgstIntr = toNum(fromTxPmt.cgstIntr + Number(row?.cgst?.intr || 0));
+    fromTxPmt.sgstIntr = toNum(fromTxPmt.sgstIntr + Number(row?.sgst?.intr || 0));
+    fromTxPmt.cessIntr = toNum(fromTxPmt.cessIntr + Number(row?.cess?.intr || 0));
+    fromTxPmt.cgstFee = toNum(fromTxPmt.cgstFee + Number(row?.cgst?.fee || 0));
+    fromTxPmt.sgstFee = toNum(fromTxPmt.sgstFee + Number(row?.sgst?.fee || 0));
+  }
+
+  const txPmtTotal = toNum(
+    fromTxPmt.igstIntr +
+    fromTxPmt.cgstIntr +
+    fromTxPmt.sgstIntr +
+    fromTxPmt.cessIntr +
+    fromTxPmt.cgstFee +
+    fromTxPmt.sgstFee
+  );
+
+  const intrDet = doc?.intr_ltfee?.intr_details || {};
+  const ltfeeDet = doc?.intr_ltfee?.ltfee_details || {};
+  const fromIntrLtfee = {
+    igstIntr: Math.max(0, toNum(intrDet.iamt)),
+    cgstIntr: Math.max(0, toNum(intrDet.camt)),
+    sgstIntr: Math.max(0, toNum(intrDet.samt)),
+    cessIntr: Math.max(0, toNum(intrDet.csamt)),
+    cgstFee: Math.max(0, toNum(ltfeeDet.camt)),
+    sgstFee: Math.max(0, toNum(ltfeeDet.samt))
+  };
+
+  const chosen = txPmtTotal > 0 ? fromTxPmt : fromIntrLtfee;
+  const totalInterest = toNum(chosen.igstIntr + chosen.cgstIntr + chosen.sgstIntr + chosen.cessIntr);
+  const totalLateFee = toNum(chosen.cgstFee + chosen.sgstFee);
+
+  return {
+    igst: { intr: chosen.igstIntr },
+    cgst: { intr: chosen.cgstIntr, fee: chosen.cgstFee },
+    sgst: { intr: chosen.sgstIntr, fee: chosen.sgstFee },
+    cess: { intr: chosen.cessIntr },
+    totalInterest,
+    totalLateFee,
+    total: toNum(totalInterest + totalLateFee)
+  };
+}
+
 /**
  * Unwraps nested Axios/TaxPro envelope ({ success, data: { status_cd, data: { ... } } })
  */
@@ -39,13 +161,12 @@ function mapGstr3bRetSumResponse(response) {
   const outwardCess = toNum(sup.csamt);
   const outwardTax = outwardIgst + outwardCgst + outwardSgst + outwardCess;
 
-  let eligibleItc = 0;
   const itcAvl = inner.itc_elg?.itc_avl;
-  if (Array.isArray(itcAvl)) {
-    for (const row of itcAvl) {
-      eligibleItc += toNum(row.iamt) + toNum(row.camt) + toNum(row.samt) + toNum(row.csamt);
-    }
-  }
+  const itcSummary = summarizeGstr3bItc(inner.itc_elg);
+  const eligibleItc = toNum(
+    itcSummary.net.igst + itcSummary.net.cgst + itcSummary.net.sgst + itcSummary.net.cess
+  );
+  const interestAndLateFee = extractGstr3bInterestAndLateFee(inner);
 
   const retStatus = String(inner.ret_status || inner.filing_status || response?.ret_status || response?.filing_status || '').toUpperCase();
 
@@ -58,7 +179,7 @@ function mapGstr3bRetSumResponse(response) {
     isNil: inner.isnil === 'Y',
     totalTaxableAmount: outwardTaxable,
     totalTax: outwardTax,
-    totalItc: Math.round(eligibleItc * 100) / 100,
+    totalItc: eligibleItc,
     summary: {
       outwardTaxable,
       outwardTax,
@@ -66,12 +187,16 @@ function mapGstr3bRetSumResponse(response) {
       outwardCgst,
       outwardSgst,
       outwardCess,
-      eligibleItc: Math.round(eligibleItc * 100) / 100
+      eligibleItc,
+      totalInterest: interestAndLateFee.totalInterest,
+      totalLateFee: interestAndLateFee.totalLateFee
     },
+    interestAndLateFee,
     sections: {
       table31_outwardSupplies: sup,
       table32_interStateSupplies: inner.inter_sup || {},
       table4_itcEligible: Array.isArray(itcAvl) ? itcAvl : [],
+      table4_itcSummary: itcSummary,
       table5_exemptInward: inner.inward_sup || {},
       table51_interestLateFee: inner.intr_ltfee || {}
     },
@@ -256,6 +381,8 @@ function mapGstr3bSaveOpeningBalanceResponse(response) {
 }
 
 module.exports = {
+  summarizeGstr3bItc,
+  extractGstr3bInterestAndLateFee,
   mapGstr3bRetSumResponse,
   mapGstr3bOpeningBalanceResponse,
   mapGstr3bClosingBalanceResponse,

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getReturnsSummary } from '../api/returns.api';
@@ -34,7 +34,7 @@ export default function FilingHistoryPage() {
   const { user } = useAuth();
   const [period, setPeriod] = useState(getLastMonthPeriod());
   const [filings, setFilings] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [nilModalOpen, setNilModalOpen] = useState(false);
   const [copiedArn, setCopiedArn] = useState(null);
@@ -44,7 +44,7 @@ export default function FilingHistoryPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await getReturnsSummary(p);
+      const data = await getReturnsSummary(p, { fetchRetTrack: true });
       // ✅ FIX: Robust data extraction - handle both 'filings' and 'data.filings' keys
       const filingsData = data?.filings || data?.data?.filings || [];
       setFilings(Array.isArray(filingsData) ? filingsData : []);
@@ -54,17 +54,6 @@ export default function FilingHistoryPage() {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    let ignore = false;
-    Promise.resolve().then(() => {
-      if (ignore) return;
-      fetchHistory(period);
-    });
-    return () => {
-      ignore = true;
-    };
-  }, [fetchHistory, period]);
 
   const handleCopyArn = (arn) => {
     if (arn) {
@@ -89,6 +78,15 @@ export default function FilingHistoryPage() {
         actions={
           <div className="flex items-center gap-2.5 flex-wrap">
             <PeriodSelector selectedPeriod={period} onPeriodChange={setPeriod} />
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={loading}
+              onClick={() => fetchHistory(period)}
+            >
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Fetch Filing History
+            </Button>
           </div>
         }
       />

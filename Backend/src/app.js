@@ -276,10 +276,13 @@ app.use(
         }
       }
 
-      // Allow localhost in development.
+      // Allow localhost & dev preview tunnels only in non-production environments.
       if (
         NODE_ENV !== 'production' &&
-        /^http:\/\/localhost:\d+$/.test(origin)
+        (
+          /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin) ||
+          /^https:\/\/[a-z0-9-]+\.(trycloudflare\.com|ngrok-free\.dev|ngrok-free\.app|ngrok\.io|loca\.lt)$/i.test(origin)
+        )
       ) {
         return callback(null, true);
       }

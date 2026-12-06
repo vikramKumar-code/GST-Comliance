@@ -1,5 +1,4 @@
 import {
-  createContext,
   useContext,
   useState,
   useEffect,
@@ -7,6 +6,7 @@ import {
   useRef,
   useMemo
 } from 'react';
+import AuthContext from './authContextInstance';
 
 import {
   getMe,
@@ -18,10 +18,8 @@ import { invalidateRequestCache } from '../api/requestDedupe';
 import { normalizeGstin } from '../utils/validators';
 
 /* -------------------------------------------------------------------------- */
-/* Context                                                                    */
+/* Context (imported from ./authContextInstance for HMR stability)            */
 /* -------------------------------------------------------------------------- */
-
-const AuthContext = createContext(null);
 
 /* -------------------------------------------------------------------------- */
 /* Config                                                                     */
@@ -585,6 +583,7 @@ export function AuthProvider({ children }) {
 
       applyUser(next);
       applyPortalSession(null);
+      invalidateRequestCache('notices:');
 
       if (reason === 'EXPIRED') {
         setError({
@@ -633,8 +632,15 @@ export function AuthProvider({ children }) {
         prev.expiresAt ||
         null;
 
+      const nextWorkspaceId =
+        response?.workspaceId ||
+        payload.workspaceId ||
+        prev.workspaceId ||
+        null;
+
       const next = {
         ...prev,
+        workspaceId: nextWorkspaceId,
         gstin,
         hasPortalSession: true,
         portalUsername: username,
@@ -644,13 +650,14 @@ export function AuthProvider({ children }) {
       applyUser(next);
 
       applyPortalSession({
-        key: next.workspaceId || gstin,
+        key: nextWorkspaceId || gstin,
         gstin,
         username,
         verifiedAt: Date.now(),
         expiresAt
       });
 
+      invalidateRequestCache('notices:');
       setError(null);
 
       /**

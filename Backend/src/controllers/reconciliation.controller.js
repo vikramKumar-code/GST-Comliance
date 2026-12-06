@@ -51,9 +51,9 @@ exports.getItcReconciliation = async (req, res, next) => {
       period,
       metadata: {
         durationMs,
-        matchedCount: result.matchedCount || 0,
-        unmatchedCount: result.unmatchedCount || 0,
-        totalIgcClaimed: result.totalIgcClaimed || 0
+        matchedCount: result.summary?.matchedCount || 0,
+        unmatchedCount: (result.summary?.mismatchedCount || 0) + (result.summary?.missingIn2bCount || 0),
+        totalIgcClaimed: result.summary?.eligibleItc?.total || 0
       }
     }).catch(() => { });
 

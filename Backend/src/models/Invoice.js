@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { extractStateCode } = require('../utils/taxCalculator');
 
 const invoiceLineItemSchema = new mongoose.Schema(
   {
@@ -72,6 +73,8 @@ const invoiceLineItemSchema = new mongoose.Schema(
     cgstAmount: { type: Number, default: 0 },
     sgstAmount: { type: Number, default: 0 },
     igstAmount: { type: Number, default: 0 },
+    cessRate: { type: Number, default: 0 },
+    cessAmount: { type: Number, default: 0 },
     totalTax: { type: Number, default: 0 },
     totalAmount: { type: Number, required: true, default: 0 }
   },
@@ -152,13 +155,8 @@ const invoiceSchema = new mongoose.Schema(
       trim: true,
       set: function (v) {
         if (!v) return '00';
-        const str = String(v).trim();
-        // Extract first 2 digits if present (e.g., "06-HARYANA" -> "06")
-        const match = str.match(/^([0-9]{2})/);
-        if (match) return match[1];
-        // If only 2 chars, return as-is (uppercase)
-        if (str.length === 2 && /^[0-9]{2}$/.test(str)) return str;
-        // Fallback for invalid input
+        const code = extractStateCode(v);
+        if (code && /^[0-9]{2}$/.test(code)) return code;
         return '00';
       }
     },
@@ -199,6 +197,15 @@ const invoiceSchema = new mongoose.Schema(
       uppercase: true,
       default: ''
     },
+    isSummaryEntry: {
+      type: Boolean,
+      default: false
+    },
+    summarySource: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     billingAddress: {
       street: { type: String, default: '', trim: true },
       city: { type: String, default: '', trim: true },
@@ -227,6 +234,7 @@ const invoiceSchema = new mongoose.Schema(
     totalCgst: { type: Number, min: 0, default: 0 },
     totalSgst: { type: Number, min: 0, default: 0 },
     totalIgst: { type: Number, min: 0, default: 0 },
+    totalCess: { type: Number, min: 0, default: 0 },
     totalTax: { type: Number, min: 0, default: 0 },
     grandTotal: {
       type: Number,

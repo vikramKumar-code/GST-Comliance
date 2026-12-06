@@ -21,6 +21,7 @@ const errorHandler = (err, req, res, next) => {
       code: err.code,
       message: err.message,
       ...(err.errorCd ? { error_cd: err.errorCd } : {}),
+      ...(err.errorReport ? { error_report: err.errorReport } : {}),
       ...(err.details ? { details: err.details } : {})
     });
   }

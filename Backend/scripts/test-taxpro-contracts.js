@@ -570,6 +570,71 @@ async function runContractTests() {
   await cacheDoc.validate();
   console.log('✓ 10h. searchGstinCached coalesces concurrent TP lookups and PortalCache validates');
 
+  // 10i. offsetGstr3b rejects false-positive failure words ("unsuccessful") and status_cd='0'
+  const sampleValidOffsetBody = {
+    pdcash: [
+      { liab_ldg_id: 0, trans_typ: 30002, ipd: 10, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }
+    ],
+    pdnls: []
+  };
+
+  fakeClient.setHandler(() => ({
+    status: 200,
+    data: { message: 'Payment was unsuccessful' }
+  }));
+  await assert.rejects(
+    () => provider.offsetGstr3b(period, {
+      gstin,
+      username,
+      token: gstToken,
+      body: sampleValidOffsetBody
+    }),
+    { code: 'PROVIDER_ERROR', statusCode: 502 }
+  );
+
+  fakeClient.setHandler(() => ({
+    status: 200,
+    data: { status_cd: '0', message: 'Offset completed successfully' }
+  }));
+  await assert.rejects(
+    () => provider.offsetGstr3b(period, {
+      gstin,
+      username,
+      token: gstToken,
+      body: sampleValidOffsetBody
+    }),
+    { code: 'PROVIDER_ERROR', statusCode: 502 }
+  );
+
+  fakeClient.setHandler(() => ({
+    status: 200,
+    data: { status_cd: '1', data: { message: 'Payment of tax successfully done' } }
+  }));
+  const nestedOffsetOk = await provider.offsetGstr3b(period, {
+    gstin,
+    username,
+    token: gstToken,
+    body: sampleValidOffsetBody
+  });
+  assert.equal(nestedOffsetOk.success, true);
+  assert.equal(nestedOffsetOk.message, 'Payment of tax successfully done');
+  console.log('✓ 10i. offsetGstr3b rejects "unsuccessful" / status_cd="0" and extracts nested success message');
+
+  // 10j. FinaggMock.offsetGstr3b keeps no-body compat and validates options.body when provided
+  const FinaggMock = require('../src/services/finagg.mock');
+  const mockOk = await FinaggMock.offsetGstr3b(period, { gstin });
+  assert.equal(mockOk.success, true);
+  await assert.rejects(
+    () => FinaggMock.offsetGstr3b(period, {
+      gstin,
+      body: {
+        pdnls: [{ liab_ldg_id: 0, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0 }]
+      }
+    }),
+    /not an allowed field|Allowed:/i
+  );
+  console.log('✓ 10j. FinaggMock.offsetGstr3b enforces 6-key pdnls validation when body is passed');
+
   // 11. All GSTR-3B official schemas parse and validate
   const fs = require('fs');
   const path = require('path');

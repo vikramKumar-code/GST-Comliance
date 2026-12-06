@@ -916,9 +916,25 @@ async function main() {
 
     assert.deepEqual(fakeClient.calls.map((call) => call.url), [
       '/taxpayerapi/dec/v2.0/returns/gstr1',
-      '/taxpayerapi/dec/v7.0/returns/gstr3b',  // legacy GSTR-3B uses v7.0 (confirmed by test-gstr3b-12-apis)
+      '/taxpayerapi/dec/v0.3/returns/gstr3b',
       '/taxpayerapi/dec/v1.0/returns/gstr2b'
     ]);
+    assert.equal(fakeClient.calls[1].config.headers.api_version, '0.3');
+
+    await adapter.offsetGstr3b('022022', {
+      gstin: '27AAAAA0000A1Z5',
+      username: 'testuser',
+      token: testToken,
+      body: {
+        pdcash: [{ liab_ldg_id: 0, trans_typ: 30002, ipd: 100, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }],
+        pdnls: []
+      }
+    });
+    const legacyOffsetCall = fakeClient.calls[3];
+    assert.equal(legacyOffsetCall.url, '/taxpayerapi/dec/v0.3/returns/gstr3b');
+    assert.equal(legacyOffsetCall.config.params.action, 'RETOFFSET');
+    assert.equal(legacyOffsetCall.config.headers.api_version, '0.3');
+    fakeClient.calls.pop();
     assert.equal(fakeClient.calls[0].config.params.ret_period, '022022');
     assert.equal(fakeClient.calls[1].config.params.ret_period, '022022');
     assert.equal(fakeClient.calls[2].config.params.ret_period, '012022');

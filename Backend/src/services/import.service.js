@@ -1,9 +1,35 @@
+const mongoose = require('mongoose');
 const Customer = require('../models/Customer');
 const Item = require('../models/Item');
 const Invoice = require('../models/Invoice');
 const Bill = require('../models/Bill');
+const Gstr1DocSeries = require('../models/Gstr1DocSeries');
 const { calculateInvoiceTotals, extractStateCode } = require('../utils/taxCalculator');
 const { isValidGstin } = require('../utils/gstin'); // Added for validation
+
+const VALID_ECOM_TABLES = new Set(['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95']);
+const VALID_TAX_PREFERENCES = new Set(['TAXABLE', 'NIL', 'EXEMPT', 'NON_GST']);
+
+function normalizeEcomTable(raw) {
+  const s = String(raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!s) return '';
+  if (VALID_ECOM_TABLES.has(s)) return s;
+  if (s.includes('52') || s.includes('TCS') || s.includes('14(A)') || s.includes('14A')) return 'SUPECOM_52';
+  if (s.includes('SUPECOM') && s.includes('95')) return 'SUPECOM_95';
+  if (s.includes('14(B)') || s.includes('14B')) return 'SUPECOM_95';
+  if (s.includes('ECOM_95') || s.includes('TABLE_15') || s.includes('15')) return 'ECOM_95';
+  return '';
+}
+
+function normalizeTaxPreference(raw) {
+  const s = String(raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!s) return 'TAXABLE';
+  if (VALID_TAX_PREFERENCES.has(s)) return s;
+  if (s.includes('EXEMPT')) return 'EXEMPT';
+  if (s.includes('NON_GST') || s.includes('NONGST')) return 'NON_GST';
+  if (s.includes('NIL')) return 'NIL';
+  return 'TAXABLE';
+}
 
 const VALID_STATE_CODES = new Set([
   '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
@@ -57,35 +83,34 @@ function parseExcelDate(dateVal) {
 
   // If it's already in YYYY-MM-DD format
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-    return new Date(str);
+    const [y, m, d] = str.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d, 6, 30, 0, 0));
   }
 
-  // Try native parsing first
+  // Handle DD-MM-YYYY / DD/MM/YYYY explicitly before native US-order Date parsing
+  const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (dmyMatch) {
+    let first = parseInt(dmyMatch[1], 10);
+    let second = parseInt(dmyMatch[2], 10);
+    let year = parseInt(dmyMatch[3], 10);
+    if (dmyMatch[3].length === 2) {
+      year = year > 50 ? 1900 + year : 2000 + year;
+    }
+    let day = first;
+    let month = second;
+    if (second > 12 && first <= 12) {
+      month = first;
+      day = second;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return new Date(Date.UTC(year, month - 1, day, 6, 30, 0, 0));
+    }
+  }
+
+  // Try native parsing for ISO timestamps or named months (e.g. "30 Oct 2026")
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
     return parsed;
-  }
-
-  // Fallback: try to split by '/' or '-'
-  const parts = str.split(/[\/\-]/);
-  if (parts.length === 3) {
-    let day, month, year;
-    if (parts[0].length === 4) {
-      year = parts[0]; month = parts[1]; day = parts[2];
-    } else if (parseInt(parts[0], 10) > 12) {
-      day = parts[0]; month = parts[1]; year = parts[2];
-    } else {
-      month = parts[0]; day = parts[1]; year = parts[2];
-    }
-
-    if (year.length === 2) {
-      year = parseInt(year, 10) > 50 ? `19${year}` : `20${year}`;
-    }
-
-    const normalizedDate = new Date(`${year}-${month}-${day}`);
-    if (!isNaN(normalizedDate.getTime())) {
-      return normalizedDate;
-    }
   }
 
   return new Date();
@@ -145,16 +170,20 @@ class ImportService {
         const rawExportType = String(row.exportType || row['Export Type'] || '').trim().toUpperCase();
         const exportType = isExport ? (rawExportType || (rawDocType.includes('WOPAY') ? 'WOPAY' : 'WPAY')) : '';
 
-        // 3. Priority 1 (Primary): Explicit Place of Supply from row
-        let rawPos = String(row.placeOfSupply || row['Place of Supply'] || row['POS'] || '').trim();
+        // 3. Priority 1 (Primary): Explicit Place of Supply (supports numeric codes, IN-XX, and state names)
+        const rawPosCandidates = [
+          row.placeOfSupply,
+          row['Place of Supply'],
+          row['Delivered State Code'],
+          row['Delivered State (PoS)'],
+          row['POS']
+        ];
         let pos = '';
-        if (rawPos) {
-          const match = rawPos.match(/^(\d{1,2})/);
-          if (match) {
-            const padded = match[1].padStart(2, '0');
-            if (VALID_STATE_CODES.has(padded)) {
-              pos = padded;
-            }
+        for (const cand of rawPosCandidates) {
+          const code = extractStateCode(cand);
+          if (code && VALID_STATE_CODES.has(code)) {
+            pos = code;
+            break;
           }
         }
 
@@ -182,7 +211,40 @@ class ImportService {
 
         const rawAddress = String(row.billingAddress || row['Billing Address'] || row['Customer Address'] || row['Address'] || '').trim();
 
-        invoiceMap.set(invoiceNumber, {
+        const rawEcomOp = String(
+          row.ecomOperatorGstin ||
+          row['E-Com Operator GSTIN'] ||
+          row['Operator GSTIN'] ||
+          row['GSTIN of Flipkart.Com'] ||
+          row['ETIN'] ||
+          ''
+        ).trim().toUpperCase().slice(0, 15);
+
+        const rawEcomSup = String(
+          row.ecomSupplierGstin ||
+          row['Actual Supplier GSTIN'] ||
+          row['E-Com Supplier GSTIN'] ||
+          row['STIN'] ||
+          ''
+        ).trim().toUpperCase().slice(0, 15);
+
+        const rawEcomTableVal =
+          row.ecomReportingTable ||
+          row['E-Commerce Table'] ||
+          row['E-Com Table'] ||
+          row['E-Commerce Reporting Table'] ||
+          '';
+        let ecomReportingTable = normalizeEcomTable(rawEcomTableVal);
+        const isEcomFlag =
+          row.isEcommerce === true ||
+          String(row.isEcommerce || row['Is Ecommerce'] || row['Is E-Commerce'] || '').trim().toLowerCase() === 'true' ||
+          Boolean(ecomReportingTable) ||
+          Boolean(rawEcomOp);
+        if (isEcomFlag && !ecomReportingTable && rawEcomOp) {
+          ecomReportingTable = 'SUPECOM_52';
+        }
+
+        invoiceMap.set(`${docType}:${invoiceNumber}`, {
           firstRow: rowNum,
           invoiceNumber,
           customerName,
@@ -192,15 +254,26 @@ class ImportService {
           invoiceDate: parseExcelDate(row.invoiceDate || row['Invoice Date'] || row['Date']),
           dueDate: row.dueDate || row['Due Date'] ? parseExcelDate(row.dueDate || row['Due Date']) : null,
           documentType: docType,
-          status: normalizeInvoiceStatus(row.status),
+          status: normalizeInvoiceStatus(row.status || row['Status']),
           isExport,
           exportType,
           isReverseCharge: String(row.isReverseCharge || row['RCM'] || '').trim().toLowerCase() === 'true' || rawDocType.includes('RCM'),
+          isEcommerce: Boolean(isEcomFlag),
+          ecomReportingTable,
+          ecomOperatorGstin: (ecomReportingTable === 'SUPECOM_52' || ecomReportingTable === 'SUPECOM_95') ? rawEcomOp : '',
+          ecomSupplierGstin: ecomReportingTable === 'ECOM_95' ? rawEcomSup : '',
+          isSummaryEntry: Boolean(row.isSummaryEntry),
+          summarySource: String(row.summarySource || '').trim().toUpperCase(),
+          notes: String(row.notes || row['Notes'] || '').trim() || undefined,
           rawItems: []
         });
       }
 
-      const invEntry = invoiceMap.get(invoiceNumber);
+      const rawDocTypeLine = String(row.documentType || row['Document Type'] || row['Doc Type'] || row['DocumentType'] || '').trim().toUpperCase();
+      const lineDocType = (rawDocTypeLine.includes('CREDIT') || rawDocTypeLine === 'CN')
+        ? 'CREDIT_NOTE'
+        : ((rawDocTypeLine.includes('DEBIT') || rawDocTypeLine === 'DN') ? 'DEBIT_NOTE' : 'INVOICE');
+      const invEntry = invoiceMap.get(`${lineDocType}:${invoiceNumber}`) || Array.from(invoiceMap.values()).find((x) => x.invoiceNumber === invoiceNumber);
       if (!invEntry.customerName && customerName) invEntry.customerName = customerName;
       if (!invEntry.billingAddress) {
         const rawAddress = String(row.billingAddress || row['Billing Address'] || row['Customer Address'] || row['Address'] || '').trim();
@@ -272,7 +345,23 @@ class ImportService {
         }
       }
 
-      const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
+      const taxPreference = normalizeTaxPreference(
+        row.taxPreference || row['Tax Preference'] || row['Tax Pref'] || row['Supply Type']
+      );
+      if (taxPreference !== 'TAXABLE') {
+        gstRate = 0;
+      }
+
+      const rawCessRate = row.cessRate ?? row['Cess %'] ?? row['CESS %'];
+      const cessRate = (rawCessRate !== '' && rawCessRate !== null && rawCessRate !== undefined && !isNaN(Number(rawCessRate)))
+        ? Number(rawCessRate)
+        : 0;
+      const rawCessAmt = row.cessAmount ?? row['Cess Amount'] ?? row['CESS Amount'] ?? row['CESS Amount Rs.'];
+      const cessAmount = (rawCessAmt !== '' && rawCessAmt !== null && rawCessAmt !== undefined && !isNaN(Number(rawCessAmt)))
+        ? Number(rawCessAmt)
+        : undefined;
+
+      const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || row['HSN Number'] || '').trim();
 
       invEntry.rawItems.push({
         name: itemName,
@@ -282,7 +371,10 @@ class ImportService {
         quantity,
         rate,
         discount,
+        taxPreference,
         gstRate,
+        cessRate,
+        cessAmount,
         taxableAmount: !isNaN(rawTaxable) && rawTaxable > 0 ? rawTaxable : undefined,
         cgstAmount: cgstAmt,
         sgstAmount: sgstAmt,
@@ -295,12 +387,14 @@ class ImportService {
     let skippedCount = 0;
 
     // Bulk fetch existing invoices to optimize database performance
-    const invoiceNumbers = Array.from(invoiceMap.keys());
+    const invoiceNumbers = Array.from(new Set(Array.from(invoiceMap.values()).map((inv) => inv.invoiceNumber)));
     const existingInvoices = await Invoice.find({
       workspaceId,
       invoiceNumber: { $in: invoiceNumbers }
-    }).select('invoiceNumber').lean();
-    const existingInvoiceSet = new Set(existingInvoices.map(inv => inv.invoiceNumber));
+    }).select('invoiceNumber documentType').lean();
+    const existingInvoiceSet = new Set(
+      existingInvoices.map((inv) => `${inv.documentType || 'INVOICE'}:${inv.invoiceNumber}`)
+    );
 
     // Bulk resolve customer profiles to avoid redundant queries
     const customerNames = Array.from(new Set(Array.from(invoiceMap.values()).map(inv => inv.customerName).filter(Boolean)));
@@ -324,7 +418,8 @@ class ImportService {
     // 2. Process each invoice group
     for (const [, inv] of invoiceMap.entries()) {
       try {
-        if (existingInvoiceSet.has(inv.invoiceNumber)) {
+        const dupKey = `${inv.documentType || 'INVOICE'}:${inv.invoiceNumber}`;
+        if (existingInvoiceSet.has(dupKey)) {
           if (options.skipDuplicates !== false) {
             skippedCount++;
             continue;
@@ -373,13 +468,21 @@ class ImportService {
           totalCgst: calc.totalCgst,
           totalSgst: calc.totalSgst,
           totalIgst: calc.totalIgst,
+          totalCess: calc.totalCess || 0,
           totalTax: calc.totalTax,
           grandTotal: calc.grandTotal,
           status: inv.status,
           documentType: inv.documentType || 'INVOICE',
           isExport: inv.isExport,
           exportType: inv.exportType,
-          isReverseCharge: inv.isReverseCharge
+          isReverseCharge: inv.isReverseCharge,
+          isEcommerce: inv.isEcommerce,
+          ecomReportingTable: inv.ecomReportingTable,
+          ecomOperatorGstin: inv.ecomOperatorGstin,
+          ecomSupplierGstin: inv.ecomSupplierGstin,
+          isSummaryEntry: inv.isSummaryEntry,
+          summarySource: inv.summarySource,
+          ...(inv.notes ? { notes: inv.notes } : {})
         });
 
         importedCount++;
@@ -388,10 +491,55 @@ class ImportService {
       }
     }
 
+    let docSeriesImportedCount = 0;
+    if (Array.isArray(options.docSeries) && options.docSeries.length > 0 && mongoose.connection?.readyState === 1) {
+      const candidateGstin = String(supplierGstin || '').trim().toUpperCase();
+      const fallbackSeriesGstin = String(options?.sellerGstin || '').trim().toUpperCase();
+      const cleanGstin = isValidGstin(candidateGstin)
+        ? candidateGstin
+        : (isValidGstin(fallbackSeriesGstin) ? fallbackSeriesGstin : '');
+      for (const s of options.docSeries) {
+        try {
+          const period = String(s?.period || '').trim();
+          const from = String(s?.from || '').trim();
+          const to = String(s?.to || '').trim();
+          const totnum = Math.max(0, Math.round(Number(s?.totnum || 0)));
+          const cancel = Math.max(0, Math.round(Number(s?.cancel || 0)));
+          const net_issue = Math.max(0, Math.round(Number(s?.net_issue ?? (totnum - cancel))));
+          const docNum = Number(s?.docNum || 1);
+          const source = String(s?.source || 'FLIPKART_SUMMARY').trim().toUpperCase();
+          if (!cleanGstin || !period || !from || !to || totnum <= 0 || totnum - cancel !== net_issue) continue;
+
+          await Gstr1DocSeries.findOneAndUpdate(
+            { workspaceId, gstin: cleanGstin, period, source, docNum, from, to },
+            {
+              $set: {
+                workspaceId,
+                gstin: cleanGstin,
+                period,
+                source,
+                docNum,
+                from,
+                to,
+                totnum,
+                cancel,
+                net_issue
+              }
+            },
+            { upsert: true, new: true }
+          );
+          docSeriesImportedCount++;
+        } catch (err) {
+          errors.push({ error: `Document series (${s?.from}-${s?.to}) save failed: ${err.message}` });
+        }
+      }
+    }
+
     return {
       success: errors.length === 0,
       importedCount,
       skippedCount,
+      docSeriesImportedCount,
       totalProcessed: invoiceMap.size,
       errors
     };

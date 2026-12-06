@@ -84,7 +84,7 @@ async function runPhase2Tests() {
       osup_nongst: { txval: 0 }
     },
     itc_elg: {
-      itc_avl: [{ ty: 'OTH', txval: 0, iamt: 10000, camt: 0, samt: 0, csamt: 0 }],
+      itc_avl: [{ ty: 'OTH', iamt: 10000, camt: 0, samt: 0, csamt: 0 }],
       itc_rev: [],
       itc_net: { iamt: 10000, camt: 0, samt: 0, csamt: 0 },
       itc_inelg: []
@@ -95,13 +95,13 @@ async function runPhase2Tests() {
 
   fakeClient.setHandler((url, cfg) => {
     assert.equal(cfg.method || 'PUT', 'PUT');
-    assert.ok(url.includes('/taxpayerapi/dec/v7.0/returns/gstr3b'));
+    assert.ok(url.includes('/taxpayerapi/dec/v0.3/returns/gstr3b'));
     assert.equal(cfg.params.action, 'RETSAVE');
     assert.equal(cfg.params.gstin, gstin);
     assert.equal(cfg.params.ret_period, period);
     assert.equal(cfg.headers.rtn_typ, 'GSTR3B');
     assert.equal(cfg.headers.userrole, 'GSTR3B');
-    assert.equal(cfg.headers.api_version, '7.0');
+    assert.equal(cfg.headers.api_version, '0.3');
     assert.equal(cfg.headers['state-cd'], gstin.slice(0, 2));
 
     // Assert payload body matches
@@ -148,14 +148,14 @@ async function runPhase2Tests() {
   };
 
   fakeClient.setHandler((url, cfg) => {
-    assert.ok(url.includes('/taxpayerapi/dec/v7.0/returns/gstr3b'));
+    assert.ok(url.includes('/taxpayerapi/dec/v0.3/returns/gstr3b'));
     assert.equal(cfg.params.action, 'SAVEOB');
     assert.equal(cfg.params.gstin, gstin);
     assert.equal(cfg.params.ret_period, period);
     const apiVer = cfg.params.api_version || cfg.headers.api_version;
     const userRole = cfg.params.userrole || cfg.headers.userrole;
     const rtnTyp = cfg.params.rtn_typ || cfg.headers.rtn_typ;
-    assert.equal(apiVer, '7.0');
+    assert.equal(apiVer, '0.3');
     assert.equal(userRole, 'GSTR3B');
     assert.equal(rtnTyp, 'GSTR3B');
 

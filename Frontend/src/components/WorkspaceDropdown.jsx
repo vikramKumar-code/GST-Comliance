@@ -186,8 +186,6 @@ export default function WorkspaceDropdown() {
     }
   };
 
-  const [workspacesLoaded, setWorkspacesLoaded] = useState(false);
-
   const activeGstin = user?.gstin || '';
   const hasGstin = Boolean(activeGstin);
 
@@ -203,36 +201,10 @@ export default function WorkspaceDropdown() {
       ? activeWsRecord.name
       : null);
 
-  const [taxpayerLookup, setTaxpayerLookup] = useState(null);
   const cachedTaxpayerName = activeGstin
     ? sessionStorage.getItem(`taxpayer_name_${activeGstin}`)
     : null;
-  const liveTaxpayerName =
-    (taxpayerLookup?.gstin === activeGstin ? taxpayerLookup.name : null) ||
-    cachedTaxpayerName ||
-    resolvedWsName;
-
-  useEffect(() => {
-    if (!activeGstin || cachedTaxpayerName || resolvedWsName) return undefined;
-    if (user?.id && !workspacesLoaded) return undefined;
-    let active = true;
-    searchGstin(activeGstin)
-      .then((data) => {
-        const rawName = data?.tradeName || data?.legalName;
-        if (!active || !rawName) return;
-        const formatted = rawName
-          .toLowerCase()
-          .split(' ')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ');
-        sessionStorage.setItem(`taxpayer_name_${activeGstin}`, formatted);
-        setTaxpayerLookup({ gstin: activeGstin, name: formatted });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [activeGstin, cachedTaxpayerName, resolvedWsName, user?.id, workspacesLoaded]);
+  const liveTaxpayerName = cachedTaxpayerName || resolvedWsName;
 
   const fetchWorkspaces = useCallback(() => {
     if (user?.id) {
@@ -242,10 +214,7 @@ export default function WorkspaceDropdown() {
             setWorkspaces(res.workspaces);
           }
         })
-        .catch(() => {})
-        .finally(() => {
-          setWorkspacesLoaded(true);
-        });
+        .catch(() => {});
     }
   }, [user?.id]);
 
@@ -432,7 +401,7 @@ export default function WorkspaceDropdown() {
       {/* Dropdown Menu */}
       {open && (
         <div
-          className="absolute left-0 mt-2.5 w-[380px] sm:w-[410px] max-w-[95vw] max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in slide-in-from-top-1.5 duration-150 text-xs"
+          className="ct-workspace-menu absolute left-0 mt-2.5 w-[380px] sm:w-[410px] max-w-[95vw] max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in slide-in-from-top-1.5 duration-150 text-xs"
         >
           {/* Executive Header Banner */}
           <div className="px-4 py-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-950/40">

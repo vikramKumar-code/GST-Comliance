@@ -84,7 +84,7 @@ export default function DataTable({
             description={searchTerm ? `No results for "${searchTerm}". Try resetting search.` : emptyDescription}
           />
         ) : (
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="ct-data-table w-full text-left text-xs border-collapse">
             <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
               <tr>
                 {columns.map((col) => (

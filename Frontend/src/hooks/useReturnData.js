@@ -252,9 +252,10 @@ function extractFilings(summary) {
  * This hook does NOT execute RETFILE/EVC filing.
  * Filing execution should be handled by filing page/modal using returns.api.
  */
-export function useReturnData(period, externalExcludedIds) {
+export function useReturnData(period, externalExcludedIds, options = {}) {
   const { user } = useAuth();
   const workspaceId = user?.workspaceId;
+  const enabled = options?.enabled !== false;
 
   const isExternalExclusions = externalExcludedIds !== undefined;
 
@@ -543,8 +544,8 @@ export function useReturnData(period, externalExcludedIds) {
   }, [workspaceId]);
 
   // Individual on-demand fetchers so clicking GSTR-2B only hits GSTR-2B
-  // and clicking GSTR-3B only hits GSTR-3B (saves paid GST API credits).
-  const fetchGstr2bData = useCallback(async (p) => {
+  // and clicking GSTR-3B only hits GSTR-3B (always fetches fresh live portal data on demand).
+  const fetchGstr2bData = useCallback(async (p, fetchOptions = {}) => {
     const targetPeriod = p || periodRef.current;
     if (!targetPeriod) return null;
 
@@ -553,7 +554,9 @@ export function useReturnData(period, externalExcludedIds) {
     setOtherReturnsError(null);
 
     try {
-      const data = await getGstr2b(targetPeriod);
+      const data = await getGstr2b(targetPeriod, {
+        forceSync: fetchOptions?.forceSync !== false
+      });
 
       if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
         return null;
@@ -571,12 +574,7 @@ export function useReturnData(period, externalExcludedIds) {
       const normalized = makeApiError(err);
       setGstr2bData(null);
       setReturnSessionCache(workspaceId, targetPeriod, 'gstr2b', null);
-
-      if (!isNotFound(normalized)) {
-        setOtherReturnsError(normalized);
-      } else {
-        setOtherReturnsError(null);
-      }
+      setOtherReturnsError(normalized);
       return null;
     } finally {
       if (mountedRef.current && requestId === otherReturnsRequestId.current) {
@@ -585,7 +583,7 @@ export function useReturnData(period, externalExcludedIds) {
     }
   }, [workspaceId]);
 
-  const fetchGstr3bData = useCallback(async (p) => {
+  const fetchGstr3bData = useCallback(async (p, fetchOptions = {}) => {
     const targetPeriod = p || periodRef.current;
     if (!targetPeriod) return null;
 
@@ -594,7 +592,9 @@ export function useReturnData(period, externalExcludedIds) {
     setOtherReturnsError(null);
 
     try {
-      const data = await getGstr3b(targetPeriod);
+      const data = await getGstr3b(targetPeriod, {
+        forceSync: fetchOptions?.forceSync !== false
+      });
 
       if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
         return null;
@@ -612,12 +612,7 @@ export function useReturnData(period, externalExcludedIds) {
       const normalized = makeApiError(err);
       setGstr3bData(null);
       setReturnSessionCache(workspaceId, targetPeriod, 'gstr3b', null);
-
-      if (!isNotFound(normalized)) {
-        setOtherReturnsError(normalized);
-      } else {
-        setOtherReturnsError(null);
-      }
+      setOtherReturnsError(normalized);
       return null;
     } finally {
       if (mountedRef.current && requestId === otherReturnsRequestId.current) {
@@ -772,7 +767,7 @@ export function useReturnData(period, externalExcludedIds) {
   // GSTR-1 fetch on period / exclusion / view-mode / portal-session change.
   useEffect(() => {
     let cancelled = false;
-    if (!period) {
+    if (!enabled || !period) {
       Promise.resolve().then(() => {
         if (!cancelled) setGstr1Loading(false);
       });
@@ -801,6 +796,7 @@ export function useReturnData(period, externalExcludedIds) {
       cancelled = true;
     };
   }, [
+    enabled,
     period,
     excludedIdsKey,
     gstr1ViewMode,
@@ -1372,7 +1368,7 @@ export function useReturnData(period, externalExcludedIds) {
       : [];
 
     supecoSecs.forEach((sec, idx) => {
-      const suppval = n(sec?.ttl_val ?? sec?.ttl_txval);
+      const suppval = n(sec?.ttl_txval ?? sec?.ttl_tax ?? sec?.ttl_val);
       const igst = n(sec?.ttl_igst);
       const cgst = n(sec?.ttl_cgst);
       const sgst = n(sec?.ttl_sgst);
@@ -1510,7 +1506,7 @@ export function useReturnData(period, externalExcludedIds) {
       : [];
 
     ecomSecs.forEach((sec, idx) => {
-      const taxable = n(sec?.ttl_val ?? sec?.ttl_txval);
+      const taxable = n(sec?.ttl_txval ?? sec?.ttl_tax ?? sec?.ttl_val);
       const igst = n(sec?.ttl_igst);
       const cgst = n(sec?.ttl_cgst);
       const sgst = n(sec?.ttl_sgst);

@@ -1,8 +1,8 @@
-import { TrendingUp, ArrowDownLeft, Scale } from 'lucide-react';
+import { TrendingUp, ArrowDownLeft, Scale, Coins } from 'lucide-react';
 import { formatCurrency } from '../../utils/format';
 
 /**
- * Return type selector cards for GSTR-1, GSTR-2B, and GSTR-3B
+ * Return type selector cards for GSTR-1, GSTR-2B, GSTR-3B, and GSTR-2X (TCS/TDS)
  */
 export function ReturnSelector({
   selectedReturn,
@@ -13,10 +13,12 @@ export function ReturnSelector({
   isG1Filed = false,
   isG3bFiled = false,
   isG1Ready = false,
-  isG3bReady = false
+  isG3bReady = false,
+  isG2xFiled = false,
+  g2xCount = 0
 }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
       {/* GSTR-1 Card */}
       <button
         type="button"
@@ -169,6 +171,57 @@ export function ReturnSelector({
           }`}
         >
           {isG3bFiled ? 'Filed ✅' : isG3bReady ? 'Offset Done 📋' : 'Net: Not available'}
+        </span>
+      </button>
+
+      {/* GSTR-2X Card (TCS / TDS Credit Received) */}
+      <button
+        type="button"
+        onClick={() => onSelectReturn('gstr2x')}
+        className={`relative group w-full p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer text-left flex items-center justify-between overflow-hidden ${
+          selectedReturn === 'gstr2x'
+            ? 'bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 border-amber-500 text-white shadow-lg shadow-amber-500/25 ring-2 ring-amber-400/40 translate-y-[-1px]'
+            : 'bg-white hover:bg-gradient-to-r hover:from-amber-50/60 hover:to-orange-50/40 border-slate-200 hover:border-amber-300 text-slate-800 hover:shadow-xs'
+        }`}
+        aria-pressed={selectedReturn === 'gstr2x'}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+              selectedReturn === 'gstr2x'
+                ? 'bg-white/20 text-white backdrop-blur-xs'
+                : 'bg-amber-50 text-amber-600 border border-amber-100'
+            }`}
+          >
+            <Coins className="w-4 h-4" />
+          </div>
+          <div className="truncate">
+            <span
+              className={`text-sm font-bold block leading-tight ${
+                selectedReturn === 'gstr2x' ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              GSTR-2X
+            </span>
+            <span
+              className={`text-[11px] font-medium leading-none block truncate mt-0.5 ${
+                selectedReturn === 'gstr2x' ? 'text-amber-100' : 'text-slate-500'
+              }`}
+            >
+              TCS / TDS Credit
+            </span>
+          </div>
+        </div>
+        <span
+          className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg shrink-0 ml-2 transition-colors ${
+            isG2xFiled
+              ? selectedReturn === 'gstr2x' ? 'bg-emerald-500 text-white shadow-xs' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+              : selectedReturn === 'gstr2x'
+              ? 'bg-white text-amber-800 shadow-xs'
+              : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+          }`}
+        >
+          {isG2xFiled ? 'Filed ✅' : g2xCount > 0 ? `${g2xCount} Rec` : 'On Click'}
         </span>
       </button>
     </div>

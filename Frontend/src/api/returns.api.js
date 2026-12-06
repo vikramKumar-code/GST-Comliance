@@ -242,8 +242,9 @@ export function createReturnIdempotencyKey(action, period, userId) {
 export const getReturnsSummary = async (period, options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: false });
   const forceSync = Boolean(options?.forceSync);
+  const fetchRetTrack = Boolean(options?.fetchRetTrack);
 
-  if (forceSync) {
+  if (forceSync || fetchRetTrack) {
     invalidateRequestCache(`summary:${normalizedPeriod || 'ALL'}`);
   }
 
@@ -252,7 +253,8 @@ export const getReturnsSummary = async (period, options = {}) => {
     () => client.get('/returns/summary', {
       params: compact({
         period: normalizedPeriod,
-        forceSync: forceSync ? 'true' : undefined
+        forceSync: forceSync ? 'true' : undefined,
+        fetchRetTrack: fetchRetTrack ? 'true' : undefined
       })
     }),
     { ttlMs: forceSync ? 0 : 30 * 1000 }
@@ -284,6 +286,25 @@ export const getGstr2b = async (period, options = {}) => {
       period: normalizedPeriod,
       forceSync: options?.forceSync ? 'true' : undefined
     })
+  });
+};
+
+/**
+ * Trigger on-demand GSTR-2B generation (GEN2B) on the GST portal.
+ */
+export const generateGstr2bOnDemand = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post('/returns/gstr2b/generate', { period: normalizedPeriod });
+};
+
+/**
+ * Check status of an on-demand GSTR-2B generation request (GENSTS2B).
+ */
+export const getGstr2bGenStatus = async (period, refId) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  const cleanRef = String(refId || '').trim();
+  return client.get('/returns/gstr2b/status', {
+    params: { period: normalizedPeriod, refId: cleanRef }
   });
 };
 
@@ -925,4 +946,111 @@ export const seedSampleInvoices = async (period) => {
       period: normalizedPeriod
     })
   );
+};
+
+/* -------------------------------------------------------------------------- */
+/* GSTR-2X (TDS & TCS Credit Received)                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Fetch GSTR-2X TDS & TCS credit received data on demand.
+ * Uses 5-minute client cache unless forceSync=true to save TaxPro API calls.
+ */
+export const getGstr2x = async (period, { recType, fromTime, forceSync = false } = {}) => {
+  const normalizedPeriod = assertPeriod(period);
+  const cleanRecType = recType ? String(recType).trim().toUpperCase() : undefined;
+  const cleanFromTime = fromTime ? String(fromTime).trim() : undefined;
+  const wsKey = typeof window !== 'undefined'
+    ? (localStorage.getItem('active_workspace_id') || 'default')
+    : 'default';
+  const cacheKey = `gstr2x:${wsKey}:${normalizedPeriod}:${cleanRecType || 'ALL'}:${cleanFromTime || 'NONE'}`;
+
+  if (forceSync) {
+    invalidateRequestCache(`gstr2x:${wsKey}:${normalizedPeriod}`);
+  }
+
+  return runDeduplicatedRequest(
+    cacheKey,
+    () =>
+      client.get('/returns/gstr2x', {
+        params: compact({
+          period: normalizedPeriod,
+          recType: cleanRecType,
+          fromTime: cleanFromTime,
+          forceSync: forceSync ? 'true' : undefined
+        })
+      }),
+    { ttlMs: forceSync ? 0 : 5 * 60 * 1000 }
+  );
+};
+
+/**
+ * Save Accept (A) / Reject (R) TDS/TCS decisions on GST Portal (RETSAVE).
+ */
+export const saveGstr2x = async ({
+  period,
+  tds,
+  tdsa,
+  tcs,
+  tcsa,
+  username,
+  userId,
+  idempotencyKey
+}) => {
+  const normalizedPeriod = assertPeriod(period);
+  const body = compact({
+    period: normalizedPeriod,
+    tds,
+    tdsa,
+    tcs,
+    tcsa,
+    username: normalizeUsername(username)
+  });
+
+  const config = filingConfig('gstr2x-save', normalizedPeriod, userId, idempotencyKey);
+  const res = await client.post('/returns/gstr2x/save', body, config);
+  invalidateRequestCache('gstr2x:');
+  return res;
+};
+
+/**
+ * File GSTR-2X with EVC verification (RETFILE) so accepted TCS/TDS credits post to Cash Ledger.
+ */
+export const fileGstr2xWithEvc = async ({
+  period,
+  otp,
+  pan,
+  alreadyPrepared = false,
+  tds,
+  tdsa,
+  tcs,
+  tcsa,
+  summaryData,
+  username,
+  userId,
+  idempotencyKey
+}) => {
+  const normalizedPeriod = assertPeriod(period);
+  const normalizedOtp = assertEvcOtp(otp);
+  const normalizedPan = assertPan(pan);
+
+  const body = compact({
+    period: normalizedPeriod,
+    otp: normalizedOtp,
+    pan: normalizedPan,
+    alreadyPrepared: Boolean(alreadyPrepared),
+    tds,
+    tdsa,
+    tcs,
+    tcsa,
+    summaryData,
+    username: normalizeUsername(username)
+  });
+
+  const config = filingConfig('gstr2x-file-evc', normalizedPeriod, userId, idempotencyKey);
+  const res = await postReturnMutation('/returns/gstr2x/file-evc', body, config, {
+    includeLedger: true
+  });
+  invalidateRequestCache('gstr2x:');
+  return res;
 };

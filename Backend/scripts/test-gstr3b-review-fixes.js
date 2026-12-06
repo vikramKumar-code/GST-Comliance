@@ -458,6 +458,230 @@ async function runReviewFixesVerification() {
     console.log('   ✓ hasPositivePditc safely evaluates positive ITC for both object and array formats');
   }
 
+  // 9. Strict GSTN GSTR-3B RETSAVE schema hardening
+  console.log('\n9. Testing strict GSTN GSTR-3B RETSAVE schema hardening...');
+
+  // 9.1 Array tx_pmt, trans_desc typo, lowercase enum, and igst/cess fee must all be rejected
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      tx_pmt: [{ trans_typ: 30002, trans_desc: 'Other than reverse charge', liab_ldg_id: 30002, igst: { tx: 10, intr: 0, fee: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0, fee: 0 } }]
+    }),
+    (err) => err.message.includes('must be an object')
+  );
+
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      tx_pmt: {
+        tx_py: [{ trans_typ: 30002, trans_desc: 'Other than reverse charge', liab_ldg_id: 30002 }]
+      }
+    }),
+    (err) => err.message.includes("'trans_desc' is not an allowed field")
+  );
+
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      tx_pmt: {
+        tx_py: [{ trans_typ: 30002, tran_desc: 'Other than reverse charge', liab_ldg_id: 30002 }]
+      }
+    }),
+    (err) => err.message.includes('tran_desc must match')
+  );
+
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      tx_pmt: {
+        tx_py: [{ trans_typ: 30002, tran_desc: 'Other than Reverse Charge', liab_ldg_id: 30002, igst: { tx: 100, intr: 0, fee: 0 } }]
+      }
+    }),
+    (err) => err.message.includes("'fee' is not an allowed field")
+  );
+
+  // 9.2 Compliant tx_pmt object + intr_ltfee.ltfee_details must pass
+  assert.equal(
+    Gstr3bService.validatePayload({
+      ...validPayload,
+      intr_ltfee: {
+        intr_details: { iamt: 0, camt: 10, samt: 10, csamt: 0 },
+        ltfee_details: { camt: 250, samt: 250 }
+      },
+      tx_pmt: {
+        tx_py: [{
+          trans_typ: 30002,
+          tran_desc: 'Other than Reverse Charge',
+          liab_ldg_id: 11191,
+          igst: { tx: 580, intr: 0 },
+          cgst: { tx: 0, intr: 10, fee: 250 },
+          sgst: { tx: 0, intr: 10, fee: 250 },
+          cess: { tx: 0, intr: 0 }
+        }]
+      }
+    }),
+    true
+  );
+
+  // 9.3 inter_sup csamt and foreign POS 96 must be rejected
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      inter_sup: { comp_details: [{ pos: '07', txval: 1000, iamt: 180, csamt: 0 }] }
+    }),
+    (err) => err.message.includes("'csamt' is not an allowed field")
+  );
+  assert.throws(
+    () => Gstr3bService.validatePayload({
+      ...validPayload,
+      inter_sup: { unreg_details: [{ pos: '96', txval: 1000, iamt: 180 }] }
+    }),
+    (err) => err.message.includes("invalid Place of Supply '96'")
+  );
+
+  // 9.4 preparePayload omits tx_pmt from RETSAVE and populates eco_dtls + inward_sup.isup_details
+  const Invoice = require('../src/models/Invoice');
+  const Bill = require('../src/models/Bill');
+  const origInvFind = Invoice.find;
+  const origBillFind = Bill.find;
+  try {
+    Invoice.find = () => ({
+      lean: async () => [
+        {
+          _id: 'inv_reg_1',
+          invoiceDate: new Date('2026-10-10T00:00:00Z'),
+          placeOfSupply: '06',
+          status: 'Sent',
+          subTotal: 1000,
+          totalIgst: 0,
+          totalCgst: 90,
+          totalSgst: 90,
+          totalCess: 0
+        },
+        {
+          _id: 'inv_eco_95_op',
+          invoiceDate: new Date('2026-10-11T00:00:00Z'),
+          placeOfSupply: '07',
+          status: 'Sent',
+          ecomReportingTable: 'ECOM_95',
+          subTotal: 500,
+          totalIgst: 90,
+          totalCgst: 0,
+          totalSgst: 0,
+          totalCess: 0
+        },
+        {
+          _id: 'inv_supeco_95',
+          invoiceDate: new Date('2026-10-12T00:00:00Z'),
+          placeOfSupply: '06',
+          status: 'Sent',
+          ecomReportingTable: 'SUPECOM_95',
+          subTotal: 300,
+          totalIgst: 0,
+          totalCgst: 27,
+          totalSgst: 27,
+          totalCess: 0
+        }
+      ]
+    });
+    Bill.find = () => ({
+      lean: async () => [
+        {
+          _id: 'bill_exempt_inter',
+          billDate: new Date('2026-10-12T00:00:00Z'),
+          vendorGstin: '27AAAAA0000A1Z5',
+          placeOfSupply: '27',
+          status: 'Pending',
+          isExempt: true,
+          subTotal: 400
+        },
+        {
+          _id: 'bill_nongst_intra',
+          billDate: new Date('2026-10-13T00:00:00Z'),
+          placeOfSupply: '06',
+          status: 'Pending',
+          isNonGst: true,
+          subTotal: 250
+        }
+      ]
+    });
+
+    const prepared3b = await Gstr3bService.preparePayload('507f1f77bcf86cd799439011', '06AFAPT9615D1ZH', '102026', {
+      body: {
+        intr_ltfee: {
+          intr_details: { iamt: 0, camt: 5, samt: 5, csamt: 0 },
+          ltfee_details: { camt: 100, samt: 100 }
+        }
+      }
+    });
+
+    assert.strictEqual(prepared3b.payload.tx_pmt, undefined, 'RETSAVE payload must omit tx_pmt');
+    assert.strictEqual(prepared3b.payload.sup_details.osup_det.txval, 1000, 'SUPECOM_95 & ECOM_95 must not pollute 3.1(a)');
+    assert.strictEqual(prepared3b.payload.eco_dtls.eco_sup.txval, 500);
+    assert.strictEqual(prepared3b.payload.eco_dtls.eco_sup.iamt, 90);
+    assert.strictEqual(prepared3b.payload.eco_dtls.eco_reg_sup.txval, 300);
+    assert.deepStrictEqual(prepared3b.payload.inward_sup.isup_details, [
+      { ty: 'GST', inter: 400, intra: 0 },
+      { ty: 'NONGST', inter: 0, intra: 250 }
+    ]);
+    assert.strictEqual(prepared3b.payload.intr_ltfee.intr_details.camt, 5);
+    assert.strictEqual(prepared3b.payload.intr_ltfee.ltfee_details.camt, 100);
+    assert.strictEqual(Gstr3bService.validatePayload(prepared3b.payload), true);
+  } finally {
+    Invoice.find = origInvFind;
+    Bill.find = origBillFind;
+  }
+
+  // 9.5 TaxProProvider.saveGstr3b rejects mismatched payload gstin/ret_period
+  await assert.rejects(
+    async () => provider.saveGstr3b({ gstin: '27AABCU9603R1ZN', ret_period: '102026' }, {
+      gstin: '06AFAPT9615D1ZH',
+      period: '102026',
+      username: 'testuser',
+      token: 'token123'
+    }),
+    (err) => err.message.includes('does not match request GSTIN')
+  );
+
+  // 9.6 returnsController.saveGstr3b validates explicit RETSAVE payload before calling provider
+  const Workspace = require('../src/models/Workspace');
+  const origWsFindById = Workspace.findById;
+  const origWsFindOne = Workspace.findOne;
+  const returnsController = require('../src/controllers/returns.controller');
+  let controllerSaveErr = null;
+  try {
+    const mockWs = { _id: '507f1f77bcf86cd799439011', gstin: '06AFAPT9615D1ZH', status: 'ACTIVE' };
+    Workspace.findById = () => ({ select: () => ({ lean: async () => mockWs }), lean: async () => mockWs });
+    Workspace.findOne = () => ({ select: () => ({ lean: async () => mockWs }), lean: async () => mockWs });
+    await returnsController.saveGstr3b(
+      {
+        workspaceId: '507f1f77bcf86cd799439011',
+        gstin: '06AFAPT9615D1ZH',
+        gstToken: 'token123',
+        query: { period: '102026' },
+        body: {
+          period: '102026',
+          payload: {
+            gstin: '06AFAPT9615D1ZH',
+            ret_period: '102026',
+            sup_details: { osup_det: { txval: 100, iamt: 18, camt: 0, samt: 0, csamt: 0 } },
+            itc_elg: validPayload.itc_elg,
+            tx_pmt: [{ trans_typ: 30002, trans_desc: 'Other than reverse charge', liab_ldg_id: 30002 }]
+          }
+        },
+        user: { gstin: '06AFAPT9615D1ZH' }
+      },
+      {},
+      (err) => { controllerSaveErr = err; }
+    );
+  } finally {
+    Workspace.findById = origWsFindById;
+    Workspace.findOne = origWsFindOne;
+  }
+  assert.ok(controllerSaveErr, 'explicit saveGstr3b must reject malformed array tx_pmt');
+  assert.ok(controllerSaveErr.message.includes('GSTR-3B Schema Error (tx_pmt): must be an object'));
+  console.log('   ✓ Strict GSTN GSTR-3B RETSAVE builder, validators, provider, and controller checks passed');
+
   console.log('\n======================================================');
   console.log('🎉 ALL GSTR-3B SERVICE & TAXPRO REVIEW FIXES VERIFIED 100%!');
   console.log('======================================================');

@@ -75,7 +75,7 @@ async function runPhase1Tests() {
   console.log('▶ [1/5] Testing RETSUM (Get GSTR-3B Details)...');
   fakeClient.setHandler((url, cfg) => {
     assert.equal(cfg.method, undefined); // Default GET
-    assert.ok(url.includes('/taxpayerapi/dec/v7.0/returns/gstr3b') || url.includes('/returns/gstr3b'));
+    assert.ok(url.includes('/taxpayerapi/dec/v0.3/returns/gstr3b'));
     assert.equal(cfg.params.action, 'RETSUM');
     assert.equal(cfg.params.gstin, gstin);
     assert.equal(cfg.params.ret_period, period);

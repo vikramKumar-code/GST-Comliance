@@ -44,7 +44,10 @@ const EVC_FORM_TYPES = [
   'GSTR-1',
   'R3B',
   'GSTR3B',
-  'GSTR-3B'
+  'GSTR-3B',
+  'R2X',
+  'GSTR2X',
+  'GSTR-2X'
 ];
 
 const NIL_RETURN_TYPES = ['GSTR1', 'GSTR3B'];

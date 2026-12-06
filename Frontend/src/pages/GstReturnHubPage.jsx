@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getLastMonthPeriod } from '../hooks/useReturns';
 
@@ -13,8 +13,7 @@ import {
   getDueDateDisplay,
   totalTaxForRows,
   buildSectionCards,
-  computeGstr3bOffsetPreview,
-  sumGstr3bTaxHeads
+  computeGstr3bHubPreview
 } from '../utils/returnHelpers';
 import {
   isValidPeriod,
@@ -44,6 +43,7 @@ import AuthScreen from '../components/returns/AuthScreen';
 import ReturnSelector from '../components/returns/ReturnSelector';
 import Gstr1Dashboard from '../components/returns/Gstr1Dashboard';
 import Gstr2bView from '../components/returns/Gstr2bView';
+import Gstr2xView from '../components/returns/Gstr2xView';
 import Gstr3bView from '../components/returns/Gstr3bView';
 import SectionCards from '../components/returns/SectionCards';
 import ActionBar from '../components/returns/ActionBar';
@@ -63,6 +63,12 @@ import { prepareGstr1Filing } from '../api/returns.api';
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
+const ALLOWED_RETURN_PATHS = new Set([
+  '/notices',
+  '/returns/summary',
+  '/returns/filing-history'
+]);
+
 function normalizeReturnKey(value) {
   const raw = String(value || '')
     .toLowerCase()
@@ -70,6 +76,7 @@ function normalizeReturnKey(value) {
 
   if (raw === 'gstr1' || raw === 'r1' || raw === '1') return 'gstr1';
   if (raw === 'gstr2b' || raw === 'r2b' || raw === '2b') return 'gstr2b';
+  if (raw === 'gstr2x' || raw === 'r2x' || raw === '2x' || raw === 'tcs') return 'gstr2x';
   if (raw === 'gstr3b' || raw === 'r3b' || raw === '3b' || raw === 'gstr3') {
     return 'gstr3b';
   }
@@ -117,7 +124,8 @@ function getIssueLabel(issue, fallback = 'Unknown') {
  * - GSTR-1 local prepare blocking issues are surfaced before filing
  */
 export default function GstReturnHubPage() {
-  const { user } = useAuth();
+  const { user, markPortalSessionVerified } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   /* ------------------------------------------------------------------------ */
@@ -126,6 +134,9 @@ export default function GstReturnHubPage() {
 
   const urlPeriod = searchParams.get('period');
   const urlReturn = searchParams.get('return');
+  const rawReturnTo = String(searchParams.get('returnTo') || '').trim();
+  const safeReturnTo = ALLOWED_RETURN_PATHS.has(rawReturnTo) ? rawReturnTo : null;
+  const forcePortalAuth = searchParams.get('portalAuth') === '1';
 
   const initialPeriod = useMemo(() => {
     const p = String(urlPeriod || '').trim();
@@ -139,6 +150,7 @@ export default function GstReturnHubPage() {
 
   const [period, setPeriod] = useState(initialPeriod);
   const [selectedReturn, setSelectedReturn] = useState(initialReturn);
+  const [gstr2xData, setGstr2xData] = useState(null);
 
   const periodRef = useRef(period);
   const selectedReturnRef = useRef(selectedReturn);
@@ -206,6 +218,8 @@ export default function GstReturnHubPage() {
     (value) => setVerifiedState({ key: authStateKey, value }),
     [authStateKey]
   );
+
+  const showAuthScreen = forcePortalAuth || !isVerified;
 
   const [authGstinOverride, setAuthGstinOverride] = useState(null);
   const authGstin =
@@ -413,27 +427,77 @@ export default function GstReturnHubPage() {
     gstr3bFiling,
     gstr1ReadyFiling,
     gstr3bReadyFiling
-  } = useReturnData(period);
+  } = useReturnData(period, undefined, { enabled: !showAuthScreen });
 
   /* ------------------------------------------------------------------------ */
   /* Auth handlers                                                            */
   /* ------------------------------------------------------------------------ */
 
-  const handleAuthSuccess = useCallback(() => {
-    setIsVerified(true);
-    setAuthErrorMsg(null);
-    setAuthSuccessMsg('GST portal session verified.');
-    setNotice({
-      type: 'success',
-      message: 'GST portal session verified. Loading live return data...'
-    });
+  const handleAuthSuccess = useCallback(
+    (payload = {}) => {
+      markPortalSessionVerified?.(payload);
+      setIsVerified(true);
+      setAuthErrorMsg(null);
+      setAuthSuccessMsg('GST portal session verified.');
 
-    fetchGstr1Data(period, undefined, gstr1ViewMode === 'taxpro');
+      if (safeReturnTo) {
+        navigate(safeReturnTo, { replace: true });
+        return;
+      }
+
+      if (forcePortalAuth) {
+        const next = new URLSearchParams(searchParams);
+        next.set('period', period);
+        next.set('return', selectedReturn);
+        next.delete('portalAuth');
+        next.delete('returnTo');
+        setSearchParams(next, { replace: true });
+      }
+
+      setNotice({
+        type: 'success',
+        message: 'GST portal session verified. Loading live return data...'
+      });
+
+      fetchGstr1Data(period, undefined, gstr1ViewMode === 'taxpro');
+    },
+    [
+      markPortalSessionVerified,
+      setIsVerified,
+      safeReturnTo,
+      navigate,
+      forcePortalAuth,
+      searchParams,
+      selectedReturn,
+      setSearchParams,
+      period,
+      gstr1ViewMode,
+      fetchGstr1Data
+    ]
+  );
+
+  const handleBackToCaller = useCallback(() => {
+    if (safeReturnTo) {
+      navigate(safeReturnTo);
+      return;
+    }
+
+    if (forcePortalAuth) {
+      const next = new URLSearchParams(searchParams);
+      next.set('period', period);
+      next.set('return', selectedReturn);
+      next.delete('portalAuth');
+      next.delete('returnTo');
+      setSearchParams(next, { replace: true });
+    }
   }, [
+    safeReturnTo,
+    navigate,
+    forcePortalAuth,
+    searchParams,
     period,
-    gstr1ViewMode,
-    fetchGstr1Data,
-    setIsVerified
+    selectedReturn,
+    setSearchParams
   ]);
 
   const handleSwitchGstin = useCallback(() => {
@@ -494,6 +558,7 @@ export default function GstReturnHubPage() {
       setSaveResult(null);
       setSavedDraftRefId(null);
       setFilingPending(null);
+      setGstr2xData(null);
       setActiveSectionKey(null);
       setNotice(null);
     },
@@ -1055,7 +1120,7 @@ export default function GstReturnHubPage() {
   /* RENDER: AUTH SCREEN                                                      */
   /* ------------------------------------------------------------------------ */
 
-  if (!isVerified) {
+  if (showAuthScreen) {
     return (
       <AuthScreen
         authGstin={authGstin}
@@ -1079,6 +1144,24 @@ export default function GstReturnHubPage() {
         authSuccessMsg={authSuccessMsg}
         setAuthSuccessMsg={setAuthSuccessMsg}
         onVerifySuccess={handleAuthSuccess}
+        contextNotice={
+          safeReturnTo === '/notices'
+            ? 'Verifying OTP here links this taxpayer for both GST Return Hub and Orders & Notices. After verification you will return to Notices & Alerts automatically.'
+            : null
+        }
+        submitVerifyLabel={
+          safeReturnTo === '/notices' ? 'Verify OTP & Return to Notices →' : undefined
+        }
+        onCancelRedirect={
+          safeReturnTo || (forcePortalAuth && isVerified) ? handleBackToCaller : undefined
+        }
+        cancelRedirectLabel={
+          safeReturnTo === '/notices'
+            ? 'Back to Notices & Alerts'
+            : safeReturnTo
+              ? 'Go Back'
+              : 'Back to GST Return Hub'
+        }
       />
     );
   }
@@ -1197,6 +1280,8 @@ export default function GstReturnHubPage() {
         isG3bFiled={Boolean(gstr3bFiling)}
         isG1Ready={Boolean(gstr1ReadyFiling)}
         isG3bReady={Boolean(gstr3bReadyFiling)}
+        isG2xFiled={Boolean(gstr2xData?.filing?.status === 'Filed' && gstr2xData?.filing?.arn)}
+        g2xCount={Number(gstr2xData?.computedTotals?.totalRecords || 0)}
       />
 
       {/* DRC Audit Simulator */}
@@ -1296,6 +1381,42 @@ export default function GstReturnHubPage() {
         />
       )}
 
+      {/* GSTR-2X View (TDS & TCS Credit Received - strict on-demand) */}
+      {selectedReturn === 'gstr2x' && (
+        <Gstr2xView
+          period={period}
+          gstin={authGstin}
+          username={authUsername}
+          userId={user?._id || user?.id}
+          gstr2xData={gstr2xData}
+          setGstr2xData={setGstr2xData}
+          onFilingSuccess={(res) => {
+            setNotice({
+              type: 'success',
+              message: res?.message || `GSTR-2X filed successfully (ARN: ${res?.arn || res?.ack_num}).`
+            });
+            setGstr2xData((prev) =>
+              prev
+                ? {
+                  ...prev,
+                  filing: {
+                    status: 'Filed',
+                    arn: res?.arn || res?.ack_num || '',
+                    ackNumber: res?.ack_num || res?.arn || ''
+                  }
+                }
+                : prev
+            );
+            if (typeof window !== 'undefined' && window.sessionStorage) {
+              const staleCash = Object.keys(sessionStorage).filter((k) =>
+                k.startsWith('gst_cache_cash_ledger_')
+              );
+              staleCash.forEach((k) => sessionStorage.removeItem(k));
+            }
+          }}
+        />
+      )}
+
       {/* Modals Container rendered at the end */}
       <div ref={modalContainerRef}>
         {/* Pre-Filing Summary Review Modal */}
@@ -1308,6 +1429,7 @@ export default function GstReturnHubPage() {
           gstr1Summary={summary}
           sectionDetails={sectionDetails}
           validationIssues={validationIssues}
+          gstr3bData={gstr3bData}
           g3bOutwardRows={g3bOutwardRows}
           g3bRcmRows={g3bRcmRows}
           g3bItcRows={g3bItcRows}
@@ -1320,105 +1442,117 @@ export default function GstReturnHubPage() {
           onConfirmAndProceed={() => openEvcModal(preFilingTargetType)}
         />
 
-        {/* In-App PMT-06 Challan Generation Modal */}
+        {/* In-App PMT-06 Challan Generation Modal + EVC Filing Modal */}
         {(() => {
-          const hubOutHeads = g3bOutwardRows?.length
-            ? sumGstr3bTaxHeads(g3bOutwardRows)
-            : {
-              igst: 0,
-              cgst: outwardLiability ? Math.round(outwardLiability / 2) : 0,
-              sgst: outwardLiability ? Math.round(outwardLiability / 2) : 0,
-              cess: 0
-            };
-          const hubRcmHeads = g3bRcmRows?.length
-            ? sumGstr3bTaxHeads(g3bRcmRows)
-            : {
-              igst: 0,
-              cgst: rcmLiability ? Math.round(rcmLiability / 2) : 0,
-              sgst: rcmLiability ? Math.round(rcmLiability / 2) : 0,
-              cess: 0
-            };
-          const hubItcHeads = g3bItcRows?.length
-            ? sumGstr3bTaxHeads(g3bItcRows)
-            : {
-              igst: 0,
-              cgst: g3bItcAvailable ? Math.round(g3bItcAvailable / 2) : 0,
-              sgst: g3bItcAvailable ? Math.round(g3bItcAvailable / 2) : 0,
-              cess: 0
-            };
           const activeHubLedger = preFilingExtra?.cashLedger || null;
-          const hubOffset = computeGstr3bOffsetPreview({
-            igstLiability: hubOutHeads.igst,
-            cgstLiability: hubOutHeads.cgst,
-            sgstLiability: hubOutHeads.sgst,
-            cessLiability: hubOutHeads.cess,
-            rcmIgstLiability: hubRcmHeads.igst,
-            rcmCgstLiability: hubRcmHeads.cgst,
-            rcmSgstLiability: hubRcmHeads.sgst,
-            rcmCessLiability: hubRcmHeads.cess,
-            igstTable4Itc: hubItcHeads.igst,
-            cgstTable4Itc: hubItcHeads.cgst,
-            sgstTable4Itc: hubItcHeads.sgst,
-            cessTable4Itc: hubItcHeads.cess,
+          const hubOffset = computeGstr3bHubPreview({
+            gstr3bData,
+            g3bOutwardRows,
+            g3bRcmRows,
+            g3bItcRows,
+            outwardLiability,
+            rcmLiability,
+            g3bItcAvailable,
+            outwardTaxableTurnover,
             cashLedger: activeHubLedger
           });
           const overrideHeads = challanShortfallOverride?.shortfallHeads || null;
           const overrideTotal = Number(challanShortfallOverride?.totalShortfall || 0);
           return (
-            <ChallanModal
-              isOpen={isHubChallanOpen}
-              onClose={() => {
-                setIsHubChallanOpen(false);
-                setChallanShortfallOverride(null);
-              }}
-              gstin={authGstin}
-              period={period}
-              outwardLiability={hubOffset.totalLiability}
-              cashShortage={
-                overrideTotal > 0
-                  ? overrideTotal
-                  : (activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded)
-              }
-              taxBreakdown={
-                overrideHeads
-                  ? {
-                    cgst: Number(overrideHeads.cgst?.tx || 0),
-                    sgst: Number(overrideHeads.sgst?.tx || 0),
-                    igst: Number(overrideHeads.igst?.tx || 0),
-                    cess: Number(overrideHeads.cess?.tx || 0),
-                    total: overrideTotal,
-                    shortfallHeads: overrideHeads
-                  }
-                  : {
-                    cgst: activeHubLedger ? hubOffset.cgstShortage : hubOffset.netCgstNeeded,
-                    sgst: activeHubLedger ? hubOffset.sgstShortage : hubOffset.netSgstNeeded,
-                    igst: activeHubLedger ? hubOffset.igstShortage : hubOffset.netIgstNeeded,
-                    cess: activeHubLedger ? hubOffset.cessShortage : hubOffset.netCessNeeded,
-                    total: activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded
-                  }
-              }
-              onBalanceUpdated={(fresh) => {
-                const data = fresh?.data || fresh;
-                setPreFilingExtra((prev) => ({ ...(prev || {}), cashLedger: data }));
-                setChallanShortfallOverride(null);
-                if (typeof window !== 'undefined' && window.sessionStorage && period && data) {
-                  try {
-                    sessionStorage.setItem(
-                      `gst_cache_cash_ledger_${authGstin || 'default'}_${period}`,
-                      JSON.stringify(data)
-                    );
-                  } catch {
-                    // Non-critical session cache sync
-                  }
+            <>
+              <ChallanModal
+                isOpen={isHubChallanOpen}
+                onClose={() => {
+                  setIsHubChallanOpen(false);
+                  setChallanShortfallOverride(null);
+                }}
+                gstin={authGstin}
+                period={period}
+                outwardLiability={hubOffset.totalLiability}
+                cashShortage={
+                  overrideTotal > 0
+                    ? overrideTotal
+                    : (activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded)
                 }
-                fetchGstr3bData(period);
-              }}
-              onProceedToFile={() => {
-                setIsHubChallanOpen(false);
-                setChallanShortfallOverride(null);
-                openEvcModal('GSTR3B');
-              }}
-            />
+                taxBreakdown={
+                  overrideHeads
+                    ? {
+                      cgst: Number(overrideHeads.cgst?.tx || 0),
+                      sgst: Number(overrideHeads.sgst?.tx || 0),
+                      igst: Number(overrideHeads.igst?.tx || 0),
+                      cess: Number(overrideHeads.cess?.tx || 0),
+                      total: overrideTotal,
+                      shortfallHeads: overrideHeads
+                    }
+                    : {
+                      cgst: activeHubLedger ? hubOffset.cgstShortage : hubOffset.netCgstNeeded,
+                      sgst: activeHubLedger ? hubOffset.sgstShortage : hubOffset.netSgstNeeded,
+                      igst: activeHubLedger ? hubOffset.igstShortage : hubOffset.netIgstNeeded,
+                      cess: activeHubLedger ? hubOffset.cessShortage : hubOffset.netCessNeeded,
+                      total: activeHubLedger ? hubOffset.totalShortage : hubOffset.totalNetCashNeeded,
+                      shortfallHeads: activeHubLedger ? hubOffset.shortfallHeads : hubOffset.requiredMinorHeads
+                    }
+                }
+                onBalanceUpdated={(fresh) => {
+                  const data = fresh?.data || fresh;
+                  setPreFilingExtra((prev) => ({ ...(prev || {}), cashLedger: data }));
+                  setChallanShortfallOverride(null);
+                  if (typeof window !== 'undefined' && window.sessionStorage && period && data) {
+                    try {
+                      sessionStorage.setItem(
+                        `gst_cache_cash_ledger_${authGstin || 'default'}_${period}`,
+                        JSON.stringify(data)
+                      );
+                    } catch {
+                      // Non-critical session cache sync
+                    }
+                  }
+                  fetchGstr3bData(period);
+                }}
+                onProceedToFile={() => {
+                  setIsHubChallanOpen(false);
+                  setChallanShortfallOverride(null);
+                  openEvcModal('GSTR3B');
+                }}
+              />
+
+              {/* EVC Filing Modal */}
+              <Gstr1EvcModal
+                isOpen={isEvcModalOpen}
+                onClose={() => setIsEvcModalOpen(false)}
+                period={period}
+                gstin={authGstin}
+                username={authUsername}
+                workspaceName={
+                  user?.workspaceName || user?.currentWorkspace?.name || ''
+                }
+                returnType={evcReturnType}
+                summary={
+                  evcReturnType === 'GSTR3B'
+                    ? {
+                      totalTaxable: outwardTaxableTurnover ?? 0,
+                      totalTax: hubOffset.totalLiability,
+                      eligibleItc: hubOffset.totalItcBal > 0 ? hubOffset.totalItcBal : (g3bItcAvailable ?? 0),
+                      netCashPayable:
+                        preFilingExtra?.netCashPayable ?? hubOffset.totalNetCashNeeded
+                    }
+                    : summary
+                }
+                excludedInvoiceIds={excludedIds}
+                requiresOffset={
+                  evcReturnType === 'GSTR3B' &&
+                  (hubOffset.totalLiability > 0 || Number(g3bItcAvailable || 0) > 0)
+                }
+                alreadyPrepared={evcReturnType === 'GSTR1' ? isG1DraftSaved : Boolean(gstr3bReadyFiling)}
+                preparedReferenceId={evcReturnType === 'GSTR1' ? g1DraftRefId : (gstr3bReadyFiling?.referenceId || null)}
+                onOpenChallan={(details) => {
+                  setChallanShortfallOverride(details || null);
+                  setIsHubChallanOpen(true);
+                }}
+                onSuccess={handleEvcSuccess}
+                onPending={handleEvcPending}
+              />
+            </>
           );
         })()}
 
@@ -1459,44 +1593,6 @@ export default function GstReturnHubPage() {
           isOpen={isReconcileModalOpen}
           onClose={() => setIsReconcileModalOpen(false)}
           period={period}
-        />
-
-        {/* EVC Filing Modal */}
-        <Gstr1EvcModal
-          isOpen={isEvcModalOpen}
-          onClose={() => setIsEvcModalOpen(false)}
-          period={period}
-          gstin={authGstin}
-          username={authUsername}
-          workspaceName={
-            user?.workspaceName || user?.currentWorkspace?.name || ''
-          }
-          returnType={evcReturnType}
-          summary={
-            evcReturnType === 'GSTR3B'
-              ? {
-                totalTaxable: outwardTaxableTurnover ?? 0,
-                totalTax: Math.round(((outwardLiability ?? 0) + (rcmLiability ?? 0)) * 100) / 100,
-                eligibleItc: g3bItcAvailable ?? 0,
-                netCashPayable:
-                  preFilingExtra?.netCashPayable ??
-                  Math.max(0, Math.round((((outwardLiability || 0) - (g3bItcAvailable || 0)) + (rcmLiability || 0)) * 100) / 100)
-              }
-              : summary
-          }
-          excludedInvoiceIds={excludedIds}
-          requiresOffset={
-            evcReturnType === 'GSTR3B' &&
-            (Number(outwardLiability || 0) > 0 || Number(rcmLiability || 0) > 0 || Number(g3bItcAvailable || 0) > 0)
-          }
-          alreadyPrepared={evcReturnType === 'GSTR1' ? isG1DraftSaved : Boolean(gstr3bReadyFiling)}
-          preparedReferenceId={evcReturnType === 'GSTR1' ? g1DraftRefId : (gstr3bReadyFiling?.referenceId || null)}
-          onOpenChallan={(details) => {
-            setChallanShortfallOverride(details || null);
-            setIsHubChallanOpen(true);
-          }}
-          onSuccess={handleEvcSuccess}
-          onPending={handleEvcPending}
         />
       </div>
     </div>

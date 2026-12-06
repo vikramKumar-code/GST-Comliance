@@ -130,7 +130,7 @@ export default function InvoicesPage() {
   const [ecomSupplierGstin, setEcomSupplierGstin] = useState('');
   const [lineItems, setLineItems] = useState([{ ...DEFAULT_LINE_ITEM }]);
   const [notes, setNotes] = useState('Thanks for your business.');
-  const [status, setStatus] = useState('Draft');
+  const [status, setStatus] = useState('Sent');
   const [verifyingCustomerGstin, setVerifyingCustomerGstin] = useState(false);
 
   const handleVerifyInvoiceCustomerGstin = async () => {
@@ -204,7 +204,7 @@ export default function InvoicesPage() {
     setEcomOperatorGstin('');
     setEcomSupplierGstin('');
     setLineItems([{ ...DEFAULT_LINE_ITEM }]);
-    setStatus('Draft');
+    setStatus('Sent');
     setNotes('Thanks for your business.');
     setIsCreating(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -431,12 +431,22 @@ export default function InvoicesPage() {
       }
     }
 
-    setSaving(true);
-    setError(null);
-
     const cleanEcomTable = ecomReportingTable || '';
     const cleanEtin = ecomOperatorGstin.trim().toUpperCase();
     const cleanStin = ecomSupplierGstin.trim().toUpperCase();
+
+    if ((cleanEcomTable === 'SUPECOM_52' || cleanEcomTable === 'SUPECOM_95') && !/^[A-Za-z0-9._\s]{15}$/.test(cleanEtin)) {
+      alert('Please enter a valid 15-character E-Commerce Operator GSTIN / TCS ID (ETIN) for Table 14 reporting.');
+      return;
+    }
+
+    if (cleanEcomTable === 'ECOM_95' && cleanStin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanStin)) {
+      alert('Actual Supplier GSTIN (if entered) must be a valid 15-character GSTIN, or leave blank for unregistered suppliers.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
 
     const payload = {
       invoiceNumber: invoiceNumber.trim() || undefined,
@@ -601,27 +611,49 @@ export default function InvoicesPage() {
   // Tally invoice computed properties
   const hsnBreakdown = useMemo(() => {
     if (!viewingInvoice?.lineItems) return [];
+    const sellerCode =
+      user?.currentWorkspace?.stateCode ||
+      user?.stateCode ||
+      (user?.currentWorkspace?.gstin?.slice(0, 2)) ||
+      (user?.gstin?.slice(0, 2)) ||
+      '06';
+    const buyerCode =
+      (viewingInvoice.placeOfSupply && String(viewingInvoice.placeOfSupply).length === 2
+        ? String(viewingInvoice.placeOfSupply)
+        : (viewingInvoice.customerGstin?.slice(0, 2) || sellerCode));
+    const isInterStateInvoice =
+      Number(viewingInvoice.totalIgst) > 0 ||
+      Boolean(sellerCode && buyerCode && buyerCode !== sellerCode);
+    const hasInvoiceTax =
+      Number(viewingInvoice.totalTax) > 0 ||
+      Number(viewingInvoice.totalIgst) > 0 ||
+      Number(viewingInvoice.totalCgst) > 0 ||
+      Number(viewingInvoice.totalSgst) > 0;
+
     const map = {};
     for (const it of viewingInvoice.lineItems) {
       const hsn = it.hsnSac || '3923';
       const taxable = Number(it.taxableAmount) || (Number(it.quantity) || 1) * (Number(it.rate) || 0);
-      const cgstRate = it.cgstRate || (viewingInvoice.totalCgst > 0 ? (it.gstRate || 18) / 2 : 0);
-      const sgstRate = it.sgstRate || (viewingInvoice.totalSgst > 0 ? (it.gstRate || 18) / 2 : 0);
-      const igstRate = it.igstRate || (viewingInvoice.totalIgst > 0 ? it.gstRate || 18 : 0);
+      const gstRate = Number(it.gstRate) || 0;
+      const cgstRate = it.cgstRate || (!isInterStateInvoice && viewingInvoice.totalCgst > 0 ? gstRate / 2 : 0);
+      const sgstRate = it.sgstRate || (!isInterStateInvoice && viewingInvoice.totalSgst > 0 ? gstRate / 2 : 0);
+      const igstRate = it.igstRate || (isInterStateInvoice ? gstRate : 0);
 
       let cgstAmt = Number(it.cgstAmount) || 0;
       let sgstAmt = Number(it.sgstAmount) || 0;
       let igstAmt = Number(it.igstAmount) || 0;
 
-      if (!cgstAmt && !sgstAmt && !igstAmt) {
-        if (viewingInvoice.totalIgst > 0) {
+      if (!cgstAmt && !sgstAmt && !igstAmt && hasInvoiceTax && gstRate > 0) {
+        if (isInterStateInvoice) {
           igstAmt = Math.round(taxable * (igstRate / 100) * 100) / 100;
         } else {
           cgstAmt = Math.round(taxable * (cgstRate / 100) * 100) / 100;
           sgstAmt = Math.round(taxable * (sgstRate / 100) * 100) / 100;
         }
       }
-      const totalTax = Number(it.totalTax) || cgstAmt + sgstAmt + igstAmt;
+      const totalTax = it.totalTax !== undefined && it.totalTax !== null
+        ? Number(it.totalTax) || 0
+        : (cgstAmt + sgstAmt + igstAmt);
 
       if (!map[hsn]) {
         map[hsn] = {
@@ -643,7 +675,7 @@ export default function InvoicesPage() {
       map[hsn].totalTax += totalTax;
     }
     return Object.values(map);
-  }, [viewingInvoice]);
+  }, [viewingInvoice, user]);
 
   const totalInvoiceQty = useMemo(() => {
     if (!viewingInvoice?.lineItems) return 0;

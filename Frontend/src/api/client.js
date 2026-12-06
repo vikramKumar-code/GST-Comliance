@@ -4,10 +4,24 @@ import axios from 'axios';
 /* Base URL config                                                            */
 /* -------------------------------------------------------------------------- */
 
-const rawBaseUrl =
+const envBaseUrl =
   import.meta.env.VITE_API_BASE_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:4000';
+  import.meta.env.VITE_API_URL;
+
+const pageOrigin =
+  typeof window !== 'undefined' ? window.location?.origin : '';
+const isRemotePage =
+  Boolean(
+    pageOrigin &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname)
+  );
+const isLoopbackApi =
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(envBaseUrl || '');
+
+const rawBaseUrl =
+  isRemotePage && isLoopbackApi
+    ? pageOrigin
+    : envBaseUrl || (isRemotePage ? pageOrigin : 'http://localhost:4000');
 
 export const BACKEND_BASE_URL = rawBaseUrl.replace(/\/api\/?$/, '');
 export const API_BASE_URL = `${BACKEND_BASE_URL}/api`;
@@ -248,7 +262,10 @@ function mapProviderErrorMessage(errorData, fallbackMessage) {
   }
 
   if (errCd === 'GSTNBadRequest') {
-    return 'GST Portal Notice (GSTNBadRequest): The government portal rejected the request. Please verify that the return period is open, the return summary has been generated on the portal, and the designated signatory PAN is registered for this GSTIN.';
+    if (providerMessage && providerMessage !== genericProviderMessage) {
+      return providerMessage;
+    }
+    return 'GST Portal Notice (GSTNBadRequest): The government portal rejected the request. Please verify your GST Portal OTP session, API Access, and request parameters.';
   }
 
   if (errCd === 'EXEC2003' || errCd === 'GSTN-EXEC2003') {
@@ -519,6 +536,7 @@ client.interceptors.response.use(
       validationDetails: errorData?.validationDetails || null,
       details: errorData?.details || null,
       errorCd: errorData?.error_cd || errorData?.errorCd || null,
+      errorReport: errorData?.error_report || errorData?.errorReport || null,
       pending: false
     });
   }

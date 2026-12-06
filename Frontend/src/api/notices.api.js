@@ -1,29 +1,73 @@
 import client from './client';
+import { runDeduplicatedRequest, invalidateRequestCache } from './requestDedupe';
 
-export const getNoticesOverview = (params = {}) =>
-  client.get('/notices/overview', { params });
+function getActiveWorkspaceCacheKey() {
+  if (typeof window === 'undefined') return 'default';
+  try {
+    return String(localStorage.getItem('active_workspace_id') || 'default').trim() || 'default';
+  } catch {
+    return 'default';
+  }
+}
 
-export const runLiveRiskCheck = (payload = {}) =>
-  client.post('/notices/live-risk-check', payload);
+/**
+ * Fetch GST portal orders & notices list via TaxPro Notice API v1.0 (NOTCELIST).
+ * Uses in-flight deduplication and a 5-minute client cache unless forceSync is true.
+ *
+ * @param {object} [params]
+ * @param {string} [params.date] - Optional date filter in DD-MM-YYYY or DD/MM/YYYY format
+ * @param {boolean} [params.forceSync] - Bypass client & backend caches
+ */
+export const getNoticeList = (params = {}) => {
+  const cleanDate = params?.date ? String(params.date).trim() : '';
+  const forceSync = Boolean(params?.forceSync);
+  const wsKey = getActiveWorkspaceCacheKey();
+  const dedupeKey = `notices:list:${wsKey}:${cleanDate || 'ALL'}`;
 
-export const getItcBlockTransactions = (params = {}) =>
-  client.get('/notices/itc-block', { params });
+  const cleanParams = {};
+  if (cleanDate) {
+    cleanParams.date = cleanDate;
+  }
+  if (forceSync) {
+    cleanParams.forceSync = 'true';
+    invalidateRequestCache(`notices:list:${wsKey}:`);
+  }
 
-export const getNoticeLedger = (params = {}) =>
-  client.get('/notices/ledgers', { params });
+  return runDeduplicatedRequest(
+    dedupeKey,
+    () => client.get('/notices', { params: cleanParams }),
+    { ttlMs: forceSync ? 0 : 5 * 60 * 1000 }
+  ).then((res) => {
+    if (res && res.portalConnected === false) {
+      invalidateRequestCache(dedupeKey);
+    }
+    return res;
+  });
+};
 
-// Officer / Department Notices (ASMT-10 / DRC-01 / SCN / Orders)
-export const listDepartmentNotices = (params = {}) =>
-  client.get('/notices/department', { params });
+/**
+ * Fetch full details for a specific GST portal notice via TaxPro Notice API v1.0 (NOTCEDETAILS).
+ * Uses in-flight deduplication and a 15-minute client cache unless forceSync is true.
+ *
+ * @param {string} refid - Notice Reference ID returned by NOTCELIST (or entered manually)
+ * @param {object} [params]
+ * @param {boolean} [params.forceSync] - Bypass client & backend caches
+ */
+export const getNoticeDetails = (refid, params = {}) => {
+  const cleanRefId = String(refid ?? '').trim();
+  const forceSync = Boolean(params?.forceSync);
+  const wsKey = getActiveWorkspaceCacheKey();
+  const dedupeKey = `notices:detail:${wsKey}:${cleanRefId}`;
 
-export const createDepartmentNotice = (payload) =>
-  client.post('/notices/department', payload);
+  const cleanParams = { refid: cleanRefId };
+  if (forceSync) {
+    cleanParams.forceSync = 'true';
+    invalidateRequestCache(dedupeKey);
+  }
 
-export const updateDepartmentNotice = (id, payload) =>
-  client.patch(`/notices/department/${id}`, payload);
-
-export const deleteDepartmentNotice = (id) =>
-  client.delete(`/notices/department/${id}`);
-
-export const downloadDepartmentAttachment = (id, attIndex) =>
-  client.get(`/notices/department/${id}/attachment/${attIndex}`);
+  return runDeduplicatedRequest(
+    dedupeKey,
+    () => client.get('/notices/details', { params: cleanParams }),
+    { ttlMs: forceSync ? 0 : 15 * 60 * 1000 }
+  );
+};

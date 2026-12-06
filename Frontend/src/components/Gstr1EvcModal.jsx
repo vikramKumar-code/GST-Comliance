@@ -224,6 +224,7 @@ export default function Gstr1EvcModal({
   const [error, setError] = useState(null);
   const [errorCode, setErrorCode] = useState(null);
   const [errorCd, setErrorCd] = useState(null);
+  const [gstnErrorReport, setGstnErrorReport] = useState(null);
   const [shortfallDetails, setShortfallDetails] = useState(null);
   const [rateLimitRetryAfter, setRateLimitRetryAfter] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -398,6 +399,7 @@ export default function Gstr1EvcModal({
     const message = err?.message || 'An error occurred.';
     const retryAfter = err?.rateLimit?.retryAfterSeconds || null;
 
+    setGstnErrorReport(err?.errorReport || err?.data?.error_report || null);
     setErrorCode(code);
     setErrorCd(cd);
     setRateLimitRetryAfter(retryAfter);
@@ -490,6 +492,25 @@ export default function Gstr1EvcModal({
 
     return message;
   }, []);
+
+  const renderGstnErrorReport = () => {
+    if (!gstnErrorReport) return null;
+
+    const reportText = typeof gstnErrorReport === 'string'
+      ? gstnErrorReport
+      : JSON.stringify(gstnErrorReport, null, 2);
+    const maxReportLength = 8000;
+
+    return (
+      <details open className="mt-2 rounded-lg border border-rose-200 bg-white/70 p-2">
+        <summary className="cursor-pointer font-semibold">GST portal error details</summary>
+        <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-[10px]">
+          {reportText.slice(0, maxReportLength)}
+          {reportText.length > maxReportLength ? '\n…report truncated' : ''}
+        </pre>
+      </details>
+    );
+  };
 
   /* ------------------------------------------------------------------------ */
   /* Prepare filing                                                           */
@@ -1281,6 +1302,7 @@ export default function Gstr1EvcModal({
                         GSTN Code: {errorCd}
                       </div>
                     )}
+                    {renderGstnErrorReport()}
                     {rateLimitRetryAfter && (
                       <div className="mt-1 text-[10px] text-rose-500 font-mono">
                         Retry after: {rateLimitRetryAfter}s
@@ -1415,6 +1437,7 @@ export default function Gstr1EvcModal({
                         GSTN Code: {errorCd}
                       </div>
                     )}
+                    {renderGstnErrorReport()}
                   </div>
                 </div>
               )}

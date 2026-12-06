@@ -12,7 +12,7 @@ import {
   CreditCard
 } from 'lucide-react';
 import { formatCurrency, formatPeriod } from '../../utils/format';
-import { computeGstr3bOffsetPreview, sumGstr3bTaxHeads } from '../../utils/returnHelpers';
+import { computeGstr3bHubPreview } from '../../utils/returnHelpers';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 
@@ -26,6 +26,7 @@ export default function PreFilingReviewModal({
   gstr1Summary,
   sectionDetails = {},
   // GSTR-3B props
+  gstr3bData = null,
   g3bOutwardRows = [],
   g3bRcmRows = [],
   g3bItcRows = [],
@@ -139,7 +140,6 @@ export default function PreFilingReviewModal({
 
   // Calculate totals for GSTR-3B
   const g3bTotalTaxable = outwardTaxableTurnover || 0;
-  const g3bTotalLiability = (outwardLiability || 0) + (rcmLiability || 0);
   const g3bTotalItc = g3bItcAvailable || 0;
 
   // Determine effective Cash & Credit Ledger (from prop or session cache)
@@ -156,43 +156,27 @@ export default function PreFilingReviewModal({
     return null;
   }, [cashLedger, gstin, period]);
 
-  // Tax liability per head for 3B (3.1 outward + 3.1(d) RCM + Table 4 ITC)
-  const outwardHeads = useMemo(() => {
-    if (Array.isArray(g3bOutwardRows) && g3bOutwardRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bOutwardRows);
-    }
-    const half = (outwardLiability || 0) > 0 ? Math.round((outwardLiability || 0) / 2) : 0;
-    return { igst: 0, cgst: half, sgst: half, cess: 0, taxable: g3bTotalTaxable, totalTax: half * 2 };
-  }, [g3bOutwardRows, outwardLiability, g3bTotalTaxable]);
-
-  const rcmHeads = useMemo(() => {
-    if (Array.isArray(g3bRcmRows) && g3bRcmRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bRcmRows);
-    }
-    const half = (rcmLiability || 0) > 0 ? Math.round((rcmLiability || 0) / 2) : 0;
-    return { igst: 0, cgst: half, sgst: half, cess: 0, taxable: 0, totalTax: half * 2 };
-  }, [g3bRcmRows, rcmLiability]);
-
-  const itcHeads = useMemo(() => {
-    if (Array.isArray(g3bItcRows) && g3bItcRows.length > 0) {
-      return sumGstr3bTaxHeads(g3bItcRows);
-    }
-    const half = g3bTotalItc > 0 ? Math.round(g3bTotalItc / 2) : 0;
-    return { igst: 0, cgst: half, sgst: half, cess: 0, taxable: 0, totalTax: half * 2 };
-  }, [g3bItcRows, g3bTotalItc]);
-
-  const { cgst: cgstLiability, sgst: sgstLiability, igst: igstLiability } = outwardHeads;
-  const { cgst: cgstTable4Itc, sgst: sgstTable4Itc, igst: igstTable4Itc } = itcHeads;
-
-  // Unified PMT-02/PMT-05 balance extraction + Rule 88A + Section 49(4) RCM (100% cash) + Cess
+  // Unified PMT-02/PMT-05 + Rule 88A + Rule 86A + Section 49(4) RCM + Interest/Late Fee preview
   const {
+    outwardHeads,
+    rcmHeads,
+    itcHeads,
     openingCgstItc,
     openingSgstItc,
     openingIgstItc,
     totalOpeningItc,
+    totalBlockedItc,
     totalItcBal: totalAvailableItc,
     totalCashBal,
     totalRcmLiability,
+    totalInterestPayable,
+    totalLateFeePayable,
+    igstIntrNeeded,
+    cgstIntrNeeded,
+    sgstIntrNeeded,
+    cgstFeeNeeded,
+    sgstFeeNeeded,
+    totalLiability: g3bTotalLiability,
     totalNetCashNeeded: netCashPayable,
     totalShortage: cashShortage,
     surplusCgst,
@@ -200,21 +184,34 @@ export default function PreFilingReviewModal({
     surplusIgst,
     surplusCess,
     totalSurplusItc
-  } = computeGstr3bOffsetPreview({
-    igstLiability: outwardHeads.igst,
-    cgstLiability: outwardHeads.cgst,
-    sgstLiability: outwardHeads.sgst,
-    cessLiability: outwardHeads.cess,
-    rcmIgstLiability: rcmHeads.igst,
-    rcmCgstLiability: rcmHeads.cgst,
-    rcmSgstLiability: rcmHeads.sgst,
-    rcmCessLiability: rcmHeads.cess,
-    igstTable4Itc: itcHeads.igst,
-    cgstTable4Itc: itcHeads.cgst,
-    sgstTable4Itc: itcHeads.sgst,
-    cessTable4Itc: itcHeads.cess,
-    cashLedger: activeLedger
-  });
+  } = useMemo(
+    () =>
+      computeGstr3bHubPreview({
+        gstr3bData,
+        g3bOutwardRows,
+        g3bRcmRows,
+        g3bItcRows,
+        outwardLiability,
+        rcmLiability,
+        g3bItcAvailable: g3bTotalItc,
+        outwardTaxableTurnover: g3bTotalTaxable,
+        cashLedger: activeLedger
+      }),
+    [
+      gstr3bData,
+      g3bOutwardRows,
+      g3bRcmRows,
+      g3bItcRows,
+      outwardLiability,
+      rcmLiability,
+      g3bTotalItc,
+      g3bTotalTaxable,
+      activeLedger
+    ]
+  );
+
+  const { cgst: cgstLiability, sgst: sgstLiability, igst: igstLiability } = outwardHeads;
+  const { cgst: cgstTable4Itc, sgst: sgstTable4Itc, igst: igstTable4Itc } = itcHeads;
 
   if (!isOpen) return null;
 
@@ -411,6 +408,18 @@ export default function PreFilingReviewModal({
                       <td className="py-2 px-3 text-right text-emerald-800">{formatCurrency(cgstTable4Itc)}</td>
                       <td className="py-2 px-3 text-right text-emerald-800">{formatCurrency(sgstTable4Itc)}</td>
                     </tr>
+                    {/* 5.1 Portal Interest & Late Fee (100% Cash) */}
+                    {(totalInterestPayable > 0 || totalLateFeePayable > 0) && (
+                      <tr className="bg-amber-50/40">
+                        <td className="py-2 px-3 font-sans font-medium text-amber-900">
+                          5.1 Interest &amp; Late Fee (Cash Minor Heads)
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-400">-</td>
+                        <td className="py-2 px-3 text-right text-amber-900">{formatCurrency(igstIntrNeeded)}</td>
+                        <td className="py-2 px-3 text-right text-amber-900">{formatCurrency(cgstIntrNeeded + cgstFeeNeeded)}</td>
+                        <td className="py-2 px-3 text-right text-amber-900">{formatCurrency(sgstIntrNeeded + sgstFeeNeeded)}</td>
+                      </tr>
+                    )}
                     {/* PMT-02 Electronic Credit Ledger */}
                     {totalOpeningItc > 0 && (
                       <tr className="bg-blue-50/30">
@@ -421,6 +430,17 @@ export default function PreFilingReviewModal({
                         <td className="py-2 px-3 text-right text-blue-800">{formatCurrency(openingIgstItc)}</td>
                         <td className="py-2 px-3 text-right text-blue-800">{formatCurrency(openingCgstItc)}</td>
                         <td className="py-2 px-3 text-right text-blue-800">{formatCurrency(openingSgstItc)}</td>
+                      </tr>
+                    )}
+                    {totalBlockedItc > 0 && (
+                      <tr className="bg-rose-50/40">
+                        <td className="py-2 px-3 font-sans font-medium text-rose-900">
+                          Rule 86A Blocked ITC (Excluded from Offset)
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-400">-</td>
+                        <td colSpan="3" className="py-2 px-3 text-right text-rose-800">
+                          -{formatCurrency(totalBlockedItc)}
+                        </td>
                       </tr>
                     )}
                   </tbody>

@@ -451,14 +451,15 @@ class FinaggService {
     if (name === 'taxpro') {
       /**
        * TaxPro signature:
-       * getReturn(type, gstin, period, token, username)
+       * getReturn(type, gstin, period, token, username, options)
        */
       return fn(
         type,
         gstin,
         period,
         auth.token,
-        auth.username || auth.options?.username || ''
+        auth.username || auth.options?.username || '',
+        auth.options || {}
       );
     }
 
@@ -752,28 +753,21 @@ class FinaggService {
   }
 
   /* ---------------------------------------------------------------------- */
-  /* Ledgers (Rule 86A ITC Block, ITC, Cash & Liability Ledgers)            */
+  /* Notices & Liability Ledger                                             */
   /* ---------------------------------------------------------------------- */
 
-  static async getItcBlockTransactions(gstin, options = {}) {
+  static async getNoticeList(gstin, options = {}) {
     const provider = getProvider();
-    const fn = requireProviderMethod(provider, 'getItcBlockTransactions', 'ITC block/unblock ledger');
+    const fn = requireProviderMethod(provider, 'getNoticeList', 'GST Notice list (NOTCELIST)');
 
     return fn(gstin, options);
   }
 
-  static async getItcLedgerDetails(gstin, options = {}) {
+  static async getNoticeDetails(gstin, refid, options = {}) {
     const provider = getProvider();
-    const fn = requireProviderMethod(provider, 'getItcLedgerDetails', 'ITC ledger details');
+    const fn = requireProviderMethod(provider, 'getNoticeDetails', 'GST Notice details (NOTCEDETAILS)');
 
-    return fn(gstin, options);
-  }
-
-  static async getCashLedgerDetails(gstin, options = {}) {
-    const provider = getProvider();
-    const fn = requireProviderMethod(provider, 'getCashLedgerDetails', 'Cash ledger details');
-
-    return fn(gstin, options);
+    return fn(gstin, refid, options);
   }
 
   static async getLiabilityLedgerDetails(gstin, period, options = {}) {
@@ -781,6 +775,49 @@ class FinaggService {
     const fn = requireProviderMethod(provider, 'getLiabilityLedgerDetails', 'Liability ledger details');
 
     return fn(gstin, period, options);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* GSTR-2X (TDS & TCS Credit Received)                                    */
+  /* ---------------------------------------------------------------------- */
+
+  static async getGstr2xData(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr2xData', 'GSTR-2X TDS/TCS credit');
+
+    return fn(gstin, period, options);
+  }
+
+  static async saveGstr2x(payload, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'saveGstr2x', 'GSTR-2X save');
+
+    return fn(payload, options);
+  }
+
+  static async fileGstr2x(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'fileGstr2x', 'GSTR-2X file');
+
+    return fn(gstin, period, options);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* GSTR-2B On-Demand Generation & Status                                  */
+  /* ---------------------------------------------------------------------- */
+
+  static async generateGstr2bOnDemand(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'generateGstr2bOnDemand', 'GSTR-2B on-demand generation');
+
+    return fn(gstin, period, options);
+  }
+
+  static async getGstr2bGenStatus(gstin, period, refId, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr2bGenStatus', 'GSTR-2B generation status');
+
+    return fn(gstin, period, refId, options);
   }
 
   /* ---------------------------------------------------------------------- */

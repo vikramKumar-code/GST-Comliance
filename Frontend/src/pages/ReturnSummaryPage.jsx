@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { getReturnsSummary } from '../api/returns.api';
 import { getLastMonthPeriod } from '../hooks/useReturns';
@@ -13,7 +13,8 @@ import {
   Zap,
   ArrowRight,
   Scale,
-  Calendar
+  Calendar,
+  RefreshCw
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
@@ -32,7 +33,7 @@ export default function ReturnSummaryPage() {
   const { user } = useAuth(); // ✅ Extract user from Auth Context
   const [period, setPeriod] = useState(getLastMonthPeriod());
   const [summaryData, setSummaryData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [nilModalOpen, setNilModalOpen] = useState(false);
 
@@ -40,7 +41,7 @@ export default function ReturnSummaryPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await getReturnsSummary(p);
+      const data = await getReturnsSummary(p, { fetchRetTrack: true });
       setSummaryData(data);
     } catch (err) {
       setError(err);
@@ -48,17 +49,6 @@ export default function ReturnSummaryPage() {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    let ignore = false;
-    Promise.resolve().then(() => {
-      if (ignore) return;
-      fetchSummary(period);
-    });
-    return () => {
-      ignore = true;
-    };
-  }, [fetchSummary, period]);
 
   // ✅ Safe fallback in case API wraps response in a 'data' object
   const returns = summaryData?.returns || summaryData?.data?.returns || [];
@@ -71,6 +61,15 @@ export default function ReturnSummaryPage() {
         actions={
           <div className="flex items-center gap-2.5 flex-wrap">
             <PeriodSelector selectedPeriod={period} onPeriodChange={setPeriod} />
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={loading}
+              onClick={() => fetchSummary(period)}
+            >
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Fetch Return Status
+            </Button>
           </div>
         }
       />

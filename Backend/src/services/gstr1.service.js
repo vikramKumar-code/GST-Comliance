@@ -1,8 +1,11 @@
+const mongoose = require('mongoose');
 const Invoice = require('../models/Invoice');
+const Gstr1DocSeries = require('../models/Gstr1DocSeries');
 const AuditLog = require('../models/AuditLog');
 const ApiError = require('../utils/apiError');
 const logger = require('../utils/logger');
 const { isValidGstin, isValidPeriod } = require('../utils/gstin');
+const { extractStateCode } = require('../utils/taxCalculator');
 const { isLiveFilingEnabled } = require('../utils/filingMode');
 const {
   validateGstr1Schema,
@@ -305,8 +308,8 @@ function toGstr1Inum(raw) {
 
 function sanitizePos(raw, fallback = '01') {
   if (raw && typeof raw === 'string') {
-    const match = raw.trim().match(/^([0-9]{2})/);
-    if (match && VALID_STATE_CODES.has(match[1])) return match[1];
+    const code = extractStateCode(raw);
+    if (code && VALID_STATE_CODES.has(code)) return code;
   }
 
   const cleanFallback = String(fallback || '01').trim().slice(0, 2);
@@ -315,8 +318,8 @@ function sanitizePos(raw, fallback = '01') {
 
 function sanitizePosDomestic(raw, fallback = '01') {
   if (raw && typeof raw === 'string') {
-    const match = raw.trim().match(/^([0-9]{2})/);
-    if (match && VALID_STATE_DOMESTIC.has(match[1])) return match[1];
+    const code = extractStateCode(raw);
+    if (code && VALID_STATE_DOMESTIC.has(code)) return code;
   }
 
   const cleanFallback = String(fallback || '01').trim().slice(0, 2);
@@ -755,6 +758,15 @@ class Gstr1Service {
       .sort({ invoiceDate: 1, invoiceNumber: 1 })
       .lean();
 
+    const importedDocSeries = mongoose.connection?.readyState === 1
+      ? await Gstr1DocSeries.find({ workspaceId, gstin: normGstin, period }).lean().catch(() => [])
+      : [];
+    const coveredSummarySources = new Set(
+      importedDocSeries
+        .map((s) => String(s?.source || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+
     const activeInvoices = allInvoices.filter(isFinalizedStatus);
     const cancelledCount = allInvoices.filter(isCancelledStatus).length;
     const excludedActiveCount = activeInvoices.filter((inv) => excludedIds.has(String(inv._id))).length;
@@ -774,6 +786,7 @@ class Gstr1Service {
       invalidHsn: [],
       invalidInvoiceNumbers: [],
       invalidDates: [],
+      invalidSupeco: [],
       missingIrn: [],
       hsn: [],
       docIssue: null,
@@ -923,9 +936,11 @@ class Gstr1Service {
             KNOWN_ZERO_PREFS.has(resolveTaxPreference(item, inv))
           );
         });
-      const skipRegularTableForEcom = !isExport && !isNote && (ecomTable === 'SUPECOM_95' || ecomTable === 'ECOM_95');
+      const skipRegularTableForEcom =
+        !isExport &&
+        (ecomTable === 'SUPECOM_95' || (ecomTable === 'ECOM_95' && (!isNote || !hasCtin)));
 
-      if (isNote) {
+      if (isNote && !skipRegularTableForEcom) {
         const noteType = docTypeOf(inv) === 'CN' ? 'C' : 'D';
         const isExportNote = isExportSupply(inv, pos);
         const noteCtx = { interState: isInterState, export: isExportNote };
@@ -1244,9 +1259,10 @@ class Gstr1Service {
       }
 
       // Table 14 (SUPECOM) & Table 15 (ECOM u/s 9(5)) E-Commerce reporting buckets.
-      if (!isExport && !isNote && (ecomTable === 'SUPECOM_52' || ecomTable === 'SUPECOM_95')) {
+      if (!isExport && (ecomTable === 'SUPECOM_52' || ecomTable === 'SUPECOM_95')) {
         const rawEtin = String(inv.ecomOperatorGstin || inv.etin || '').trim().toUpperCase();
         const supecoEtinValid = /^[A-Za-z0-9._\s]{15}$/.test(rawEtin);
+        const ecomSgn = signOf(inv);
         sectionDetails.supeco.push({
           ...detail,
           ecomReportingTable: ecomTable,
@@ -1256,6 +1272,12 @@ class Gstr1Service {
 
         if (!isExcluded) {
           if (!supecoEtinValid) {
+            sectionDetails.invalidSupeco.push({
+              invoiceNumber: inv.invoiceNumber,
+              inum,
+              ecomTable,
+              rawEtin
+            });
             warnings.push(
               `Invoice ${inum} is marked for Table 14 (${ecomTable}) without a valid 15-char E-Commerce Operator GSTIN/TCS ID.`
             );
@@ -1273,23 +1295,24 @@ class Gstr1Service {
               });
             }
             const bucket = targetMap.get(rawEtin);
-            bucket.suppval += taxableVal;
+            bucket.suppval += ecomSgn * taxableVal;
             if (isInterState) {
-              bucket.igst += round2(totalIgst + totalCgst + totalSgst);
+              bucket.igst += ecomSgn * round2(totalIgst + totalCgst + totalSgst);
             } else {
-              bucket.cgst += totalCgst;
-              bucket.sgst += totalSgst;
+              bucket.cgst += ecomSgn * totalCgst;
+              bucket.sgst += ecomSgn * totalSgst;
             }
-            bucket.cess += totalCess;
+            bucket.cess += ecomSgn * totalCess;
           }
         }
-      } else if (!isExport && !isNote && ecomTable === 'ECOM_95') {
+      } else if (!isExport && ecomTable === 'ECOM_95' && (!isNote || !hasCtin)) {
         const ecomPos = sanitizePosDomestic(inv.placeOfSupply || inv.pos, fallbackPos);
         const ecomInter = ecomPos !== supplierStateCode;
         const ecomSplyTy = ecomInter ? 'INTER' : 'INTRA';
         const rawStin = String(inv.ecomSupplierGstin || '').trim().toUpperCase();
         const validStin = isValidCtin(rawStin) ? rawStin : '';
         const validRtin = hasCtin ? ctin : '';
+        const ecomSgn = signOf(inv);
 
         sectionDetails.ecom.push({
           ...detail,
@@ -1342,14 +1365,14 @@ class Gstr1Service {
                 });
               }
               const row = targetMap.get(rateKey);
-              row.txval += absAmount(det.txval);
+              row.txval += ecomSgn * absAmount(det.txval);
               if (ecomInter) {
-                row.iamt += absAmount(det.iamt || 0);
+                row.iamt += ecomSgn * absAmount(det.iamt || 0);
               } else {
-                row.camt += absAmount(det.camt || 0);
-                row.samt += absAmount(det.samt || 0);
+                row.camt += ecomSgn * absAmount(det.camt || 0);
+                row.samt += ecomSgn * absAmount(det.samt || 0);
               }
-              row.csamt += absAmount(det.csamt || 0);
+              row.csamt += ecomSgn * absAmount(det.csamt || 0);
             }
           }
         }
@@ -1615,7 +1638,14 @@ class Gstr1Service {
     /* ---------------------------------------------------------------- */
 
     const buildSeries = (typeCode) => {
-      const ofType = allInvoices.filter((i) => docTypeOf(i) === typeCode);
+      const ofType = allInvoices.filter((i) => {
+        if (docTypeOf(i) !== typeCode) return false;
+        const src = String(i?.summarySource || '').trim().toUpperCase();
+        if (typeCode === 'INV' && i?.isSummaryEntry && src && coveredSummarySources.has(src)) {
+          return false;
+        }
+        return true;
+      });
       const issuedOrCancelled = ofType.filter(isIssuedStatus);
       const cancelledOfType = issuedOrCancelled.filter(isCancelledStatus).length;
       const activeNonCancelled = issuedOrCancelled.filter(isFinalizedStatus);
@@ -1667,8 +1697,34 @@ class Gstr1Service {
     const invSeries = buildSeries('INV');
     const cnSeries = buildSeries('CN');
     const dnSeries = buildSeries('DN');
-    const allSeries = [invSeries, cnSeries, dnSeries];
 
+    const extraSeriesByDocNum = new Map();
+    for (const entry of importedDocSeries) {
+      const docNum = Number(entry?.docNum || 1);
+      const from = toGstr1Inum(entry?.from);
+      const to = toGstr1Inum(entry?.to);
+      const totnum = Math.max(0, Math.round(Number(entry?.totnum || 0)));
+      const cancel = Math.max(0, Math.round(Number(entry?.cancel || 0)));
+      const net_issue = Math.max(0, Math.round(Number(entry?.net_issue ?? (totnum - cancel))));
+      if (!from || !to || totnum <= 0 || totnum - cancel !== net_issue) continue;
+      if (!extraSeriesByDocNum.has(docNum)) extraSeriesByDocNum.set(docNum, []);
+      extraSeriesByDocNum.get(docNum).push({ from, to, totnum, cancel, net_issue, source: entry.source });
+    }
+
+    const invExtras = extraSeriesByDocNum.get(DOC_NUM_BY_TYPE.INV) || [];
+    if (invExtras.length > 0) {
+      const allInvRanges = [
+        ...(invSeries.totnum > 0 && invSeries.from && invSeries.to ? [invSeries] : []),
+        ...invExtras
+      ];
+      invSeries.from = allInvRanges[0]?.from || invSeries.from;
+      invSeries.to = allInvRanges[allInvRanges.length - 1]?.to || invSeries.to;
+      invSeries.totnum = allInvRanges.reduce((s, r) => s + r.totnum, 0);
+      invSeries.cancel = allInvRanges.reduce((s, r) => s + r.cancel, 0);
+      invSeries.net_issue = allInvRanges.reduce((s, r) => s + r.net_issue, 0);
+    }
+
+    const allSeries = [invSeries, cnSeries, dnSeries];
     sectionDetails.docSeries = allSeries;
 
     const docRange = {
@@ -1678,25 +1734,45 @@ class Gstr1Service {
       cancel: invSeries.cancel,
       canc: invSeries.cancel,
       net_issue: invSeries.net_issue,
-      totalCount: allInvoices.length
+      totalCount: Math.max(allInvoices.length, invSeries.totnum)
     };
 
     sectionDetails.docIssue = docRange;
 
-    const doc_det = allSeries
-      .filter((s) => s.totnum > 0 && s.from && s.to)
-      .map((s) => ({
-        doc_num: DOC_NUM_BY_TYPE[s.typeCode],
-        doc_typ: DOC_TYP_LABELS[s.typeCode] || s.typeCode,
-        docs: [{
-          num: 1,
-          from: s.from,
-          to: s.to,
-          totnum: Math.max(0, Math.round(s.totnum)),
-          cancel: Math.max(0, Math.round(s.cancel)),
-          net_issue: Math.max(0, Math.round(s.net_issue))
-        }]
-      }))
+    const doc_det = [
+      { typeCode: 'INV', baseSeries: buildSeries('INV') },
+      { typeCode: 'CN', baseSeries: cnSeries },
+      { typeCode: 'DN', baseSeries: dnSeries }
+    ]
+      .map(({ typeCode, baseSeries }) => {
+        const docNum = DOC_NUM_BY_TYPE[typeCode];
+        const docsRaw = [];
+        if (baseSeries.totnum > 0 && baseSeries.from && baseSeries.to) {
+          docsRaw.push({
+            from: baseSeries.from,
+            to: baseSeries.to,
+            totnum: Math.max(0, Math.round(baseSeries.totnum)),
+            cancel: Math.max(0, Math.round(baseSeries.cancel)),
+            net_issue: Math.max(0, Math.round(baseSeries.net_issue))
+          });
+        }
+        for (const ext of extraSeriesByDocNum.get(docNum) || []) {
+          docsRaw.push({
+            from: ext.from,
+            to: ext.to,
+            totnum: ext.totnum,
+            cancel: ext.cancel,
+            net_issue: ext.net_issue
+          });
+        }
+        if (docsRaw.length === 0) return null;
+        return {
+          doc_num: docNum,
+          doc_typ: DOC_TYP_LABELS[typeCode] || typeCode,
+          docs: docsRaw.map((d, idx) => ({ num: idx + 1, ...d }))
+        };
+      })
+      .filter(Boolean)
       .sort((a, b) => a.doc_num - b.doc_num);
 
     const doc_issue = doc_det.length > 0 ? { doc_det } : null;
@@ -1876,15 +1952,23 @@ class Gstr1Service {
 
     // Table 14 (SUPECOM) payload
     const roundSupecoList = (map) =>
-      Array.from(map.values()).map((r) => ({
-        etin: r.etin,
-        suppval: round2(r.suppval),
-        igst: round2(r.igst),
-        cgst: round2(r.cgst),
-        sgst: round2(r.sgst),
-        cess: round2(r.cess),
-        flag: r.flag
-      }));
+      Array.from(map.values())
+        .map((r) => ({
+          etin: r.etin,
+          suppval: round2(r.suppval),
+          igst: round2(r.igst),
+          cgst: round2(r.cgst),
+          sgst: round2(r.sgst),
+          cess: round2(r.cess),
+          flag: r.flag
+        }))
+        .filter((r) =>
+          r.suppval !== 0 ||
+          r.igst !== 0 ||
+          r.cgst !== 0 ||
+          r.sgst !== 0 ||
+          r.cess !== 0
+        );
     const supecoClttx = roundSupecoList(supecoClttxMap);
     const supecoPaytx = roundSupecoList(supecoPaytxMap);
     if (supecoClttx.length > 0 || supecoPaytx.length > 0) {
@@ -1895,18 +1979,26 @@ class Gstr1Service {
 
     // Table 15 (ECOM u/s 9(5)) payload
     const roundEcomB2cList = (map) =>
-      Array.from(map.values()).map((r) => ({
-        ...(r.stin ? { stin: r.stin } : {}),
-        rt: round2(r.rt),
-        flag: r.flag,
-        pos: r.pos,
-        sply_ty: r.sply_ty,
-        txval: round2(r.txval),
-        iamt: r.sply_ty === 'INTER' ? round2(r.iamt) : 0,
-        camt: r.sply_ty === 'INTRA' ? round2(r.camt) : 0,
-        samt: r.sply_ty === 'INTRA' ? round2(r.samt) : 0,
-        csamt: round2(r.csamt)
-      }));
+      Array.from(map.values())
+        .map((r) => ({
+          ...(r.stin ? { stin: r.stin } : {}),
+          rt: round2(r.rt),
+          flag: r.flag,
+          pos: r.pos,
+          sply_ty: r.sply_ty,
+          txval: round2(r.txval),
+          iamt: r.sply_ty === 'INTER' ? round2(r.iamt) : 0,
+          camt: r.sply_ty === 'INTRA' ? round2(r.camt) : 0,
+          samt: r.sply_ty === 'INTRA' ? round2(r.samt) : 0,
+          csamt: round2(r.csamt)
+        }))
+        .filter((r) =>
+          r.txval !== 0 ||
+          r.iamt !== 0 ||
+          r.camt !== 0 ||
+          r.samt !== 0 ||
+          r.csamt !== 0
+        );
     const ecomB2b = Array.from(ecomB2bMap.values());
     const ecomUrp2b = Array.from(ecomUrp2bMap.values());
     const ecomB2c = roundEcomB2cList(ecomB2cMap);
@@ -1978,6 +2070,17 @@ class Gstr1Service {
 
       throw ApiError.validationError(
         `GSTR-1 filing blocked: line item(s) have missing or invalid HSN/SAC code. HSN/SAC must be 2-8 digits. Affected: ${samples}`
+      );
+    }
+
+    if ((sd.invalidSupeco || []).length > 0) {
+      const samples = sd.invalidSupeco
+        .slice(0, 3)
+        .map((x) => `${x.invoiceNumber || x.inum || 'unknown'} (${x.ecomTable || 'SUPECO'})`)
+        .join(', ');
+
+      throw ApiError.validationError(
+        `GSTR-1 filing blocked: Table 14 E-Commerce invoices require a valid 15-character Operator GSTIN/TCS ID (ETIN). Affected: ${samples}`
       );
     }
 

@@ -54,7 +54,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6"
       role="dialog"
       aria-modal="true"
     >
@@ -69,11 +69,11 @@ export function Modal({
       <div
         className={`relative w-full ${
           sizeClasses[size] || sizeClasses.md
-        } bg-white rounded-xl shadow-popover border border-slate-200/90 flex flex-col max-h-[90vh] overflow-hidden transition-all duration-200 scale-100 ${className}`}
+        } bg-white rounded-xl shadow-popover border border-slate-200/90 flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[90vh] overflow-hidden transition-all duration-200 scale-100 ${className}`}
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-white shrink-0">
-          <div>
+        <div className="px-3 py-3 sm:px-5 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-white shrink-0">
+          <div className="min-w-0">
             {title && (
               <h2 className="text-sm font-semibold text-slate-900 tracking-tight">
                 {title}
@@ -86,7 +86,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="min-h-11 min-w-11 shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
             aria-label="Close dialog"
           >
             <X className="w-4 h-4" />
@@ -94,13 +94,13 @@ export function Modal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="p-5 overflow-y-auto flex-1 text-xs text-slate-700">
+        <div className="p-3 sm:p-5 overflow-y-auto flex-1 text-xs text-slate-700">
           {children}
         </div>
 
         {/* Footer */}
         {footer && (
-          <div className="px-5 py-3.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0">
+          <div className="px-3 py-3 sm:px-5 sm:py-3.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}

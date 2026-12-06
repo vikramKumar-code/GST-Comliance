@@ -7,6 +7,11 @@ export default defineConfig({
   server: {
     allowedHosts: [
       'groove-devotion-frozen.ngrok-free.dev',
+      '.ngrok-free.dev',
+      '.ngrok-free.app',
+      '.ngrok.io',
+      '.trycloudflare.com',
+      '.loca.lt',
     ],
     proxy: {
       '/api': {

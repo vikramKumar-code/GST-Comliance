@@ -1,15 +1,17 @@
 const FinaggService = require('../services/finagg.service');
-const { searchGstinCached } = require('../services/gstinLookup.service');
 const SessionService = require('../services/session.service');
 const Consent = require('../models/Consent');
 const OtpState = require('../models/OtpState');
 const AuditLog = require('../models/AuditLog');
 const Workspace = require('../models/Workspace');
+const WorkspaceMember = require('../models/WorkspaceMember');
 const Session = require('../models/Session');
 const jwt = require('jsonwebtoken');
 const { encrypt } = require('../utils/crypto');
 
 const TenantService = require('../services/tenant.service');
+const NoticeService = require('../services/notice.service');
+const { clearSessionCache } = require('../middleware/auth');
 const ApiError = require('../utils/apiError');
 const { isProduction, SESSION_HOURS, JWT_SECRET } = require('../config/env');
 
@@ -136,34 +138,65 @@ exports.verifyOtp = async (req, res, next) => {
 
     if (existingSession && existingSession.userId) {
       const gstTokenEnc = encrypt(verifyResult.token);
+      let targetWorkspaceId = existingSession.workspaceId || null;
+      const rawHeaderWs = req.headers['x-workspace-id'] || req.headers['X-Workspace-Id'];
+      const headerWsId =
+        rawHeaderWs && typeof rawHeaderWs === 'string' && /^[0-9a-fA-F]{24}$/.test(rawHeaderWs.trim())
+          ? rawHeaderWs.trim()
+          : null;
+
+      if (headerWsId && String(headerWsId) !== String(existingSession.workspaceId || '')) {
+        const headerMember = await WorkspaceMember.findOne({
+          userId: existingSession.userId,
+          workspaceId: headerWsId,
+          status: 'ACTIVE'
+        }).lean().catch(() => null);
+        if (headerMember) {
+          targetWorkspaceId = headerMember.workspaceId;
+          existingSession.workspaceId = headerMember.workspaceId;
+          existingSession.memberId = headerMember._id;
+        }
+      }
+
+      const existingGstinWs = await Workspace.findOne({ gstin: normGstin }).lean().catch(() => null);
+      if (existingGstinWs && String(existingGstinWs._id) !== String(targetWorkspaceId || '')) {
+        const existingGstinMember = await WorkspaceMember.findOne({
+          userId: existingSession.userId,
+          workspaceId: existingGstinWs._id,
+          status: 'ACTIVE'
+        }).lean().catch(() => null);
+
+        if (existingGstinMember) {
+          targetWorkspaceId = existingGstinWs._id;
+          existingSession.workspaceId = existingGstinWs._id;
+          existingSession.memberId = existingGstinMember._id;
+        } else {
+          throw ApiError.conflict(`GSTIN ${normGstin} is already linked to another workspace (${existingGstinWs.name || normGstin}).`);
+        }
+      }
+
       existingSession.gstin = normGstin;
       existingSession.username = normUsername;
       existingSession.gstTokenEnc = gstTokenEnc;
       await existingSession.save();
+      clearSessionCache(existingSession._id);
+      NoticeService.clearCache();
 
-      if (existingSession.workspaceId) {
-        let updateDoc = {
+      if (targetWorkspaceId) {
+        const updateDoc = {
           gstin: normGstin,
           'gstPortalSession.username': normUsername,
           'gstPortalSession.gstTokenEnc': gstTokenEnc,
           'gstPortalSession.expiresAt': new Date(Date.now() + SESSION_HOURS * 3600 * 1000)
         };
-        try {
-          const tp = await searchGstinCached(normGstin);
-          const autoName = tp?.tradeName || tp?.legalName;
-          if (autoName && autoName !== 'Demo Traders' && autoName !== 'Demo Traders Pvt Ltd') {
-            updateDoc.name = autoName;
-            if (tp?.tradeName) updateDoc.tradeName = tp.tradeName;
-          }
-        } catch { }
 
-        await Workspace.findByIdAndUpdate(existingSession.workspaceId, {
+        await Workspace.findByIdAndUpdate(targetWorkspaceId, {
           $set: updateDoc
         });
       }
 
       await AuditLog.create({
-        workspaceId: existingSession.workspaceId,
+        workspaceId: targetWorkspaceId,
         memberId: existingSession.memberId,
         gstin: normGstin,
         action: 'OTP_VERIFY_CLIENT_LINK',
@@ -173,6 +206,7 @@ exports.verifyOtp = async (req, res, next) => {
       return res.status(200).json({
         success: true,
         gstin: normGstin,
+        workspaceId: targetWorkspaceId ? String(targetWorkspaceId) : null,
         message: `GST Portal session for ${normGstin} successfully connected.`
       });
     }
@@ -188,6 +222,7 @@ exports.verifyOtp = async (req, res, next) => {
       workspaceId: workspace._id,
       memberId: membership._id
     });
+    NoticeService.clearCache();
 
 
     // 5. Set httpOnly cookie 'sid'

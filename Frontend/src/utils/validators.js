@@ -145,7 +145,10 @@ export const EVC_FORM_TYPES = [
   'GSTR-1',
   'R3B',
   'GSTR3B',
-  'GSTR-3B'
+  'GSTR-3B',
+  'R2X',
+  'GSTR2X',
+  'GSTR-2X'
 ];
 
 /**
@@ -625,6 +628,10 @@ export function normalizeEvcFormType(value) {
     return 'R3B';
   }
 
+  if (compact === 'R2X' || compact === 'GSTR2X') {
+    return 'GSTR2X';
+  }
+
   return toUpper(value);
 }
 
@@ -635,7 +642,8 @@ export function isValidEvcFormType(value) {
   return (
     EVC_FORM_TYPES.includes(raw) ||
     normalized === 'R1' ||
-    normalized === 'R3B'
+    normalized === 'R3B' ||
+    normalized === 'GSTR2X'
   );
 }
 

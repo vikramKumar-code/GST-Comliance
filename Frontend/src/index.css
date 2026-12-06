@@ -1484,3 +1484,52 @@ body {
 .ct-topbar-logout-btn:active {
   transform: translateY(0);
 }
+
+/* Small-screen layout refinements shared across authenticated pages */
+.zoho-main-content {
+  min-width: 0;
+}
+
+.ct-profile-menu {
+  width: min(16rem, calc(100vw - 1rem));
+}
+
+@media (max-width: 640px) {
+  .zoho-page-body {
+    padding: 0.875rem;
+  }
+
+  .ct-workspace-menu {
+    left: -3rem;
+    width: calc(100vw - 1rem);
+    max-width: calc(100vw - 1rem);
+  }
+
+  .ct-data-table {
+    min-width: 640px;
+  }
+
+  .card-header {
+    padding: 0.9rem 1rem;
+  }
+
+  .card-body {
+    padding: 1rem !important;
+  }
+
+  .card-footer {
+    padding: 0.8rem 1rem;
+  }
+
+  .table thead th,
+  .table tbody td {
+    padding: 0.7rem 0.8rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .ct-app-header {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+}

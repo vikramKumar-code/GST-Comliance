@@ -10,9 +10,52 @@
 // Standard GST tax slabs as per GST Council
 const VALID_GST_SLABS = [0, 0.25, 3, 5, 12, 18, 28];
 
+const STATE_LOOKUP = {
+  'IN-JK': '01', 'JAMMU AND KASHMIR': '01', 'JAMMU KASHMIR': '01', 'JK': '01',
+  'IN-HP': '02', 'HIMACHAL PRADESH': '02', 'HP': '02',
+  'IN-PB': '03', 'PUNJAB': '03', 'PB': '03',
+  'IN-CH': '04', 'CHANDIGARH': '04',
+  'IN-UT': '05', 'IN-UK': '05', 'UTTARAKHAND': '05', 'UTTARANCHAL': '05', 'UK': '05',
+  'IN-HR': '06', 'HARYANA': '06', 'HR': '06',
+  'IN-DL': '07', 'DELHI': '07', 'NEW DELHI': '07', 'NCT OF DELHI': '07', 'DL': '07',
+  'IN-RJ': '08', 'RAJASTHAN': '08', 'RJ': '08',
+  'IN-UP': '09', 'UTTAR PRADESH': '09', 'UP': '09',
+  'IN-BR': '10', 'BIHAR': '10', 'BR': '10',
+  'IN-SK': '11', 'SIKKIM': '11', 'SK': '11',
+  'IN-AR': '12', 'ARUNACHAL PRADESH': '12',
+  'IN-NL': '13', 'NAGALAND': '13', 'NL': '13',
+  'IN-MN': '14', 'MANIPUR': '14', 'MN': '14',
+  'IN-MZ': '15', 'MIZORAM': '15', 'MZ': '15',
+  'IN-TR': '16', 'TRIPURA': '16', 'TR': '16',
+  'IN-ML': '17', 'MEGHALAYA': '17', 'ML': '17',
+  'IN-AS': '18', 'ASSAM': '18', 'AS': '18',
+  'IN-WB': '19', 'WEST BENGAL': '19', 'WB': '19',
+  'IN-JH': '20', 'JHARKHAND': '20', 'JH': '20',
+  'IN-OR': '21', 'IN-OD': '21', 'ODISHA': '21', 'ORISSA': '21', 'OD': '21',
+  'IN-CT': '22', 'IN-CG': '22', 'CHHATTISGARH': '22', 'CHATTISGARH': '22', 'CG': '22',
+  'IN-MP': '23', 'MADHYA PRADESH': '23', 'MP': '23',
+  'IN-GJ': '24', 'GUJARAT': '24', 'GJ': '24',
+  'IN-DD': '25', 'DAMAN AND DIU': '25',
+  'IN-DN': '26', 'IN-DH': '26', 'DADRA AND NAGAR HAVELI': '26',
+  'DADRA AND NAGAR HAVELI AND DAMAN AND DIU': '26', 'DNHDD': '26', 'DN': '26',
+  'IN-MH': '27', 'MAHARASHTRA': '27', 'MH': '27',
+  'IN-KA': '29', 'KARNATAKA': '29', 'KA': '29',
+  'IN-GA': '30', 'GOA': '30', 'GA': '30',
+  'IN-LD': '31', 'LAKSHADWEEP': '31', 'LD': '31',
+  'IN-KL': '32', 'KERALA': '32', 'KL': '32',
+  'IN-TN': '33', 'TAMIL NADU': '33', 'TN': '33',
+  'IN-PY': '34', 'PUDUCHERRY': '34', 'PONDICHERRY': '34', 'PY': '34',
+  'IN-AN': '35', 'ANDAMAN AND NICOBAR ISLANDS': '35', 'ANDAMAN AND NICOBAR': '35', 'AN': '35',
+  'IN-TG': '36', 'IN-TS': '36', 'TELANGANA': '36', 'TS': '36', 'TG': '36',
+  'IN-AP': '37', 'ANDHRA PRADESH': '37', 'AP': '37',
+  'IN-LA': '38', 'LADAKH': '38', 'LA': '38',
+  'FOREIGN COUNTRY': '96', 'EXPORT': '96',
+  'OTHER TERRITORY': '97'
+};
+
 /**
- * Derives 2-digit state code from GSTIN or POS string
- * @param {string} val - GSTIN (e.g., "06AABCU9603R1ZM") or POS (e.g., "06-HARYANA" or "06")
+ * Derives 2-digit state code from GSTIN, ISO state code (IN-GJ), state name, or numeric prefix.
+ * @param {string} val - GSTIN (e.g., "06AABCU9603R1ZM") or POS (e.g., "06-HARYANA", "IN-GJ", "Gujarat", or "06")
  * @returns {string} 2-digit state code (e.g., "06") or empty string
  */
 function extractStateCode(val) {
@@ -25,7 +68,28 @@ function extractStateCode(val) {
     return match[1].padStart(2, '0');
   }
 
-  // Fallback: return empty (will be handled by caller)
+  // Exact match for ISO codes like "IN-GJ" or state names
+  if (STATE_LOOKUP[clean]) {
+    return STATE_LOOKUP[clean];
+  }
+
+  // Normalize punctuation / '&' -> 'AND' and look up state name
+  const normalized = clean
+    .replace(/&/g, ' AND ')
+    .replace(/[^A-Z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (STATE_LOOKUP[normalized]) {
+    return STATE_LOOKUP[normalized];
+  }
+
+  // Handle "Gujarat (IN-GJ)" or trailing code inside parentheses
+  const isoMatch = clean.match(/\b(IN-[A-Z]{2})\b/);
+  if (isoMatch && STATE_LOOKUP[isoMatch[1]]) {
+    return STATE_LOOKUP[isoMatch[1]];
+  }
+
   return '';
 }
 
@@ -91,8 +155,18 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
   const supplierState = extractStateCode(supplierGstin);
   const posState = extractStateCode(placeOfSupply) || supplierState;
 
-  // Determine if Intra-state based on state codes, not tax amounts
-  const isIntraState = !posState || !supplierState || (posState === supplierState);
+  // Determine Intra vs Inter-state from GSTIN state codes; if supplier state is missing, infer from explicit tax split if provided
+  const hasExplicitIgst =
+    Number(item.igstAmount) > 0 &&
+    !(Number(item.cgstAmount) > 0) &&
+    !(Number(item.sgstAmount) > 0);
+  const hasExplicitCgstSgst =
+    (Number(item.cgstAmount) > 0 || Number(item.sgstAmount) > 0) &&
+    !(Number(item.igstAmount) > 0);
+
+  const isIntraState = supplierState
+    ? (!posState || posState === supplierState)
+    : (hasExplicitIgst ? false : (hasExplicitCgstSgst ? true : true));
 
   let cgstRate = 0;
   let sgstRate = 0;
@@ -136,10 +210,18 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
     }
   }
 
-  // ✅ NEW: Cess calculation (if applicable)
+  // ✅ NEW: Cess calculation (use explicit cessAmount if passed, else compute from cessRate)
   const cessRate = Math.max(0, Number(item.cessRate) || 0);
   let cessAmount = 0;
-  if (cessRate > 0) {
+  if (
+    taxPreference === 'TAXABLE' &&
+    item.cessAmount !== undefined &&
+    item.cessAmount !== null &&
+    item.cessAmount !== '' &&
+    !isNaN(Number(item.cessAmount))
+  ) {
+    cessAmount = Math.round(Math.max(0, Number(item.cessAmount)) * 100) / 100;
+  } else if (taxPreference === 'TAXABLE' && cessRate > 0) {
     // Cess is calculated on taxable value (not on GST amount)
     cessAmount = Math.round((taxableAmount * (cessRate / 100)) * 100) / 100;
   }

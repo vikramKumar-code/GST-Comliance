@@ -1,65 +1,138 @@
 'use strict';
 
-/**
- * Live TaxPro Notice, Rule 86A ITC Block & Ledger API Probe Script
- * Usage:
- *   node scripts/test-live-taxpro-notices.js --gstin=27XXXXX --username=xxx --token=xxx --period=102026 --fr-dt=01-10-2026 --to-dt=27-11-2026
- */
-
 require('dotenv').config();
-const NoticeService = require('../src/services/notice.service');
-const FinaggService = require('../src/services/finagg.service');
 
-function parseArgs(argv) {
+process.env.NODE_ENV = process.env.NODE_ENV || 'development';
+
+const mongoose = require('mongoose');
+const NoticeService = require('../src/services/notice.service');
+const Workspace = require('../src/models/Workspace');
+const Session = require('../src/models/Session');
+const FinaggService = require('../src/services/finagg.service');
+const { decrypt } = require('../src/utils/crypto');
+
+function parseCliArgs(argv) {
   const out = {};
   for (const arg of argv.slice(2)) {
-    const match = arg.match(/^--([^=]+)=(.*)$/);
-    if (match) out[match[1]] = match[2];
+    const clean = arg.replace(/^--/, '');
+    const idx = clean.indexOf('=');
+    if (idx !== -1) {
+      out[clean.slice(0, idx)] = clean.slice(idx + 1);
+    } else if (!out.gstin) {
+      out.gstin = clean;
+    }
   }
   return out;
 }
 
 async function main() {
-  const args = parseArgs(process.argv);
-  const gstin = (args.gstin || process.env.LIVE_GSTIN || '').trim().toUpperCase();
-  const username = (args.username || process.env.LIVE_USERNAME || '').trim();
-  const token = (args.token || process.env.LIVE_GST_TOKEN || '').trim();
-  const period = (args.period || process.env.LIVE_PERIOD || '').trim();
-  const frDt = (args['fr-dt'] || process.env.LIVE_FR_DT || '').trim() || undefined;
-  const toDt = (args['to-dt'] || process.env.LIVE_TO_DT || '').trim() || undefined;
+  const args = parseCliArgs(process.argv);
+  const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
 
-  if (!gstin || !token) {
-    console.error(
-      'Missing --gstin or --token (or LIVE_GSTIN / LIVE_GST_TOKEN env vars).\n' +
-      'Example:\n' +
-      '  node scripts/test-live-taxpro-notices.js --gstin=27AAAAA0000A1Z5 --username=PORTAL_USER --token=AUTH_TOKEN --period=102026'
-    );
-    process.exit(1);
+  let connectedDb = false;
+  if (mongoUri && (!args.token || !args.gstin)) {
+    await mongoose.connect(mongoUri);
+    connectedDb = true;
   }
 
-  console.log(`Provider: ${FinaggService.getProviderNameSafe()} | GSTIN: ${gstin} | Period: ${period || 'auto'}`);
-  const result = await NoticeService.runLiveRiskCheck(null, gstin, period, {
-    gstin,
-    username,
-    token,
-    gstToken: token,
-    fr_dt: frDt,
-    to_dt: toDt
-  });
+  try {
+    let gstin = String(args.gstin || '').trim().toUpperCase();
+    let username = args.username ? String(args.username).trim() : '';
+    let token = args.token ? String(args.token).trim() : '';
 
-  console.log('\n=== Live TaxPro Notice & Risk API Probes ===');
-  for (const probe of result.probes) {
-    console.log(`[${probe.ok ? 'PASS' : 'WARN'}] ${probe.name}`);
-    if (!probe.ok) {
-      console.log(`       -> ${probe.error}`);
+    if (connectedDb) {
+      const ws = gstin
+        ? await Workspace.findOne({ gstin }).lean()
+        : await Workspace.findOne({ gstin: { $exists: true, $ne: '' } }).sort({ updatedAt: -1 }).lean();
+
+      if (!gstin && ws?.gstin) {
+        gstin = String(ws.gstin).trim().toUpperCase();
+      }
+
+      if (ws?.gstPortalSession?.gstTokenEnc && !token) {
+        const exp = ws.gstPortalSession.expiresAt ? new Date(ws.gstPortalSession.expiresAt) : null;
+        if (!exp || exp > new Date()) {
+          try {
+            token = decrypt(ws.gstPortalSession.gstTokenEnc);
+            username = username || ws.gstPortalSession.username || '';
+          } catch {
+            token = '';
+          }
+        }
+      }
+
+      if (gstin && !token) {
+        const session = await Session.findOne({
+          gstin,
+          gstTokenEnc: { $ne: null },
+          expiresAt: { $gt: new Date() }
+        })
+          .sort({ updatedAt: -1 })
+          .lean()
+          .catch(() => null);
+        if (session?.gstTokenEnc) {
+          try {
+            token = decrypt(session.gstTokenEnc);
+            username = username || session.username || '';
+          } catch {
+            token = '';
+          }
+        }
+      }
+    }
+
+    if (!gstin) {
+      throw new Error('GSTIN is required. Pass --gstin=27AAAAA0000A1Z5 or configure a Workspace in MongoDB.');
+    }
+
+    console.log(`Provider: ${FinaggService.getProviderNameSafe()} | GSTIN: ${gstin}`);
+    const listRes = await NoticeService.getNoticeList(gstin, {
+      username,
+      token,
+      date: args.date,
+      forceSync: true
+    });
+
+    console.log('\n[NOTCELIST Result Summary]');
+    console.log(JSON.stringify({
+      gstin: listRes.gstin,
+      date: listRes.date,
+      portalConnected: listRes.portalConnected,
+      total: listRes.total,
+      emptyMessage: listRes.emptyMessage || null,
+      notices: listRes.notices.map(({ raw: _raw, ...rest }) => rest)
+    }, null, 2));
+
+    const targetRefId = args.refid || listRes.notices[0]?.refid;
+    if (targetRefId && (listRes.portalConnected || token)) {
+      console.log(`\nFetching NOTCEDETAILS for refid: ${targetRefId}...`);
+      const detailRes = await NoticeService.getNoticeDetails(gstin, targetRefId, {
+        username,
+        token,
+        forceSync: true
+      });
+      console.log('\n[NOTCEDETAILS Result Summary]');
+      console.log(JSON.stringify({
+        gstin: detailRes.gstin,
+        refid: detailRes.refid,
+        notice: {
+          ...detailRes.notice,
+          documents: (detailRes.notice.documents || []).map(({ data, ...docMeta }) => ({
+            ...docMeta,
+            hasBase64Data: Boolean(data)
+          })),
+          raw: undefined
+        }
+      }, null, 2));
+    }
+  } finally {
+    if (connectedDb) {
+      await mongoose.disconnect();
     }
   }
-  console.log('\nLive Simulation:', result.liveSimulation);
-  console.log(`Rule 86A ITC Block Entries: ${result.itcBlockTransactions.length}`);
 }
 
 main().catch((err) => {
-  console.error('Live test failed:', err.message);
+  console.error('Live Notice probe failed:', err.message);
   process.exit(1);
 });
-

@@ -403,10 +403,14 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
                   { id: 'b2b', label: 'Table 4A - B2B Invoices', count: payload.b2b?.length || 0 },
                   { id: 'b2cl', label: 'Table 5 - B2C Large', count: payload.b2cl?.length || 0 },
                   { id: 'b2cs', label: 'Table 7 - B2C Small', count: payload.b2cs?.length || 0 },
-                  { id: 'cdnr', label: 'Table 9B - Credit/Debit Notes', count: payload.cdnr?.length || 0 },
+                  { id: 'nil', label: 'Table 8 - Nil/Exempt', count: payload.nil?.inv?.length || 0 },
+                  { id: 'cdnr', label: 'Table 9B - CDNR', count: payload.cdnr?.length || 0 },
+                  { id: 'cdnur', label: 'Table 9C - CDNUR', count: payload.cdnur?.length || 0 },
                   { id: 'exp', label: 'Table 6A - Exports', count: payload.exp?.length || 0 },
                   { id: 'hsn', label: 'Table 12 - HSN Summary', count: hsnData.length },
-                  { id: 'doc', label: 'Table 13 - Documents', count: payload.doc_issue ? 1 : 0 }
+                  { id: 'doc', label: 'Table 13 - Documents', count: payload.doc_issue?.doc_det?.length || 0 },
+                  { id: 'supeco', label: 'Table 14 - Via E-Com', count: (payload.supeco?.clttx?.length || 0) + (payload.supeco?.paytx?.length || 0) },
+                  { id: 'ecom', label: 'Table 15 - E-Com u/s 9(5)', count: (payload.ecom?.b2b?.length || 0) + (payload.ecom?.b2c?.length || 0) + (payload.ecom?.urp2b?.length || 0) + (payload.ecom?.urp2c?.length || 0) }
                 ].map(tab => (
                   <button
                     key={tab.id}
@@ -566,7 +570,7 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
                         ) : (
                           <tr>
                             <td colSpan={4} className="text-center py-6 text-slate-400">
-                              No B2C Large (inter-state &gt; ₹2.5L) invoices found.
+                              No B2C Large (inter-state &gt; ₹{Number(summary.b2clThreshold || 100000).toLocaleString('en-IN')}) invoices found.
                             </td>
                           </tr>
                         )}
@@ -702,8 +706,8 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
                               <td className="py-2 px-3 text-slate-700 max-w-xs truncate">{h.desc || h.user_desc}</td>
                               <td className="py-2 px-3 text-slate-500">{h.uqc}</td>
                               <td className="py-2 px-3 text-right font-mono">{h.qty}</td>
-                              <td className="py-2 px-3 text-right font-mono">{h.rt}%</td>
-                              <td className="py-2 px-3 text-right font-mono font-semibold">{formatCurrency(h.txval)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{h.rt !== undefined && h.rt !== null ? `${h.rt}%` : '—'}</td>
+                              <td className="py-2 px-3 text-right font-mono font-semibold">{formatCurrency(h.txval ?? h.val ?? 0)}</td>
                               <td className="py-2 px-3 text-right font-mono font-bold text-brand-600">
                                 {formatCurrency((h.iamt || 0) + (h.camt || 0) + (h.samt || 0) + (h.csamt || 0))}
                               </td>
@@ -722,13 +726,147 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
                 </div>
               )}
 
+              {activeTab === 'nil' && (
+                <div className="rounded-xl border border-surface-border overflow-hidden bg-white">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-surface-border">
+                        <tr>
+                          <th className="py-2.5 px-3">Supply Category</th>
+                          <th className="py-2.5 px-3 text-right">Nil Rated (₹)</th>
+                          <th className="py-2.5 px-3 text-right">Exempted (₹)</th>
+                          <th className="py-2.5 px-3 text-right">Non-GST (₹)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {payload.nil?.inv?.length > 0 ? (
+                          payload.nil.inv.map((row, idx) => (
+                            <tr key={`${row.sply_ty}_${idx}`} className="hover:bg-slate-50/50">
+                              <td className="py-2 px-3 font-mono font-semibold text-slate-900">{row.sply_ty}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(row.nil_amt || 0)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(row.expt_amt || 0)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(row.ngsup_amt || 0)}</td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4} className="text-center py-6 text-slate-400">
+                              No Nil, Exempted, or Non-GST outward supplies found.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'cdnur' && (
+                <div className="rounded-xl border border-surface-border overflow-hidden bg-white p-4">
+                  {payload.cdnur && payload.cdnur.length > 0 ? (
+                    <div className="space-y-2">
+                      {payload.cdnur.map((nt, idx) => (
+                        <div key={idx} className="text-xs flex items-center gap-2 p-2.5 rounded-lg border border-surface-border">
+                          <Badge variant={nt.ntty === 'C' ? 'success' : 'warning'} size="sm">
+                            {nt.ntty === 'C' ? 'Credit Note' : 'Debit Note'} ({nt.typ})
+                          </Badge>
+                          <span className="font-mono font-semibold">{nt.nt_num}</span>
+                          <span className="text-slate-500">{nt.nt_dt}</span>
+                          <span className="ml-auto font-mono font-semibold">{formatCurrency(nt.val)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-center py-6 text-slate-400 text-xs">No unregistered B2CL/Export credit or debit notes found.</p>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'supeco' && (
+                <div className="rounded-xl border border-surface-border overflow-hidden bg-white">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-surface-border">
+                        <tr>
+                          <th className="py-2.5 px-3">Section</th>
+                          <th className="py-2.5 px-3">Operator GSTIN / ETIN</th>
+                          <th className="py-2.5 px-3 text-right">Net Supply Value</th>
+                          <th className="py-2.5 px-3 text-right">IGST</th>
+                          <th className="py-2.5 px-3 text-right">CGST</th>
+                          <th className="py-2.5 px-3 text-right">SGST</th>
+                          <th className="py-2.5 px-3 text-right">Cess</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {((payload.supeco?.clttx?.length || 0) + (payload.supeco?.paytx?.length || 0)) > 0 ? (
+                          [
+                            ...(payload.supeco?.clttx || []).map((r) => ({ ...r, _sub: '14(a) TCS Sec 52' })),
+                            ...(payload.supeco?.paytx || []).map((r) => ({ ...r, _sub: '14(b) Liable u/s 9(5)' }))
+                          ].map((r, idx) => (
+                            <tr key={`${r.etin}_${idx}`} className="hover:bg-slate-50/50">
+                              <td className="py-2 px-3">
+                                <Badge variant="fintech" size="sm">{r._sub}</Badge>
+                              </td>
+                              <td className="py-2 px-3 font-mono font-semibold text-slate-900">{r.etin}</td>
+                              <td className="py-2 px-3 text-right font-mono font-semibold">{formatCurrency(r.suppval)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(r.igst)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(r.cgst)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(r.sgst)}</td>
+                              <td className="py-2 px-3 text-right font-mono">{formatCurrency(r.cess || 0)}</td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={7} className="text-center py-6 text-slate-400">
+                              No Table 14 (SUPECOM) e-commerce supplies found.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'ecom' && (
+                <div className="rounded-xl border border-surface-border overflow-hidden bg-white p-4 space-y-3">
+                  {((payload.ecom?.b2b?.length || 0) + (payload.ecom?.b2c?.length || 0) + (payload.ecom?.urp2b?.length || 0) + (payload.ecom?.urp2c?.length || 0)) > 0 ? (
+                    <>
+                      {[
+                        ...(payload.ecom?.b2b || []).map((g) => ({ bucket: '15(i) B2B', label: `Buyer: ${g.rtin} | Supplier: ${g.stin}`, count: g.inv?.length || 0 })),
+                        ...(payload.ecom?.urp2b || []).map((g) => ({ bucket: '15(ii) URP2B', label: `Buyer: ${g.rtin} | Unregistered Supplier`, count: g.inv?.length || 0 })),
+                        ...(payload.ecom?.b2c || []).map((r) => ({ bucket: '15(iii) B2C', label: `Supplier: ${r.stin} | POS ${r.pos} @ ${r.rt}%`, count: formatCurrency(r.txval) })),
+                        ...(payload.ecom?.urp2c || []).map((r) => ({ bucket: '15(iv) URP2C', label: `Unregistered Supplier | POS ${r.pos} @ ${r.rt}%`, count: formatCurrency(r.txval) }))
+                      ].map((row, idx) => (
+                        <div key={idx} className="p-2.5 rounded-lg border border-surface-border flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <Badge variant="fintech" size="sm">{row.bucket}</Badge>
+                            <span className="text-slate-700 font-mono">{row.label}</span>
+                          </div>
+                          <span className="font-semibold text-slate-900">{typeof row.count === 'number' ? `${row.count} invoice(s)` : row.count}</span>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <p className="text-center py-6 text-slate-400 text-xs">No Table 15 (ECOM u/s 9(5)) supplies found.</p>
+                  )}
+                </div>
+              )}
+
               {activeTab === 'doc' && (
-                <div className="p-4 rounded-xl border border-surface-border bg-slate-50">
+                <div className="p-4 rounded-xl border border-surface-border bg-slate-50 space-y-3">
                   <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
                     Document Range Summary
                   </h6>
-                  {payload.doc_issue?.doc_det?.[0]?.docs?.[0] ? (
-                    <DocumentRangeCard doc={payload.doc_issue.doc_det[0].docs[0]} />
+                  {payload.doc_issue?.doc_det?.length > 0 ? (
+                    payload.doc_issue.doc_det.map((det, dIdx) => (
+                      <div key={dIdx} className="space-y-2">
+                        <div className="text-xs font-semibold text-slate-800">{det.doc_typ || `Series #${det.doc_num}`}</div>
+                        {(det.docs || []).map((doc, sIdx) => (
+                          <DocumentRangeCard key={`${dIdx}_${sIdx}`} doc={doc} />
+                        ))}
+                      </div>
+                    ))
                   ) : (
                     <span className="text-xs text-slate-400">No document series data available.</span>
                   )}
@@ -777,7 +915,7 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
                 <span>
                   {saving ? 'Uploading to GSTN...' :
                     saveResult ? 'Already Saved' :
-                      excludedCount > 0 ? `Save ${b2bInvoices.length - excludedCount} Invoices` :
+                      excludedCount > 0 ? `Save ${Math.max(0, (summary.includedInvoices ?? b2bInvoices.length) - excludedCount)} Invoices` :
                         'Save / Upload GSTR-1'}
                 </span>
               </Button>
@@ -857,7 +995,7 @@ function DocumentRangeCard({ doc }) {
       <div>
         <span className="text-slate-400 block text-[11px]">Net Issued:</span>
         <div className="font-mono font-bold text-brand-600 mt-1 text-sm">{doc.net_issue}</div>
-        <span className="text-danger-600 text-[10px]">({doc.canc} cancelled)</span>
+        <span className="text-danger-600 text-[10px]">({doc.cancel ?? doc.canc ?? 0} cancelled)</span>
       </div>
     </div>
   );

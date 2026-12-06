@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Header from './Header';
 import Sidebar from './Sidebar';
@@ -12,6 +12,8 @@ import KeyboardShortcutsModal from '../common/KeyboardShortcutsModal';
 export default function MainLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  const openSidebar = useCallback(() => setSidebarOpen(true), []);
 
   useKeyboardShortcuts({
     onOpenShortcuts: () => setShortcutsModalOpen(true),
@@ -19,18 +21,18 @@ export default function MainLayout({ children }) {
 
   return (
     <div className="zoho-app-shell">
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} />
       <div className="zoho-main-content">
-        <Header onOpenSidebar={() => setSidebarOpen(true)} />
+        <Header onOpenSidebar={openSidebar} />
         <main className="zoho-page-body animate-in fade-in duration-150 flex-grow-1">
           <Breadcrumbs />
           {children}
         </main>
-        <footer className="bg-white border-t border-slate-200/90 py-3.5 px-6 text-slate-500 text-xs flex justify-between items-center flex-wrap gap-2">
+        <footer className="bg-white border-t border-slate-200/90 py-3.5 px-4 sm:px-6 text-slate-500 text-xs flex justify-between items-center flex-wrap gap-2">
           <span className="text-slate-400">
             © {new Date().getFullYear()} CandidTax • Enterprise GST Compliance & Billing Platform
           </span>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
             <button
               type="button"
               onClick={() => setShortcutsModalOpen(true)}
