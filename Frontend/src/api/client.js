@@ -71,23 +71,28 @@ export const UPLOAD_TIMEOUT_MS = toPositiveNumber(
 /* -------------------------------------------------------------------------- */
 
 const FRIENDLY_ERROR_MESSAGES = {
-  INVALID_GSTIN: 'Taxpayer GSTIN not found or invalid format.',
-  VALIDATION_ERROR: 'Invalid input parameters. Please check your entries.',
-  OTP_INVALID: 'Invalid or expired OTP. Please check and try again.',
-  SESSION_EXPIRED: 'Please verify OTP again.',
-  DATA_NOT_AVAILABLE: 'Data for this period is not available yet. Try another month.',
-  RATE_LIMITED: 'Too many requests. Please wait and try again.',
+  INVALID_GSTIN: 'Please enter a valid 15-character GSTIN (e.g., 27AABCU9603R1ZM).',
+  VALIDATION_ERROR: 'Please review the highlighted fields and check your entries.',
+  BAD_REQUEST: 'Some information appears invalid or incomplete. Please check your entries and try again.',
+  OTP_INVALID: 'That OTP appears invalid or has expired. Please check the digits or request a new OTP.',
+  SESSION_EXPIRED: 'Your session has expired. Please log in or verify OTP again to continue.',
+  UNAUTHORIZED: 'Your session has expired. Please log in again to continue.',
+  FORBIDDEN: 'You do not have permission to perform this action. Contact your workspace administrator.',
+  NOT_FOUND: 'The requested record could not be found.',
+  CONFLICT: 'This entry conflicts with an existing record. Please review and try again.',
+  DATA_NOT_AVAILABLE: 'Return data for this tax period is not available yet. Try another month.',
+  RATE_LIMITED: 'Too many requests in a short time. Please wait a moment before trying again.',
   PROVIDER_AUTH:
-    'The GST service could not authorize this request. Check that the GST portal username belongs to this GSTIN and that API access is enabled for the GSTIN.',
+    'Unable to authorize with the GST portal. Please confirm your GST portal username matches this GSTIN and API access is enabled.',
   PROVIDER_ERROR:
-    'The GST service could not complete this request on the government portal. Please verify return status or try again in a few moments.',
-  PROVIDER_DOWN: 'GST service is unavailable. Please try again later.',
-  SERVER_ERROR: 'Internal server error. Please try again later.',
+    'The GST portal could not complete this request right now. Please verify the return status or try again shortly.',
+  PROVIDER_DOWN: 'The GST portal service is temporarily unavailable. Please try again in a few minutes.',
+  SERVER_ERROR: 'We ran into a temporary server issue. Please wait a moment and try again.',
   REQUEST_TIMEOUT:
-    'The GST portal or server took too long to respond. Please check filing status before retrying.',
-  TIMEOUT: 'Request timed out. Please try again.',
-  NETWORK_ERROR: 'Network connection failed. Please try again.',
-  REQUEST_CANCELED: 'Request was canceled.'
+    'The request took longer than expected to respond. Please check the current status before retrying.',
+  TIMEOUT: 'The request timed out. Please try again.',
+  NETWORK_ERROR: 'Unable to connect to the server. Please check your internet connection and try again.',
+  REQUEST_CANCELED: 'The request was canceled.'
 };
 
 /* -------------------------------------------------------------------------- */
@@ -222,54 +227,54 @@ function mapProviderErrorMessage(errorData, fallbackMessage) {
   const errCd = errorData?.error_cd || errorData?.errorCd;
 
   if (errCd === 'AUTH4038' || errCd === 'GSP052A' || errCd === 'GSP102') {
-    return 'GST Portal Error (GSP102): AuthToken expired or not found on government portal. Please reconnect your session on GST Return Hub.';
+    return 'Your GST Portal session has expired or was not found. Please reconnect your portal session with a fresh OTP.';
   }
 
   if (errCd === 'AUTH4033') {
-    return 'GST Portal Notice (AUTH4033): OTP session has expired or is invalid on government portal. Please click "Resend OTP" to request a fresh OTP.';
+    return 'Your GST Portal OTP session has expired or is invalid. Please request a fresh OTP and verify again.';
   }
 
   if (errCd === 'OTP0010') {
-    return 'GST Portal Error (OTP0010): Not Authorized Signatory. Please enter personal PAN of the designated Director / Partner (4th letter must be "P").';
+    return 'This PAN does not belong to an authorized signatory for the GSTIN. Please enter the personal PAN of a designated Director or Partner.';
   }
 
   if (errCd === 'RET11406' || errCd === 'RET11404') {
-    return 'GST Portal Notice: Return summary calculation is in progress on the government portal. Please wait 1-2 minutes and retry.';
+    return 'The GST portal is still preparing your return summary. Please wait 1–2 minutes and try again.';
   }
 
   if (errCd === 'RETFILE01' || errCd === 'RET11407') {
-    return 'GST Portal Error: Invalid EVC OTP entered. Please check the 6-digit code received on your mobile and try again.';
+    return 'The EVC OTP entered is incorrect. Please check the 6-digit code sent to your registered mobile and try again.';
   }
 
   if (errCd === 'RETFILE02') {
-    return 'GST Portal Error: EVC OTP has expired. Please request a fresh EVC OTP.';
+    return 'Your EVC OTP has expired. Please request a fresh EVC OTP to complete filing.';
   }
 
   if (errCd === 'RET01202') {
-    return 'GST Portal Notice: Previous tax period return is pending on GST portal. Please file earlier periods first.';
+    return 'The previous period return is still pending on the GST portal. GST rules require filing earlier periods first.';
   }
 
   if (errCd === 'GSP101') {
-    return 'GST Portal Error (GSP101): Request payload rejected by GST System. Please verify return parameters.';
+    return 'The GST portal could not accept these return parameters. Please review your period and filing details.';
   }
 
   if (errCd === 'AUTH4037') {
-    return 'GST Portal Error (AUTH4037): API Access is not enabled for this username. Please enable API Access under My Profile > Manage API Access on gst.gov.in.';
+    return 'API Access is not enabled for this GST portal username. Enable it under My Profile > Manage API Access on gst.gov.in.';
   }
 
   if (errCd === 'GSP500' || errCd === 'SYS500') {
-    return 'GST Portal Notice: Government GST Portal is undergoing maintenance. Please retry in a few moments.';
+    return 'The government GST portal is temporarily undergoing maintenance. Please retry in a few minutes.';
   }
 
   if (errCd === 'GSTNBadRequest') {
     if (providerMessage && providerMessage !== genericProviderMessage) {
       return providerMessage;
     }
-    return 'GST Portal Notice (GSTNBadRequest): The government portal rejected the request. Please verify your GST Portal OTP session, API Access, and request parameters.';
+    return 'The GST portal could not process this request. Please verify your active OTP session, API Access, and return period.';
   }
 
   if (errCd === 'EXEC2003' || errCd === 'GSTN-EXEC2003') {
-    return 'GST Portal Notice (GSTN-EXEC2003): The government portal encountered a temporary execution glitch or server timeout. Please wait 1-2 minutes, reconnect your GST portal session, and retry.';
+    return 'The government GST portal timed out while processing this step. Please wait 1–2 minutes, verify your session, and try again.';
   }
 
   const preserveSpecificOffsetMessage = new Set([
@@ -293,13 +298,13 @@ function mapProviderErrorMessage(errorData, fallbackMessage) {
   }
 
   if (errCd && (String(errCd).startsWith('RT-3BAS') || String(errCd).startsWith('RT-3BGC'))) {
-    return `GST Portal Notice (${errCd}): The government portal encountered an internal application error during GSTR-3B offset/filing. Please wait 1-2 minutes, verify that tax offset is settled on the portal, and retry filing.`;
+    return 'The GST portal reported a temporary GSTR-3B offset processing issue. Please wait 1–2 minutes, check whether tax offset succeeded on the portal, and retry.';
   }
 
   if (errCd) {
     return providerMessage && providerMessage !== genericProviderMessage
       ? providerMessage
-      : `GST Portal Notice (${errCd}): The government portal could not complete this request.`;
+      : 'The GST portal could not complete this request right now. Please try again shortly.';
   }
 
   if (providerMessage && providerMessage !== genericProviderMessage) {
@@ -308,7 +313,7 @@ function mapProviderErrorMessage(errorData, fallbackMessage) {
 
   return (
     fallbackMessage ||
-    'GST Portal Notice: The government GST service could not complete this request. Please verify return status or reconnect session.'
+    'The government GST service could not complete this request. Please check your return status or reconnect your portal session.'
   );
 }
 
@@ -412,7 +417,13 @@ client.interceptors.response.use(
     const config = error.config || {};
     const response = error.response;
     const status = response?.status;
-    const errorData = response?.data || {};
+    const rawBody = response?.data;
+    const errorData =
+      rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? rawBody : {};
+
+    const url = String(config?.url || '');
+    const isGstPortalUrl =
+      url.includes('/returns') || url.includes('/otp') || url.includes('/taxpayer') || url.includes('/e-invoice');
 
     const requestId =
       config.headers?.['X-Request-Id'] ||
@@ -422,7 +433,7 @@ client.interceptors.response.use(
     const rateLimit = getRateLimitInfo(response?.headers);
 
     let code = errorData?.code;
-    let message = errorData?.message;
+    let message = typeof errorData?.message === 'string' ? errorData.message : '';
 
     /* ---------------------------------------------------------------------- */
     /* Canceled / timeout / network                                           */
@@ -439,7 +450,6 @@ client.interceptors.response.use(
       code = code || 'REQUEST_TIMEOUT';
       message =
         message ||
-        errorData?.message ||
         FRIENDLY_ERROR_MESSAGES.REQUEST_TIMEOUT;
     }
 
@@ -450,14 +460,18 @@ client.interceptors.response.use(
     if (!code) {
       if (status === 401) {
         code = 'SESSION_EXPIRED';
+      } else if (status === 403) {
+        code = 'FORBIDDEN';
       } else if (status === 404) {
-        code = 'DATA_NOT_AVAILABLE';
+        code = isGstPortalUrl ? 'DATA_NOT_AVAILABLE' : 'NOT_FOUND';
+      } else if (status === 409) {
+        code = 'CONFLICT';
       } else if (status === 429) {
         code = 'RATE_LIMITED';
       } else if (status === 502) {
-        code = 'PROVIDER_AUTH';
+        code = isGstPortalUrl ? 'PROVIDER_AUTH' : 'SERVER_ERROR';
       } else if (status === 503) {
-        code = 'PROVIDER_DOWN';
+        code = isGstPortalUrl ? 'PROVIDER_DOWN' : 'SERVER_ERROR';
       } else if (status === 504) {
         code = 'REQUEST_TIMEOUT';
       } else if (status >= 500) {
@@ -472,20 +486,33 @@ client.interceptors.response.use(
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Human-friendly messages                                                */
+    /* Human-friendly messages (never leak raw Axios / HTML strings)          */
     /* ---------------------------------------------------------------------- */
+
+    const looksLikeRawTechError = (txt) =>
+      !txt ||
+      /^request failed with status code \d+/i.test(txt) ||
+      /^network error$/i.test(txt) ||
+      /^timeout of \d+ms exceeded/i.test(txt) ||
+      /<html|<!doctype/i.test(txt);
+
+    if (looksLikeRawTechError(message)) {
+      message = '';
+    }
 
     if (code === 'RATE_LIMITED') {
       const retryAfter = rateLimit.retryAfterSeconds;
 
       message =
         retryAfter && retryAfter > 0
-          ? `Too many requests. Please try again after ${retryAfter} seconds.`
-          : errorData?.message || FRIENDLY_ERROR_MESSAGES.RATE_LIMITED;
+          ? `Too many requests. Please wait ${retryAfter} seconds and try again.`
+          : message || FRIENDLY_ERROR_MESSAGES.RATE_LIMITED;
     } else if (code === 'REQUEST_TIMEOUT') {
       message =
-        errorData?.message ||
-        FRIENDLY_ERROR_MESSAGES.REQUEST_TIMEOUT;
+        message ||
+        (FILING_URL_RE.test(url)
+          ? 'The GST portal took too long to respond. Please check the filing status before submitting again.'
+          : 'The server took too long to respond. Please try again in a moment.');
     } else if (
       code === 'PROVIDER_AUTH' ||
       code === 'PROVIDER_ERROR' ||
@@ -494,13 +521,15 @@ client.interceptors.response.use(
     ) {
       message = mapProviderErrorMessage(errorData, message);
     } else if (code === 'PROVIDER_DOWN') {
-      message =
-        errorData?.message || FRIENDLY_ERROR_MESSAGES.PROVIDER_DOWN;
+      message = message || FRIENDLY_ERROR_MESSAGES.PROVIDER_DOWN;
+    } else if (code === 'SESSION_EXPIRED' && !message) {
+      message = isGstPortalUrl
+        ? 'Your GST Portal session has expired. Please verify OTP again to reconnect.'
+        : FRIENDLY_ERROR_MESSAGES.UNAUTHORIZED;
     } else if (!message) {
       message =
         FRIENDLY_ERROR_MESSAGES[code] ||
-        error.message ||
-        'An unexpected error occurred.';
+        'We could not complete your request right now. Please try again.';
     }
 
     /* ---------------------------------------------------------------------- */
@@ -512,7 +541,7 @@ client.interceptors.response.use(
       typeof config.url === 'string' &&
       config.url.includes('/auth/me')
     ) {
-      const publicPaths = ['/login', '/otp', '/', '/privacy', '/terms'];
+      const publicPaths = ['/login', '/signup', '/register', '/otp', '/', '/privacy', '/terms'];
 
       if (
         typeof window !== 'undefined' &&
@@ -530,6 +559,7 @@ client.interceptors.response.use(
       code,
       message,
       status: status ?? null,
+      sessionScope: isGstPortalUrl ? 'portal' : 'app',
       data: errorData,
       requestId,
       rateLimit,

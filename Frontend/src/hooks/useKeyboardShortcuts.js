@@ -14,15 +14,19 @@ export function useKeyboardShortcuts({ onOpenShortcuts } = {}) {
 
   useEffect(() => {
     function handleKeyDown(event) {
-      // Ignore when typing inside an input, textarea, or contentEditable element
+      // Ignore when typing inside an input, textarea, select, or contentEditable element
       const target = event.target;
       const isInput =
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable;
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        Boolean(target?.isContentEditable);
 
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+      if (isInput) return;
+
+      const platformStr =
+        navigator.userAgentData?.platform || navigator.userAgent || '';
+      const isMac = /mac/i.test(platformStr);
       const modifier = isMac ? event.metaKey : event.ctrlKey;
 
       if (modifier && event.key.toLowerCase() === 'n') {
@@ -43,7 +47,7 @@ export function useKeyboardShortcuts({ onOpenShortcuts } = {}) {
         return;
       }
 
-      if (!isInput && event.key === '?') {
+      if (event.key === '?') {
         event.preventDefault();
         onOpenShortcuts?.();
         return;

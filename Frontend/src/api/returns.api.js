@@ -827,6 +827,17 @@ export const checkNilEligibility = async (period, type = 'GSTR1', gstin) => {
 };
 
 /**
+ * Confirm Nil GSTR-3B against the GSTN portal before requesting EVC OTP.
+ */
+export const preflightNilGstr3b = async (period) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post('/returns/nil-preflight', {
+    period: normalizedPeriod,
+    returnType: 'GSTR3B'
+  });
+};
+
+/**
  * File Nil Return under CGST Rule 67A.
  *
  * Statutory requirements enforced at frontend before calling backend:

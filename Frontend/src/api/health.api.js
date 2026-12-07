@@ -21,11 +21,15 @@ export const checkBackendHealth = async () => {
     };
   } catch (error) {
     const latency = Math.round(performance.now() - startTime);
+    const rawErr = error.response?.data;
     return {
       ok: false,
       status: error.response?.status || 0,
       latency,
-      error: error.response?.data || { message: error.message || 'Connection failed' },
+      error:
+        rawErr && typeof rawErr === 'object'
+          ? rawErr
+          : { message: 'Unable to reach the backend server right now.' },
     };
   }
 };

@@ -1,8 +1,8 @@
 import { forwardRef } from 'react';
 
 /**
- * Modern fintech Button component with Linear/Stripe styling
- * Variants: primary, secondary, outline, ghost, danger, success
+ * Modern fintech Button component with Navy Blue / Slate / Teal FinTech styling
+ * Variants: primary, secondary, accent, outline, ghost, danger, success, fintech
  * Sizes: xs, sm, md, lg
  */
 export const Button = forwardRef(function Button(
@@ -21,21 +21,25 @@ export const Button = forwardRef(function Button(
   ref
 ) {
   const baseClasses =
-    'inline-flex items-center justify-center font-medium transition-all duration-150 select-none focus:outline-hidden disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
+    'inline-flex items-center justify-center font-medium transition-all duration-150 select-none focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
 
   const variantClasses = {
     primary:
-      'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-xs focus:ring-2 focus:ring-indigo-500/20 border border-indigo-700/20',
+      'bg-brand-800 hover:bg-brand-900 active:bg-brand-950 text-white shadow-xs focus-visible:ring-2 focus-visible:ring-brand-600/30 border border-brand-900/20',
+    fintech:
+      'bg-gradient-to-r from-brand-800 to-brand-700 hover:from-brand-900 hover:to-brand-800 text-white shadow-xs focus-visible:ring-2 focus-visible:ring-brand-600/30 border border-brand-900/20',
+    accent:
+      'bg-accent-600 hover:bg-accent-700 active:bg-accent-800 text-white shadow-xs focus-visible:ring-2 focus-visible:ring-accent-500/30 border border-accent-700/20',
     secondary:
-      'bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-800 border border-slate-200/80 shadow-2xs',
+      'bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-800 border border-slate-200/90 shadow-2xs focus-visible:ring-2 focus-visible:ring-slate-400/30',
     outline:
-      'bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 border border-slate-300 shadow-2xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10',
+      'bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 border border-slate-300 shadow-2xs focus-visible:border-brand-600 focus-visible:ring-2 focus-visible:ring-brand-600/15',
     ghost:
-      'bg-transparent hover:bg-slate-100 active:bg-slate-200 text-slate-600 hover:text-slate-900 border border-transparent',
+      'bg-transparent hover:bg-slate-100 active:bg-slate-200 text-slate-600 hover:text-slate-900 border border-transparent focus-visible:ring-2 focus-visible:ring-slate-400/25',
     danger:
-      'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white shadow-xs border border-rose-700/20 focus:ring-2 focus:ring-rose-500/20',
+      'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white shadow-xs border border-rose-700/20 focus-visible:ring-2 focus-visible:ring-rose-500/30',
     success:
-      'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-xs border border-emerald-700/20 focus:ring-2 focus:ring-emerald-500/20',
+      'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-xs border border-emerald-700/20 focus-visible:ring-2 focus-visible:ring-emerald-500/30',
   };
 
   const sizeClasses = {
@@ -52,9 +56,8 @@ export const Button = forwardRef(function Button(
       ref={ref}
       type={type}
       disabled={isBtnDisabled}
-      className={`${baseClasses} ${variantClasses[variant] || variantClasses.primary} ${
-        sizeClasses[size] || sizeClasses.md
-      } ${className}`}
+      className={`${baseClasses} ${variantClasses[variant] || variantClasses.primary} ${sizeClasses[size] || sizeClasses.md
+        } ${className}`}
       {...props}
     >
       {isLoading ? (
@@ -63,10 +66,10 @@ export const Button = forwardRef(function Button(
           aria-hidden="true"
         />
       ) : (
-        leftIcon && <span className="shrink-0">{leftIcon}</span>
+        leftIcon && <span className="inline-flex items-center shrink-0">{leftIcon}</span>
       )}
       <span>{children}</span>
-      {!isLoading && rightIcon && <span className="shrink-0">{rightIcon}</span>}
+      {!isLoading && rightIcon && <span className="inline-flex items-center shrink-0">{rightIcon}</span>}
     </button>
   );
 });

@@ -422,16 +422,24 @@ export default function useReturns(initialPeriod) {
   }, []);
 
   /* ------------------------------------------------------------------------ */
-  /* Auto-fetch on period change                                              */
+  /* Auto-fetch on period or workspace switch (single unified effect)         */
   /* ------------------------------------------------------------------------ */
+
+  const prevWorkspaceIdRef = useRef(workspaceId);
 
   useEffect(() => {
     if (!period) return undefined;
 
+    const workspaceChanged = prevWorkspaceIdRef.current !== workspaceId;
+    if (workspaceChanged) {
+      prevWorkspaceIdRef.current = workspaceId;
+      periodCacheRef.current.clear();
+    }
+
     let cancelled = false;
     Promise.resolve().then(() => {
       if (!cancelled) {
-        fetchPeriod(period, { force: false }).catch(() => {
+        fetchPeriod(period, { force: workspaceChanged }).catch(() => {
           // Error state is already handled inside fetchPeriod.
         });
       }
@@ -440,24 +448,7 @@ export default function useReturns(initialPeriod) {
     return () => {
       cancelled = true;
     };
-  }, [period, fetchPeriod]);
-
-  // Invalidate cache and re-fetch dashboard when active workspace switches
-  useEffect(() => {
-    periodCacheRef.current.clear();
-    if (!periodRef.current) return undefined;
-
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (!cancelled && periodRef.current) {
-        fetchPeriod(periodRef.current, { force: true }).catch(() => {});
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceId, fetchPeriod]);
+  }, [period, workspaceId, fetchPeriod]);
 
   /* ------------------------------------------------------------------------ */
   /* Public actions                                                           */

@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Loader from '../common/Loader';
 
@@ -62,22 +62,23 @@ export default function ProtectedRoute({ children }) {
           </p>
 
           {/* Action Buttons */}
-          <div className="flex gap-3 justify-center">
+          <div className="flex flex-wrap gap-3 justify-center">
             {(isNetworkError || isServerError) && (
               <button
+                type="button"
                 onClick={() => window.location.reload()}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
+                className="px-4 py-2 bg-brand-800 text-white text-xs rounded-lg hover:bg-brand-900 transition-colors font-semibold cursor-pointer"
               >
-                Retry
+                Try Again
               </button>
             )}
 
-            <button
-              onClick={() => window.location.href = '/login'}
-              className="px-4 py-2 bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300 transition-colors font-medium"
+            <Link
+              to="/login"
+              className="px-4 py-2 bg-slate-100 text-slate-700 text-xs rounded-lg hover:bg-slate-200 transition-colors font-semibold no-underline"
             >
               Go to Login
-            </button>
+            </Link>
           </div>
 
           {/* Error Details (dev mode only) */}

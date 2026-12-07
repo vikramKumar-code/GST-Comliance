@@ -305,6 +305,7 @@ function formatUserData(raw, previous = null) {
 export function AuthProvider({ children }) {
   const [user, setUserState] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const [error, setError] = useState(null);
 
   const [isOnline, setIsOnline] = useState(
@@ -316,6 +317,7 @@ export function AuthProvider({ children }) {
    * Pages can use this to reset return data, exclusions, filing state, etc.
    */
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const workspaceEpochRef = useRef(0);
 
   /**
    * Local portal session mirror.
@@ -765,6 +767,10 @@ export function AuthProvider({ children }) {
         return userRef.current;
       }
 
+      if (mountedRef.current) {
+        setSwitchingWorkspace(true);
+      }
+
       try {
         const raw = await switchWorkspaceApi(workspaceId);
         const data = unwrapResponse(raw);
@@ -847,7 +853,9 @@ export function AuthProvider({ children }) {
         syncPortalSessionFromUser(nextUser);
 
         setError(null);
-        setWorkspaceEpoch((e) => e + 1);
+        const nextEpoch = (workspaceEpochRef.current || 0) + 1;
+        workspaceEpochRef.current = nextEpoch;
+        setWorkspaceEpoch(nextEpoch);
 
         if (typeof window !== 'undefined') {
           invalidateRequestCache('');
@@ -857,7 +865,7 @@ export function AuthProvider({ children }) {
               detail: {
                 workspaceId: nextUser.workspaceId,
                 gstin: nextUser.gstin,
-                epoch: workspaceEpoch + 1
+                epoch: nextEpoch
               }
             })
           );
@@ -872,13 +880,16 @@ export function AuthProvider({ children }) {
       } catch (err) {
         setError(err);
         throw err;
+      } finally {
+        if (mountedRef.current) {
+          setSwitchingWorkspace(false);
+        }
       }
     },
     [
       applyUser,
       syncPortalSessionFromUser,
-      checkAuth,
-      workspaceEpoch
+      checkAuth
     ]
   );
 
@@ -975,11 +986,17 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!portalSessionExpiresAtMs) return undefined;
-    const id = setInterval(() => {
+    const msUntilExpiry = portalSessionExpiresAtMs - Date.now();
+    if (msUntilExpiry <= 0) return undefined;
+    // Schedule a single timeout at actual portal expiry instead of polling every 30s across all auth consumers
+    const delay = Math.min(msUntilExpiry + 250, 2147483647);
+    const id = setTimeout(() => {
       setSessionNowMs(Date.now());
-    }, 30000);
-    return () => clearInterval(id);
+    }, delay);
+    return () => clearTimeout(id);
   }, [portalSessionExpiresAtMs]);
+
+  const refreshAuth = useCallback(() => checkAuth({ silent: false }), [checkAuth]);
 
   /* ------------------------------------------------------------------------ */
   /* Derived values                                                           */
@@ -1028,9 +1045,10 @@ export function AuthProvider({ children }) {
       portalSession,
 
       workspaceEpoch,
+      switchingWorkspace,
 
       checkAuth,
-      refreshAuth: () => checkAuth({ silent: false }),
+      refreshAuth,
 
       loginSuccess,
       switchActiveWorkspace,
@@ -1048,7 +1066,9 @@ export function AuthProvider({ children }) {
       portalSessionActive,
       portalSession,
       workspaceEpoch,
+      switchingWorkspace,
       checkAuth,
+      refreshAuth,
       loginSuccess,
       switchActiveWorkspace,
       logout,

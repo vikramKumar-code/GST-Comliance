@@ -339,11 +339,14 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
 
   const gstr1RequestId = useRef(0);
   const otherReturnsRequestId = useRef(0);
+  const gstr2bRequestId = useRef(0);
+  const gstr3bRequestId = useRef(0);
 
   const periodRef = useRef(period);
   const viewModeRef = useRef(gstr1ViewMode);
   const portalSessionRef = useRef(Boolean(user?.hasPortalSession));
   const lastGstr1FetchKeyRef = useRef('');
+  const prevGstr1ScopeKeyRef = useRef('');
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -387,16 +390,25 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
       setIsDataNotAvailable(false);
 
       try {
-        const calls = [
-          prepareGstr1(p, excludedArray),
-          getReturnsSummary(p)
-        ];
+        const preparePromise = prepareGstr1(p, excludedArray);
+        const summaryPromise = getReturnsSummary(p);
+        const portalPromise = fetchLive ? getGstr1(p, { forceSync: true }) : null;
 
-        if (fetchLive) {
-          calls.push(getGstr1(p, { forceSync: true }));
-        }
+        // Update filings independently without blocking GSTR-1 cards on summary endpoint
+        summaryPromise
+          .then((summaryValue) => {
+            if (!mountedRef.current || requestId !== gstr1RequestId.current) return;
+            setFilings(extractFilings(summaryValue));
+          })
+          .catch(() => {
+            if (!mountedRef.current || requestId !== gstr1RequestId.current) return;
+            // Summary failure should not block local prepare view.
+            setFilings([]);
+          });
 
-        const results = await Promise.allSettled(calls);
+        const settled = await Promise.allSettled(
+          portalPromise ? [preparePromise, portalPromise] : [preparePromise]
+        );
 
         if (
           !mountedRef.current ||
@@ -405,9 +417,8 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
           return;
         }
 
-        const prepareRes = results[0];
-        const summaryRes = results[1];
-        const portalRes = fetchLive ? results[2] : null;
+        const prepareRes = settled[0];
+        const portalRes = portalPromise ? settled[1] : null;
 
         /* ---------------- Local prepare ---------------- */
         if (prepareRes.status === 'fulfilled') {
@@ -425,14 +436,6 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
             setIsDataNotAvailable(false);
             setGstr1Error(err);
           }
-        }
-
-        /* ---------------- Summary / filings ---------------- */
-        if (summaryRes.status === 'fulfilled') {
-          setFilings(extractFilings(summaryRes.value));
-        } else {
-          // Summary failure should not block local prepare view.
-          setFilings([]);
         }
 
         /* ---------------- Live portal GSTR-1 ---------------- */
@@ -549,7 +552,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
     const targetPeriod = p || periodRef.current;
     if (!targetPeriod) return null;
 
-    const requestId = ++otherReturnsRequestId.current;
+    const requestId = ++gstr2bRequestId.current;
     setOtherReturnsLoading(true);
     setOtherReturnsError(null);
 
@@ -558,7 +561,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
         forceSync: fetchOptions?.forceSync !== false
       });
 
-      if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
+      if (!mountedRef.current || requestId !== gstr2bRequestId.current) {
         return null;
       }
 
@@ -567,7 +570,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
       setOtherReturnsError(null);
       return data || null;
     } catch (err) {
-      if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
+      if (!mountedRef.current || requestId !== gstr2bRequestId.current) {
         return null;
       }
 
@@ -577,7 +580,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
       setOtherReturnsError(normalized);
       return null;
     } finally {
-      if (mountedRef.current && requestId === otherReturnsRequestId.current) {
+      if (mountedRef.current && requestId === gstr2bRequestId.current) {
         setOtherReturnsLoading(false);
       }
     }
@@ -587,7 +590,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
     const targetPeriod = p || periodRef.current;
     if (!targetPeriod) return null;
 
-    const requestId = ++otherReturnsRequestId.current;
+    const requestId = ++gstr3bRequestId.current;
     setOtherReturnsLoading(true);
     setOtherReturnsError(null);
 
@@ -596,7 +599,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
         forceSync: fetchOptions?.forceSync !== false
       });
 
-      if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
+      if (!mountedRef.current || requestId !== gstr3bRequestId.current) {
         return null;
       }
 
@@ -605,7 +608,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
       setOtherReturnsError(null);
       return data || null;
     } catch (err) {
-      if (!mountedRef.current || requestId !== otherReturnsRequestId.current) {
+      if (!mountedRef.current || requestId !== gstr3bRequestId.current) {
         return null;
       }
 
@@ -615,7 +618,7 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
       setOtherReturnsError(normalized);
       return null;
     } finally {
-      if (mountedRef.current && requestId === otherReturnsRequestId.current) {
+      if (mountedRef.current && requestId === gstr3bRequestId.current) {
         setOtherReturnsLoading(false);
       }
     }
@@ -720,13 +723,6 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
 
       if (!allIds.length) return;
 
-      if (
-        typeof window !== 'undefined' &&
-        !window.confirm(`Exclude all ${allIds.length} items from this return?`)
-      ) {
-        return;
-      }
-
       setExcludedIds((prev) => {
         const next = new Set(prev);
         allIds.forEach((id) => next.add(id));
@@ -765,9 +761,12 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
   /* ------------------------------------------------------------------------ */
 
   // GSTR-1 fetch on period / exclusion / view-mode / portal-session change.
+  // Fetch scope changes immediately; coalesce rapid invoice-exclusion toggles (300ms).
   useEffect(() => {
     let cancelled = false;
     if (!enabled || !period) {
+      prevGstr1ScopeKeyRef.current = '';
+      lastGstr1FetchKeyRef.current = '';
       Promise.resolve().then(() => {
         if (!cancelled) setGstr1Loading(false);
       });
@@ -778,22 +777,38 @@ export function useReturnData(period, externalExcludedIds, options = {}) {
 
     const fetchLive =
       gstr1ViewMode === 'taxpro' && Boolean(user?.hasPortalSession);
-    const effectKey = `${user?.workspaceId || ''}|${period}|${excludedIdsKey}|${gstr1ViewMode}|${fetchLive}`;
+    const scopeKey = `${user?.workspaceId || ''}|${period}|${gstr1ViewMode}|${fetchLive}`;
+    const effectKey = `${scopeKey}|${excludedIdsKey}`;
+
     if (!fetchLive && lastGstr1FetchKeyRef.current === effectKey) {
       return undefined;
     }
-    lastGstr1FetchKeyRef.current = effectKey;
 
-    Promise.resolve().then(() => {
+    const onlyExclusionsChanged = prevGstr1ScopeKeyRef.current === scopeKey;
+    prevGstr1ScopeKeyRef.current = scopeKey;
+
+    if (!onlyExclusionsChanged) {
+      lastGstr1FetchKeyRef.current = effectKey;
+      fetchGstr1Data(period, undefined, fetchLive).catch(() => {
+        // Error state is handled inside fetchGstr1Data.
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setTimeout(() => {
       if (!cancelled) {
+        lastGstr1FetchKeyRef.current = effectKey;
         fetchGstr1Data(period, undefined, fetchLive).catch(() => {
           // Error state is handled inside fetchGstr1Data.
         });
       }
-    });
+    }, 300);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [
     enabled,

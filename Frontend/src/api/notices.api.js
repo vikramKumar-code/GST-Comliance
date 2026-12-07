@@ -15,7 +15,7 @@ function getActiveWorkspaceCacheKey() {
  * Uses in-flight deduplication and a 5-minute client cache unless forceSync is true.
  *
  * @param {object} [params]
- * @param {string} [params.date] - Optional date filter in DD-MM-YYYY or DD/MM/YYYY format
+ * @param {string} [params.date] - Optional single-date filter; omitted to fetch TaxPro's default notice list
  * @param {boolean} [params.forceSync] - Bypass client & backend caches
  */
 export const getNoticeList = (params = {}) => {

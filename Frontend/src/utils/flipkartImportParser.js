@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-
 const STATE_NAME_OR_ISO_TO_CODE = {
   'IN-JK': '01', 'JAMMU AND KASHMIR': '01', 'JAMMU KASHMIR': '01',
   'IN-HP': '02', 'HIMACHAL PRADESH': '02',
@@ -146,8 +144,8 @@ function isTotalOrLabelRow(obj) {
   return firstVal === 'TOTAL' || firstVal === 'GRAND TOTAL' || firstVal.startsWith('NOTE:');
 }
 
-function getFullSheetMatrix(sheet) {
-  if (!sheet || typeof sheet !== 'object') return [];
+function getFullSheetMatrix(sheet, xlsxLib) {
+  if (!sheet || typeof sheet !== 'object' || !xlsxLib?.utils) return [];
   let minR = Infinity;
   let minC = Infinity;
   let maxR = -1;
@@ -156,7 +154,7 @@ function getFullSheetMatrix(sheet) {
   for (const key of Object.keys(sheet)) {
     if (key.startsWith('!')) continue;
     if (!/^[A-Z]+\d+$/.test(key)) continue;
-    const pos = XLSX.utils.decode_cell(key);
+    const pos = xlsxLib.utils.decode_cell(key);
     if (pos.r < minR) minR = pos.r;
     if (pos.c < minC) minC = pos.c;
     if (pos.r > maxR) maxR = pos.r;
@@ -164,21 +162,21 @@ function getFullSheetMatrix(sheet) {
   }
 
   if (maxR < 0 || maxC < 0) {
-    return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    return xlsxLib.utils.sheet_to_json(sheet, { header: 1, defval: '' });
   }
 
-  const range = XLSX.utils.encode_range({
+  const range = xlsxLib.utils.encode_range({
     s: { r: minR, c: minC },
     e: { r: maxR, c: maxC }
   });
-  return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', range });
+  return xlsxLib.utils.sheet_to_json(sheet, { header: 1, defval: '', range });
 }
 
 /**
  * Inspects an XLSX workbook (multi-sheet or single-sheet CSV) and parses Flipkart GSTR-1/GSTR-8 reports.
  * Returns null if workbook is a normal flat invoice/bill spreadsheet.
  */
-export function parseFlipkartGstrReport(workbook) {
+export function parseFlipkartGstrReport(workbook, xlsxLib) {
   if (!workbook || !Array.isArray(workbook.SheetNames) || workbook.SheetNames.length === 0) {
     return null;
   }
@@ -195,7 +193,7 @@ export function parseFlipkartGstrReport(workbook) {
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const matrix = getFullSheetMatrix(sheet);
+    const matrix = getFullSheetMatrix(sheet, xlsxLib);
     if (!Array.isArray(matrix) || matrix.length === 0) continue;
 
     let currentSection = null;

@@ -14,13 +14,14 @@ export const Input = forwardRef(function Input(
     id,
     type = 'text',
     disabled = false,
+    required = false,
     className = '',
     containerClassName = '',
     ...props
   },
   ref
 ) {
-  const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+  const inputId = id || (label ? label.toLowerCase().replace(/[^a-z0-9]+/g, '-') : undefined);
 
   return (
     <div className={`w-full ${containerClassName}`}>
@@ -30,6 +31,7 @@ export const Input = forwardRef(function Input(
           className="block text-xs font-semibold text-slate-700 mb-1.5"
         >
           {label}
+          {required && <span className="text-rose-600 ml-0.5" aria-hidden="true">*</span>}
         </label>
       )}
 
@@ -44,13 +46,15 @@ export const Input = forwardRef(function Input(
           ref={ref}
           id={inputId}
           type={type}
+          required={required}
           disabled={disabled}
-          className={`w-full text-xs font-normal text-slate-900 bg-white rounded-lg border transition-all duration-150 focus:outline-hidden disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed ${
+          aria-invalid={Boolean(error)}
+          className={`w-full text-xs font-normal text-slate-900 bg-white rounded-lg border transition-all duration-150 focus-visible:outline-none disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed ${
             leftIcon ? 'pl-9' : 'pl-3'
           } ${rightIcon ? 'pr-9' : 'pr-3'} py-2 ${
             error
-              ? 'border-rose-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15'
-              : 'border-slate-300 hover:border-slate-400 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
+              ? 'border-rose-400 focus-visible:border-rose-500 focus-visible:ring-2 focus-visible:ring-rose-500/15'
+              : 'border-slate-300 hover:border-slate-400 focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15'
           } ${className}`}
           {...props}
         />

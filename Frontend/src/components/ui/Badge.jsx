@@ -21,15 +21,21 @@ export function Badge({
     MATCHED: 'success',
     GENERATED: 'success',
 
-    // Pending / In-progress
+    // Pending / Ready / In-progress
     SENT: 'info',
+    READY: 'info',
+    SAVED: 'indigo',
+    SUBMITTED: 'info',
     PENDING: 'warning',
     DRAFT: 'neutral',
     PROCESSING: 'info',
+    QUEUED: 'info',
+    'NOT FILED': 'neutral',
 
     // Warnings & Mismatches
     MISMATCHED: 'warning',
     MISMATCHED_VALUE: 'warning',
+    PARTIAL: 'warning',
     OVERDUE: 'warning',
 
     // Errors & Rejections
@@ -44,6 +50,7 @@ export function Badge({
     ADMIN: 'purple',
     MEMBER: 'blue',
     VIEWER: 'neutral',
+    CA: 'teal',
 
     // Subscription Tiers
     FREE: 'neutral',
@@ -54,20 +61,30 @@ export function Badge({
   const resolvedVariant = status ? STATUS_VARIANT_MAP[rawStatus] || variant : variant;
 
   const VARIANT_STYLES = {
-    neutral: 'bg-slate-100 text-slate-700 border-slate-200/80',
-    indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
-    blue: 'bg-sky-50 text-sky-700 border-sky-200/80',
-    success: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    neutral: 'bg-slate-100 text-slate-700 border-slate-200/90',
+    indigo: 'bg-brand-50 text-brand-800 border-brand-200/80',
+    navy: 'bg-brand-50 text-brand-900 border-brand-200',
+    blue: 'bg-sky-50 text-sky-800 border-sky-200/80',
+    info: 'bg-sky-50 text-sky-800 border-sky-200/80',
+    teal: 'bg-accent-50 text-accent-800 border-accent-200/80',
+    accent: 'bg-accent-50 text-accent-800 border-accent-200/80',
+    fintech: 'bg-accent-50 text-accent-800 border-accent-200/80',
+    success: 'bg-emerald-50 text-emerald-800 border-emerald-200/80',
     warning: 'bg-amber-50 text-amber-800 border-amber-200/80',
-    danger: 'bg-rose-50 text-rose-700 border-rose-200/80',
-    purple: 'bg-purple-50 text-purple-700 border-purple-200/80',
+    danger: 'bg-rose-50 text-rose-800 border-rose-200/80',
+    purple: 'bg-purple-50 text-purple-800 border-purple-200/80',
     amber: 'bg-amber-50 text-amber-800 border-amber-200/80',
   };
 
   const DOT_COLORS = {
     neutral: 'bg-slate-500',
-    indigo: 'bg-indigo-600',
+    indigo: 'bg-brand-700',
+    navy: 'bg-brand-800',
     blue: 'bg-sky-600',
+    info: 'bg-sky-600',
+    teal: 'bg-accent-600',
+    accent: 'bg-accent-600',
+    fintech: 'bg-accent-600',
     success: 'bg-emerald-600',
     warning: 'bg-amber-600',
     danger: 'bg-rose-600',
@@ -76,7 +93,7 @@ export function Badge({
   };
 
   const SIZE_STYLES = {
-    xs: 'text-[10px] px-1.5 py-0.5 gap-1',
+    xs: 'text-[11px] px-2 py-0.5 gap-1',
     sm: 'text-xs px-2 py-0.5 gap-1.5',
     md: 'text-xs px-2.5 py-1 gap-1.5 font-medium',
   };

@@ -1,7 +1,8 @@
 import React from 'react';
+import { AlertTriangle, RotateCcw, RefreshCw, LayoutDashboard } from 'lucide-react';
 
 /**
- * Enterprise-grade ErrorBoundary with recovery and modern styling
+ * Enterprise-grade ErrorBoundary with recovery and clean Navy/Slate styling
  */
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -31,13 +32,15 @@ export default class ErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 p-8 text-center animate-in fade-in duration-200">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-3xl shadow-xs">
-              ⚠️
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-8 text-center animate-in">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shadow-xs">
+              <AlertTriangle className="w-7 h-7" />
             </div>
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight">Something went wrong</h2>
-            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-              An unexpected render error occurred in this view. You can retry rendering or return safely to the main dashboard.
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight mb-0">
+              Unable to display this page
+            </h1>
+            <p className="text-xs text-slate-600 mt-2 leading-relaxed mb-0">
+              A temporary display issue interrupted this screen. You can retry loading the view or return to your dashboard safely.
             </p>
 
             {import.meta.env.DEV && this.state.error?.message && (
@@ -50,21 +53,24 @@ export default class ErrorBoundary extends React.Component {
               <button
                 type="button"
                 onClick={this.handleReset}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-brand-800 hover:bg-brand-900 text-white shadow-xs transition cursor-pointer"
               >
-                ↻ Try Again
+                <RotateCcw className="w-3.5 h-3.5" />
+                Try Again
               </button>
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 transition active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 transition cursor-pointer"
               >
-                Full Reload
+                <RefreshCw className="w-3.5 h-3.5" />
+                Reload App
               </button>
               <a
                 href="/dashboard"
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition active:scale-95 text-decoration-none"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition no-underline"
               >
+                <LayoutDashboard className="w-3.5 h-3.5" />
                 Go to Dashboard
               </a>
             </div>

@@ -20,7 +20,14 @@ export {
   TableFooter,
 } from './Table';
 export { Modal } from './Modal';
+export { DropdownMenu } from './DropdownMenu';
+export { ActionMenu } from './ActionMenu';
+export { SearchInput } from './SearchInput';
+export { TablePagination } from './TablePagination';
 export { Tabs } from './Tabs';
+export { SegmentedControl } from './SegmentedControl';
+export { ToastProvider } from './Toast';
+export { useToast } from './toastContext';
 export { MetricCard } from './MetricCard';
 export { PageHeader } from './PageHeader';
 export { Tooltip } from './Tooltip';

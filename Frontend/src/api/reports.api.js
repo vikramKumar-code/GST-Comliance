@@ -1,13 +1,17 @@
 import client from './client';
+import { runDeduplicatedRequest } from './requestDedupe';
 
 /**
  * Fetch GSTR-1 vs GSTR-3B tax comparison report for a period
  * @param {string} period MMYYYY format (e.g. "092026")
  */
 export const getGstrComparison = async (period) => {
-  return client.get('/reports/gstr-comparison', {
-    params: { period },
-  });
+  const keyPeriod = String(period || '').trim() || 'CURRENT';
+  return runDeduplicatedRequest(
+    `report:gstr-comparison:${keyPeriod}`,
+    () => client.get('/reports/gstr-comparison', { params: { period } }),
+    { ttlMs: 30 * 1000 }
+  );
 };
 
 /**

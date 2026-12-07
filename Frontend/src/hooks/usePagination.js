@@ -1,19 +1,14 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { ITEMS_PER_PAGE } from '../utils/returnHelpers';
 
 /**
- * Custom hook for client-side pagination
- * @param {Array} [items]
- * @param {number} [itemsPerPage]
- * @returns {Object} {
- *   currentPage, totalPages, paginatedItems,
- *   goToPage, nextPage, prevPage, hasNextPage, hasPrevPage, resetPage
- * }
+ * Custom hook for client-side pagination with stable callback references.
  */
 export function usePagination(items = [], itemsPerPage = ITEMS_PER_PAGE) {
   const [currentPage, setCurrentPage] = useState(1);
 
-  const totalPages = Math.max(1, Math.ceil((items?.length || 0) / itemsPerPage));
+  const totalItems = Array.isArray(items) ? items.length : 0;
+  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
 
   const paginatedItems = useMemo(() => {
@@ -25,35 +20,40 @@ export function usePagination(items = [], itemsPerPage = ITEMS_PER_PAGE) {
   const hasNextPage = safeCurrentPage < totalPages;
   const hasPrevPage = safeCurrentPage > 1;
 
-  const goToPage = (page) => {
-    const pageNum = Number(page);
-    if (isNaN(pageNum)) return;
-    setCurrentPage(Math.min(Math.max(1, pageNum), totalPages));
-  };
+  const goToPage = useCallback(
+    (page) => {
+      const pageNum = Number(page);
+      if (Number.isNaN(pageNum)) return;
+      setCurrentPage(Math.min(Math.max(1, pageNum), totalPages));
+    },
+    [totalPages]
+  );
 
-  const nextPage = () => {
+  const nextPage = useCallback(() => {
     setCurrentPage((p) => (p < totalPages ? p + 1 : p));
-  };
+  }, [totalPages]);
 
-  const prevPage = () => {
+  const prevPage = useCallback(() => {
     setCurrentPage((p) => (p > 1 ? p - 1 : p));
-  };
+  }, []);
 
-  const resetPage = () => {
+  const resetPage = useCallback(() => {
     setCurrentPage(1);
-  };
+  }, []);
 
   return {
     currentPage: safeCurrentPage,
     setCurrentPage,
     totalPages,
+    totalItems,
+    pageSize: itemsPerPage,
     paginatedItems,
     goToPage,
     nextPage,
     prevPage,
     hasNextPage,
     hasPrevPage,
-    resetPage
+    resetPage,
   };
 }
 
