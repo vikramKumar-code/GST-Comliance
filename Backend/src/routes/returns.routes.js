@@ -232,6 +232,13 @@ const nilFilingLimiter = makeLimiter({
     message: 'Too many nil return filing attempts. Please wait before trying again.'
 });
 
+const nilPreflightLimiter = makeLimiter({
+    storeName: 'gst-nil-preflight',
+    windowMs: NIL_WINDOW_MS,
+    max: NIL_RATE_MAX,
+    message: 'Too many Nil GSTR-3B preflight checks. Please wait before requesting another EVC OTP.'
+});
+
 const demoSeedLimiter = makeLimiter({
     storeName: 'gst-demo-seed',
     windowMs: DEMO_WINDOW_MS,
@@ -600,6 +607,25 @@ function validateNilBody(req, res, next) {
     req.body.otp = otp;
     req.body.pan = pan;
 
+    next();
+}
+
+function validateNilPreflightBody(req, res, next) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        req.body = {};
+    }
+
+    const period = normalizePeriod(req.body.period);
+    if (!period) {
+        return failValidation(req, res, next, 'A valid return period (MMYYYY) is required.');
+    }
+
+    const returnType = String(req.body.returnType || '').trim().toUpperCase();
+    if (returnType !== 'GSTR3B') {
+        return failValidation(req, res, next, 'Nil portal preflight is currently available only for GSTR3B.');
+    }
+
+    req.body = { period, returnType };
     next();
 }
 
@@ -1256,6 +1282,21 @@ router.post(
 /* -------------------------------------------------------------------------- */
 /* Nil return                                                                 */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * POST /api/returns/nil-preflight
+ * Confirm a Nil GSTR-3B RETSUM before requesting EVC OTP.
+ */
+router.post(
+    '/nil-preflight',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    nilPreflightLimiter,
+    restrictBodyKeys(['period', 'returnType']),
+    validateNilPreflightBody,
+    returnsController.preflightNilGstr3b
+);
 
 /**
  * POST /api/returns/nil-file

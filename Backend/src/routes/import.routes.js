@@ -30,14 +30,14 @@ router.get('/template/:type', (req, res) => {
 router.post(
   '/invoices',
   auth,
-  workspaceRole('OWNER', 'ADMIN', 'MEMBER'),
+  workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'),
   importController.importInvoices
 );
 
 router.post(
   '/bills',
   auth,
-  workspaceRole('OWNER', 'ADMIN', 'MEMBER'),
+  workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'),
   importController.importBills
 );
 

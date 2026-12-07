@@ -24,6 +24,11 @@ const billLineItemSchema = new mongoose.Schema(
       min: 0,
       default: 0
     },
+    discount: {
+      type: Number,
+      min: 0,
+      default: 0
+    },
     taxableAmount: {
       type: Number,
       required: true,
@@ -39,8 +44,16 @@ const billLineItemSchema = new mongoose.Schema(
     cgstAmount: { type: Number, default: 0 },
     sgstAmount: { type: Number, default: 0 },
     igstAmount: { type: Number, default: 0 },
+    cessRate: { type: Number, min: 0, default: 0 },
+    cessAmount: { type: Number, min: 0, default: 0 },
     totalTax: { type: Number, default: 0 },
-    totalAmount: { type: Number, required: true, default: 0 }
+    totalAmount: { type: Number, required: true, default: 0 },
+    taxPreference: {
+      type: String,
+      enum: ['TAXABLE', 'NIL', 'EXEMPT', 'NON_GST'],
+      default: 'TAXABLE'
+    },
+    unit: { type: String, trim: true, uppercase: true, default: 'PCS' }
   },
   { _id: false }
 );
@@ -58,6 +71,11 @@ const billSchema = new mongoose.Schema(
       required: true,
       trim: true
     },
+    documentType: {
+      type: String,
+      enum: ['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'],
+      default: 'INVOICE'
+    },
     vendorName: {
       type: String,
       required: true,
@@ -69,6 +87,11 @@ const billSchema = new mongoose.Schema(
       uppercase: true,
       default: ''
     },
+    vendorStateCode: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     // Extract 2-digit Place of Supply from Vendor GSTIN or POS string
     placeOfSupply: {
       type: String,
@@ -78,6 +101,7 @@ const billSchema = new mongoose.Schema(
         if (!v && this.vendorGstin && this.vendorGstin.length >= 2) {
           return this.vendorGstin.slice(0, 2);
         }
+        if (!v && this.vendorStateCode) return this.vendorStateCode;
         if (!v) return '';
         const match = String(v).trim().match(/^([0-9]{2})/);
         return match ? match[1] : String(v).trim().slice(0, 2).toUpperCase();
@@ -111,7 +135,9 @@ const billSchema = new mongoose.Schema(
     totalCgst: { type: Number, default: 0 },
     totalSgst: { type: Number, default: 0 },
     totalIgst: { type: Number, default: 0 },
+    totalCess: { type: Number, default: 0 },
     totalTax: { type: Number, default: 0 },
+    roundOffAmount: { type: Number, default: 0 },
     grandTotal: {
       type: Number,
       required: true,
@@ -144,7 +170,22 @@ const billSchema = new mongoose.Schema(
 );
 
 // ✅ FIX 3: Unique Compound Index to prevent duplicate vendor bills in same workspace
-billSchema.index({ workspaceId: 1, billNumber: 1 }, { unique: true });
+billSchema.index(
+  { workspaceId: 1, vendorGstin: 1, billNumber: 1, documentType: 1 },
+  {
+    unique: true,
+    name: 'bill_workspace_gstin_number_type_unique',
+    partialFilterExpression: { vendorGstin: { $type: 'string', $gt: '' } }
+  }
+);
+billSchema.index(
+  { workspaceId: 1, vendorName: 1, billNumber: 1, documentType: 1 },
+  {
+    unique: true,
+    name: 'bill_workspace_vendor_name_number_type_unique',
+    partialFilterExpression: { vendorGstin: '' }
+  }
+);
 billSchema.index({ workspaceId: 1, billDate: -1 });
 billSchema.index({ workspaceId: 1, billDate: -1, status: 1 });
 billSchema.index({ workspaceId: 1, vendorGstin: 1 }); // Crucial for fast GSTR-2B matching

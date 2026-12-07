@@ -7,11 +7,12 @@ const connectDB = async () => {
     const conn = await mongoose.connect(MONGO_URI);
     logger.info(`MongoDB connected: ${conn.connection.host}`);
 
-    // Keep the nullable ARN index aligned with the Filing schema.
+    // Keep application-managed indexes aligned with their schemas.
     const modelsWithManagedIndexes = [
       require('../models/Workspace'),
       require('../models/User'),
-      require('../models/Filing')
+      require('../models/Filing'),
+      require('../models/Bill')
     ];
 
     for (const Model of modelsWithManagedIndexes) {

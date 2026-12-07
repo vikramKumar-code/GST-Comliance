@@ -76,11 +76,10 @@ exports.signup = async (req, res, next) => {
       throw ApiError.validationError('An account with this email already exists.');
     }
 
-    const hashedPassword = await User.hashPassword(password);
     const user = await User.create({
       name: name.trim(),
       email: cleanEmail,
-      password: hashedPassword,
+      password,
       authProvider: 'LOCAL',
       isEmailVerified: false
     });

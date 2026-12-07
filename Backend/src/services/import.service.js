@@ -4,11 +4,17 @@ const Item = require('../models/Item');
 const Invoice = require('../models/Invoice');
 const Bill = require('../models/Bill');
 const Gstr1DocSeries = require('../models/Gstr1DocSeries');
-const { calculateInvoiceTotals, extractStateCode } = require('../utils/taxCalculator');
+const {
+  calculateInvoiceTotals,
+  extractStateCode,
+  isValidGstSlab,
+  isValidIndianStateCode
+} = require('../utils/taxCalculator');
 const { isValidGstin } = require('../utils/gstin'); // Added for validation
 
 const VALID_ECOM_TABLES = new Set(['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95']);
 const VALID_TAX_PREFERENCES = new Set(['TAXABLE', 'NIL', 'EXEMPT', 'NON_GST']);
+const PURCHASE_AMOUNT_TOLERANCE = 0.02;
 
 function normalizeEcomTable(raw) {
   const s = String(raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -60,6 +66,105 @@ function normalizeBillStatus(status) {
   if (s === 'overdue') return 'Overdue';
   if (s === 'cancelled') return 'Cancelled';
   return 'Pending';
+}
+
+function parseImportNumber(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const parsed = typeof value === 'number'
+    ? value
+    : Number(String(value).replace(/[₹,\s%]/g, ''));
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function parsePurchaseDate(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === 'number') {
+    if (value <= 30000 || value >= 100000) return null;
+    return parseExcelDate(value);
+  }
+
+  const raw = String(value).trim();
+  const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    const date = new Date(Date.UTC(year, month - 1, day, 6, 30, 0, 0));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    return date;
+  }
+
+  const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (dmy) {
+    let first = Number(dmy[1]);
+    let second = Number(dmy[2]);
+    let year = Number(dmy[3]);
+    if (dmy[3].length === 2) year = year > 50 ? 1900 + year : 2000 + year;
+    let day = first;
+    let month = second;
+    if (second > 12 && first <= 12) {
+      month = first;
+      day = second;
+    }
+    const date = new Date(Date.UTC(year, month - 1, day, 6, 30, 0, 0));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    return date;
+  }
+
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function parseImportBoolean(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback;
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', 'yes', 'y', '1'].includes(normalized)) return true;
+  if (['false', 'no', 'n', '0'].includes(normalized)) return false;
+  return null;
+}
+
+function normalizeBillCategory(value) {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (!normalized) return null;
+  const categories = {
+    inventory: 'Inventory',
+    rawmaterial: 'Inventory',
+    'rawmaterial/inventory': 'Inventory',
+    expense: 'Expense',
+    asset: 'Asset',
+    'capitalgoods/assets': 'Asset',
+    service: 'Service'
+  };
+  return categories[normalized] || null;
+}
+
+function normalizeBillDocumentType(value) {
+  const normalized = String(value || 'INVOICE').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (['INVOICE', 'INV', 'TAX_INVOICE'].includes(normalized)) return 'INVOICE';
+  if (['CREDIT_NOTE', 'CREDITNOTE', 'CN'].includes(normalized)) return 'CREDIT_NOTE';
+  if (['DEBIT_NOTE', 'DEBITNOTE', 'DN'].includes(normalized)) return 'DEBIT_NOTE';
+  return null;
+}
+
+function normalizeBillIdentityPart(value) {
+  return String(value || '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+function makeBillIdentityKey(billNumber, vendorGstin, vendorName, documentType = 'INVOICE') {
+  const supplierKey = vendorGstin
+    ? `GSTIN:${normalizeBillIdentityPart(vendorGstin)}`
+    : `NAME:${normalizeBillIdentityPart(vendorName)}`;
+  return `${normalizeBillIdentityPart(documentType)}:${normalizeBillIdentityPart(billNumber)}:${supplierKey}`;
+}
+
+function sameBillSupplier(left, right) {
+  const leftGstin = normalizeBillIdentityPart(left.vendorGstin);
+  const rightGstin = normalizeBillIdentityPart(right.vendorGstin);
+  if (leftGstin && rightGstin) return leftGstin === rightGstin;
+  return normalizeBillIdentityPart(left.vendorName) === normalizeBillIdentityPart(right.vendorName);
 }
 
 /**
@@ -557,10 +662,14 @@ class ImportService {
     const errors = [];
     const billMap = new Map();
 
-    // 1. Group rows by billNumber
+    // Group line items by supplier, document number, and document type.
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const rowNum = i + 1;
+      if (!row || typeof row !== 'object') {
+        errors.push({ row: rowNum, error: 'Row must contain a purchase bill object.' });
+        continue;
+      }
       const billNumber = String(row.billNumber || row['Bill Number'] || row['Bill #'] || '').trim();
 
       if (!billNumber) {
@@ -569,84 +678,256 @@ class ImportService {
       }
 
       const vendorName = String(row.vendorName || row['Vendor Name'] || row['Vendor'] || '').trim();
-      if (!vendorName && !billMap.has(billNumber)) {
-        errors.push({ row: rowNum, billNumber, error: 'Missing vendorName' });
+      const rawVendorGstin = String(row.vendorGstin || row['Vendor GSTIN'] || row['GSTIN'] || '').trim().toUpperCase();
+      const vendorGstin = ['UNREGISTERED', 'URP', 'NA', 'N/A'].includes(rawVendorGstin) ? '' : rawVendorGstin;
+      const rawBillDate = row.billDate ?? row['Bill Date'] ?? row['Date'];
+      const billDate = parsePurchaseDate(rawBillDate);
+      const rawDueDate = row.dueDate ?? row['Due Date'];
+      const dueDate = parsePurchaseDate(rawDueDate);
+      const rawVendorState = row.vendorStateCode ?? row['Vendor State'] ?? row['Vendor State Code'];
+      const vendorStateCode = rawVendorState === undefined || rawVendorState === null || String(rawVendorState).trim() === ''
+        ? ''
+        : extractStateCode(rawVendorState);
+      const documentType = normalizeBillDocumentType(row.documentType ?? row['Document Type'] ?? row['Doc Type']);
+      if (!documentType) {
+        errors.push({ row: rowNum, billNumber, error: 'Document Type must be Invoice, Credit Note, or Debit Note.' });
         continue;
       }
 
-      if (!billMap.has(billNumber)) {
-        const vendorGstin = String(row.vendorGstin || row['Vendor GSTIN'] || row['GSTIN'] || '').trim().toUpperCase();
-        const category = String(row.category || row['Category'] || 'Expense').trim();
-        const validCategory = ['Inventory', 'Expense', 'Asset', 'Service'].includes(category) ? category : 'Expense';
+      const matchingEntries = Array.from(billMap.entries()).filter(([, entry]) =>
+        normalizeBillIdentityPart(entry.billNumber) === normalizeBillIdentityPart(billNumber) &&
+        entry.documentType === documentType &&
+        sameBillSupplier(
+          { vendorGstin, vendorName },
+          { vendorGstin: entry.vendorGstin, vendorName: entry.vendorName }
+        )
+      );
+      let billEntry;
+      let mapKey;
 
-        billMap.set(billNumber, {
-          firstRow: rowNum,
-          billNumber,
-          vendorName,
-          vendorGstin: isValidGstin(vendorGstin) ? vendorGstin : '',
-          billDate: parseExcelDate(row.billDate || row['Bill Date'] || row['Date']),
-          dueDate: row.dueDate || row['Due Date'] ? parseExcelDate(row.dueDate || row['Due Date']) : null,
-          category: validCategory,
-          status: normalizeBillStatus(row.status),
-          isReverseCharge: String(row.isReverseCharge || row['RCM'] || '').trim().toLowerCase() === 'true',
-          itcEligible: String(row.itcEligible || row['ITC Eligible'] || 'true').trim().toLowerCase() !== 'false',
-          rawItems: []
-        });
+      if (matchingEntries.length > 1) {
+        errors.push({ row: rowNum, billNumber, error: 'Supplier details are ambiguous for this bill number.' });
+        continue;
       }
 
-      const billEntry = billMap.get(billNumber);
-      if (!billEntry.vendorName && vendorName) billEntry.vendorName = vendorName;
+      if (matchingEntries.length === 1) {
+        [mapKey, billEntry] = matchingEntries[0];
+      } else {
+        if (!vendorName) {
+          errors.push({ row: rowNum, billNumber, error: 'Vendor Name is required for a new bill.' });
+          continue;
+        }
+        mapKey = makeBillIdentityKey(billNumber, vendorGstin, vendorName, documentType);
+        billEntry = {
+          firstRow: rowNum,
+          billNumber,
+          documentType,
+          vendorName,
+          vendorGstin: '',
+          vendorStateCode: '',
+          placeOfSupply: '',
+          billDate,
+          dueDate,
+          category: normalizeBillCategory(row.category || row['Category']) || 'Expense',
+          categoryExplicit: Boolean(row.category || row['Category']),
+          status: normalizeBillStatus(row.status || row['Status']),
+          isReverseCharge: false,
+          itcEligible: true,
+          rawItems: [],
+          declaredTotals: [],
+          invalid: false
+        };
+        billMap.set(mapKey, billEntry);
+      }
 
-      const description = String(row.description || row['Description'] || row['Item Name'] || 'General Expense').trim();
-      const quantity = Math.max(0, Number(row.quantity ?? row['Quantity'] ?? row['Qty'] ?? 1) || 1);
-      let rate = Math.max(0, Number(row.rate ?? row['Rate'] ?? row['Price'] ?? 0));
-      const rawGstRate = Number(row.gstRate ?? row['GST Rate (%)'] ?? row['GST Rate'] ?? row['GST %'] ?? 18);
-      const gstRate = Math.max(0, isNaN(rawGstRate) ? 18 : (rawGstRate > 0 && rawGstRate <= 1 ? rawGstRate * 100 : rawGstRate));
-      const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
+      const addRowError = (message) => {
+        errors.push({ row: rowNum, billNumber, error: message });
+        billEntry.invalid = true;
+      };
 
-      const rawTaxable = Number(
-        row.taxableAmount ?? row['Taxable Amount'] ?? row['Taxable Value'] ?? row['Taxable'] ?? 0
-      );
-      const rawTotal = Number(
-        row.totalAmount ?? row['Total Amount'] ?? row['Total Value'] ?? row['Bill Value'] ?? row['Invoice Value'] ?? row['Total'] ?? 0
-      );
+      if (vendorGstin && !isValidGstin(vendorGstin)) {
+        addRowError('Vendor GSTIN is invalid. Correct it or leave it blank for an unregistered supplier.');
+      }
+      if ((!rawBillDate && billEntry.rawItems.length === 0) || (rawBillDate && !billDate)) {
+        addRowError('Bill Date is required and must be a valid date.');
+      } else if (billDate && billEntry.billDate && billDate.toISOString().slice(0, 10) !== billEntry.billDate.toISOString().slice(0, 10)) {
+        addRowError('Bill Date differs between rows for the same bill.');
+      } else if (billDate && !billEntry.billDate) {
+        billEntry.billDate = billDate;
+      }
+      if (rawDueDate && !dueDate) {
+        addRowError('Due Date must be a valid date.');
+      }
+      if (rawVendorState && !isValidIndianStateCode(vendorStateCode)) {
+        addRowError('Vendor State must be a valid state code or state name.');
+      }
+      if (vendorGstin && vendorStateCode && vendorGstin.slice(0, 2) !== vendorStateCode) {
+        addRowError('Vendor State does not match the state code in Vendor GSTIN.');
+      }
 
-      if (rate === 0) {
-        if (!isNaN(rawTaxable) && rawTaxable > 0) {
-          rate = rawTaxable / quantity;
-        } else if (!isNaN(rawTotal) && rawTotal > 0) {
-          const derivedTaxable = gstRate > 0 ? (rawTotal / (1 + (gstRate / 100))) : rawTotal;
-          rate = derivedTaxable / quantity;
+      if (vendorName && !billEntry.vendorName) billEntry.vendorName = vendorName;
+      if (vendorGstin && !billEntry.vendorGstin) billEntry.vendorGstin = vendorGstin;
+      if (vendorStateCode && !billEntry.vendorStateCode) billEntry.vendorStateCode = vendorStateCode;
+      if (vendorStateCode && billEntry.vendorStateCode && billEntry.vendorStateCode !== vendorStateCode) {
+        addRowError('Vendor State differs between rows for the same bill.');
+      }
+
+      const category = normalizeBillCategory(row.category || row['Category']);
+      const rawCategory = row.category ?? row['Category'];
+      if (rawCategory !== undefined && String(rawCategory).trim()) {
+        if (!category) {
+          addRowError('Category must be Inventory, Expense, Asset, or Service.');
+        } else if (billEntry.category && billEntry.rawItems.length > 0 && billEntry.category !== category) {
+          if (billEntry.categoryExplicit) {
+            addRowError('Category differs between rows for the same bill.');
+          } else {
+            billEntry.category = category;
+            billEntry.categoryExplicit = true;
+          }
+        } else {
+          billEntry.category = category;
+          billEntry.categoryExplicit = true;
         }
       }
 
+      const rawPos = row.placeOfSupply ?? row['Place of Supply'] ?? row['POS'];
+      const placeOfSupply = rawPos === undefined || rawPos === null || String(rawPos).trim() === ''
+        ? ''
+        : extractStateCode(rawPos);
+      const hasRawPos = rawPos !== undefined && rawPos !== null && String(rawPos).trim() !== '';
+      if (hasRawPos && (!placeOfSupply || !VALID_STATE_CODES.has(placeOfSupply))) {
+        addRowError('Place of Supply must be a valid state code or state name.');
+      } else if (placeOfSupply && billEntry.placeOfSupply && billEntry.placeOfSupply !== placeOfSupply) {
+        addRowError('Place of Supply differs between rows for the same bill.');
+      } else if (placeOfSupply) {
+        billEntry.placeOfSupply = placeOfSupply;
+      }
+
+      const rcmValue = parseImportBoolean(row.isReverseCharge ?? row['RCM'], false);
+      const itcValue = parseImportBoolean(row.itcEligible ?? row['ITC Eligible'], true);
+      if (rcmValue === null) addRowError('RCM must be Yes/No or True/False.');
+      else if (billEntry.rawItems.length > 0 && billEntry.isReverseCharge !== rcmValue) {
+        addRowError('RCM setting differs between rows for the same bill.');
+      } else billEntry.isReverseCharge = rcmValue;
+      if (itcValue === null) addRowError('ITC Eligible must be Yes/No or True/False.');
+      else if (billEntry.rawItems.length > 0 && billEntry.itcEligible !== itcValue) {
+        addRowError('ITC Eligible setting differs between rows for the same bill.');
+      } else billEntry.itcEligible = itcValue;
+
+      const getNumber = (values, label, { required = false, fallback = null } = {}) => {
+        const raw = values.find((value) => value !== undefined && value !== null && String(value).trim() !== '');
+        if (raw === undefined) {
+          if (required) addRowError(`${label} is required and must be numeric.`);
+          return fallback;
+        }
+        const parsed = parseImportNumber(raw);
+        if (parsed === null || Number.isNaN(parsed)) {
+          addRowError(`${label} must be a valid number.`);
+          return fallback;
+        }
+        if (parsed < 0) {
+          addRowError(`${label} cannot be negative.`);
+          return fallback;
+        }
+        return parsed;
+      };
+
+      const quantity = getNumber([row.quantity, row['Quantity'], row['Qty']], 'Quantity', { fallback: 1 });
+      if (quantity <= 0) addRowError('Quantity must be greater than zero.');
+
+      const rate = getNumber([row.rate, row['Rate'], row['Price']], 'Rate', { fallback: 0 });
+      const discount = getNumber([row.discount, row['Discount'], row['Discount Amount']], 'Discount', { fallback: 0 });
+      const rawTaxable = getNumber(
+        [row.taxableAmount, row['Taxable Amount'], row['Taxable Value'], row['Taxable']],
+        'Taxable Amount'
+      );
+      const rawTotal = getNumber(
+        [row.totalAmount, row['Total Amount'], row['Total Value'], row['Bill Value'], row['Invoice Value'], row['Total']],
+        'Total Amount'
+      );
+      const rawGstRate = getNumber([row.gstRate, row['GST Rate (%)'], row['GST Rate'], row['GST %']], 'GST Rate', { fallback: null });
+      const taxPreference = normalizeTaxPreference(row.taxPreference || row['Tax Preference']);
+      if (taxPreference === 'TAXABLE' && rawGstRate === null) {
+        addRowError('GST Rate is required for a taxable purchase line.');
+      }
+      const resolvedGstRate = rawGstRate === null ? 0 : rawGstRate;
+      const gstRate = resolvedGstRate > 0 && resolvedGstRate <= 1 ? resolvedGstRate * 100 : resolvedGstRate;
+      const cessRate = getNumber([row.cessRate, row['Cess Rate (%)']], 'Cess Rate', { fallback: 0 });
+      const cessAmount = getNumber([row.cessAmount, row['Cess Amount']], 'Cess Amount');
+      const cgstAmount = getNumber([row.cgstAmount, row['CGST Amount'], row['CGST']], 'CGST');
+      const sgstAmount = getNumber([row.sgstAmount, row['SGST Amount'], row['SGST']], 'SGST');
+      const igstAmount = getNumber([row.igstAmount, row['IGST Amount'], row['IGST']], 'IGST');
+      const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
+      const description = String(row.description || row['Description'] || row['Item Name'] || 'General Expense').trim();
+
+      if (!isValidGstSlab(gstRate)) {
+        addRowError(`GST Rate ${gstRate}% is not a supported slab.`);
+      }
+      if (taxPreference !== 'TAXABLE' && (
+        Number(cgstAmount) > 0 || Number(sgstAmount) > 0 || Number(igstAmount) > 0 ||
+        Number(cessRate) > 0 || Number(cessAmount) > 0
+      )) {
+        addRowError('Nil, exempt, and non-GST lines cannot include GST or cess amounts.');
+      }
+      if (rate === 0 && rawTaxable === null && rawTotal === null) {
+        addRowError('Provide Rate, Taxable Amount, or Total Amount for each line.');
+      }
+      if (!vendorGstin && !vendorStateCode && gstRate > 0 && taxPreference === 'TAXABLE' &&
+          !(Number(igstAmount) > 0 || Number(cgstAmount) > 0 || Number(sgstAmount) > 0)) {
+        addRowError('Vendor GSTIN, Vendor State, or explicit GST amounts are required to determine the tax split.');
+      }
+      if (documentType !== 'INVOICE' && !['CREDIT_NOTE', 'DEBIT_NOTE'].includes(documentType)) {
+        addRowError('Unsupported purchase document type.');
+      }
+
+      const calculatedRate = rate > 0
+        ? rate
+        : (rawTaxable !== null
+          ? (rawTaxable + discount) / quantity
+          : (rawTotal !== null
+            ? ((rawTotal / (1 + ((gstRate + cessRate) / 100)) + discount) / quantity)
+            : 0));
+      if (discount > quantity * calculatedRate) {
+        addRowError('Discount cannot exceed the line item value.');
+      }
+
       billEntry.rawItems.push({
-        name: description, // Map description to name for tax calculator
+        name: description,
         description,
         hsnSac,
+        unit: row.unit || row['Unit (UQC)'] || 'PCS',
         quantity,
-        rate,
+        rate: calculatedRate,
+        discount,
         gstRate,
-        taxableAmount: !isNaN(rawTaxable) && rawTaxable > 0 ? rawTaxable : undefined,
-        totalAmount: !isNaN(rawTotal) && rawTotal > 0 ? rawTotal : undefined
+        taxPreference,
+        placeOfSupply,
+        taxableAmount: rawTaxable === null ? undefined : rawTaxable,
+        cgstAmount: cgstAmount === null ? undefined : cgstAmount,
+        sgstAmount: sgstAmount === null ? undefined : sgstAmount,
+        igstAmount: igstAmount === null ? undefined : igstAmount,
+        cessRate,
+        cessAmount: cessAmount === null ? undefined : cessAmount
       });
+      billEntry.declaredTotals.push({ row: rowNum, taxable: rawTaxable, total: rawTotal });
     }
 
     let importedCount = 0;
     let skippedCount = 0;
 
-    // ✅ FIX 1: Bulk fetch existing bills
-    const billNumbers = Array.from(billMap.keys());
+    const billNumbers = Array.from(new Set(Array.from(billMap.values()).map((bill) => bill.billNumber)));
     const existingBills = await Bill.find({
       workspaceId,
       billNumber: { $in: billNumbers }
-    }).select('billNumber').lean();
-    const existingBillSet = new Set(existingBills.map(b => b.billNumber));
-
-    // 2. Process each bill group
-    for (const [, bill] of billMap.entries()) {
+    }).select('billNumber vendorGstin vendorName documentType').lean();
+    for (const bill of billMap.values()) {
       try {
-        if (existingBillSet.has(bill.billNumber)) {
+        const alreadyExists = existingBills.some((existing) =>
+          normalizeBillIdentityPart(existing.billNumber) === normalizeBillIdentityPart(bill.billNumber) &&
+          String(existing.documentType || 'INVOICE').toUpperCase() === bill.documentType &&
+          sameBillSupplier(existing, bill)
+        );
+        if (alreadyExists) {
           if (options.skipDuplicates !== false) {
             skippedCount++;
             continue;
@@ -656,30 +937,100 @@ class ImportService {
           }
         }
 
-        // ✅ FIX 3: Use shared tax calculator instead of manual math
-        // For bills, supplier is vendor, and place of supply is buyer (us)
-        const buyerPos = extractStateCode(buyerGstin);
-        const calc = calculateInvoiceTotals(bill.rawItems, bill.vendorGstin, buyerPos);
+        if (bill.invalid) continue;
 
+        const buyerPos = extractStateCode(buyerGstin);
+        const placeOfSupply = bill.placeOfSupply || buyerPos;
+        if (!placeOfSupply && bill.rawItems.some((item) => item.gstRate > 0 && item.taxPreference === 'TAXABLE')) {
+          throw new Error('Place of Supply or buyer GSTIN is required to calculate purchase GST correctly.');
+        }
+        const calc = calculateInvoiceTotals(
+          bill.rawItems,
+          bill.vendorGstin || bill.vendorStateCode,
+          placeOfSupply,
+          { isReverseCharge: bill.isReverseCharge }
+        );
+
+        const validationErrors = [];
+        let roundOffAmount = 0;
+        calc.calculatedItems.forEach((item, index) => {
+          const source = bill.rawItems[index];
+          const declared = bill.declaredTotals[index];
+          if (declared.taxable !== null && Math.abs(declared.taxable - item.taxableAmount) > 0.01) {
+            validationErrors.push(`Row ${declared.row}: Taxable Amount differs from Quantity × Rate − Discount.`);
+          }
+          const expectedTax = item.totalTax;
+          if (source.taxPreference === 'TAXABLE') {
+            const rateTax = Math.round((item.taxableAmount * item.gstRate / 100) * 100) / 100;
+            if (Math.abs((item.cgstAmount + item.sgstAmount + item.igstAmount) - rateTax) > PURCHASE_AMOUNT_TOLERANCE) {
+              validationErrors.push(`Row ${declared.row}: GST amounts differ from Taxable Amount × GST Rate by more than ₹0.02.`);
+            }
+            const supplierState = extractStateCode(bill.vendorGstin) || bill.vendorStateCode;
+            const posState = extractStateCode(placeOfSupply);
+            if (supplierState && posState) {
+              const isIntraState = supplierState === posState;
+              const halfTax = Math.round((item.taxableAmount * item.gstRate / 200) * 100) / 100;
+              const expected = isIntraState
+                ? { cgst: halfTax, sgst: halfTax, igst: 0 }
+                : { cgst: 0, sgst: 0, igst: rateTax };
+              if (
+                Math.abs(item.cgstAmount - expected.cgst) > PURCHASE_AMOUNT_TOLERANCE ||
+                Math.abs(item.sgstAmount - expected.sgst) > PURCHASE_AMOUNT_TOLERANCE ||
+                Math.abs(item.igstAmount - expected.igst) > PURCHASE_AMOUNT_TOLERANCE
+              ) {
+                validationErrors.push(`Row ${declared.row}: CGST/SGST/IGST split does not match the Place of Supply.`);
+              }
+            }
+            if (source.cessRate > 0 && source.cessAmount !== undefined) {
+              const expectedCess = Math.round((item.taxableAmount * source.cessRate / 100) * 100) / 100;
+              if (Math.abs(source.cessAmount - expectedCess) > PURCHASE_AMOUNT_TOLERANCE) {
+                validationErrors.push(`Row ${declared.row}: Cess Amount differs from Taxable Amount × Cess Rate by more than ₹0.02.`);
+              }
+            }
+          }
+          if (declared.total !== null) {
+            const expectedBillTotal = item.taxableAmount + (bill.isReverseCharge ? 0 : expectedTax);
+            const lineDifference = declared.total - expectedBillTotal;
+            if (Math.abs(lineDifference) > PURCHASE_AMOUNT_TOLERANCE) {
+              validationErrors.push(`Row ${declared.row}: Total Amount differs from calculated line total by more than ₹0.02.`);
+            } else {
+              roundOffAmount += lineDifference;
+            }
+          }
+
+        });
+        if (validationErrors.length > 0) {
+          errors.push(...validationErrors.map((error) => ({ billNumber: bill.billNumber, error })));
+          continue;
+        }
+
+        const calculatedItems = calc.calculatedItems.map((item) => ({
+          ...item,
+          totalAmount: bill.isReverseCharge ? item.taxableAmount : item.totalAmount
+        }));
         await Bill.create({
           workspaceId,
           billNumber: bill.billNumber,
+          documentType: bill.documentType,
           vendorName: bill.vendorName,
           vendorGstin: bill.vendorGstin,
+          vendorStateCode: bill.vendorStateCode,
+          placeOfSupply,
           billDate: bill.billDate,
           dueDate: bill.dueDate || undefined,
           category: bill.category,
-          lineItems: calc.calculatedItems,
+          lineItems: calculatedItems,
           subTotal: calc.subTotal,
           totalCgst: calc.totalCgst,
           totalSgst: calc.totalSgst,
           totalIgst: calc.totalIgst,
+          totalCess: calc.totalCess,
           totalTax: calc.totalTax,
-          grandTotal: calc.grandTotal,
+          roundOffAmount: Math.round(roundOffAmount * 100) / 100,
+          grandTotal: Math.round(((bill.isReverseCharge ? calc.subTotal : calc.grandTotal) + roundOffAmount) * 100) / 100,
           status: bill.status,
           isReverseCharge: bill.isReverseCharge,
-          itcEligible: bill.itcEligible,
-          placeOfSupply: buyerPos
+          itcEligible: bill.itcEligible
         });
 
         importedCount++;

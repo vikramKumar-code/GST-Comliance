@@ -247,7 +247,7 @@ function isEmptyNoticeError(err) {
 
 /**
  * TaxPro Notice API Service (NOTCELIST & NOTCEDETAILS)
- * Includes short TTL caching and in-flight deduplication to conserve TaxPro API credits.
+ * The TaxPro NOTCELIST contract makes date optional; omit it to fetch the available list in one call.
  */
 class NoticeService {
   static clearCache() {
@@ -295,34 +295,60 @@ class NoticeService {
       NOTICE_LIST_ERROR_CACHE.delete(cacheKey);
     }
 
-    if (!isTestEnv && !forceSync) {
-      const cached = NOTICE_LIST_CACHE.get(cacheKey);
-      if (cached && Date.now() - cached.ts < NOTICE_LIST_CACHE_TTL_MS) {
-        return { ...cached.data, cached: true };
-      }
-
-      const cachedErr = NOTICE_LIST_ERROR_CACHE.get(cacheKey);
-      if (cachedErr && Date.now() - cachedErr.ts < NOTICE_ERROR_COOLDOWN_MS) {
-        throw cachedErr.error;
-      }
-      if (cachedErr) {
-        NOTICE_LIST_ERROR_CACHE.delete(cacheKey);
-      }
-
+    if (!isTestEnv) {
       if (IN_FLIGHT_LIST.has(cacheKey)) {
         return IN_FLIGHT_LIST.get(cacheKey);
+      }
+
+      if (!forceSync) {
+        const cached = NOTICE_LIST_CACHE.get(cacheKey);
+        if (cached && Date.now() - cached.ts < NOTICE_LIST_CACHE_TTL_MS) {
+          return { ...cached.data, cached: true };
+        }
+
+        const cachedErr = NOTICE_LIST_ERROR_CACHE.get(cacheKey);
+        if (cachedErr && Date.now() - cachedErr.ts < NOTICE_ERROR_COOLDOWN_MS) {
+          throw cachedErr.error;
+        }
+        if (cachedErr) {
+          NOTICE_LIST_ERROR_CACHE.delete(cacheKey);
+        }
       }
     }
 
     const fetchPromise = (async () => {
       try {
-        const res = await FinaggService.getNoticeList(cleanGstin, {
-          ...options,
-          date: cleanDate || undefined
-        });
-        const payload = res?.data !== undefined ? res.data : res;
-        const rawItems = extractNoticeArray(payload);
-        const notices = rawItems.map((item, idx) => normalizeNoticeListItem(item, idx));
+        const providerOptions = { ...options };
+        if (cleanDate) {
+          providerOptions.date = cleanDate;
+        } else {
+          delete providerOptions.date;
+        }
+
+        let payload = null;
+        let emptyMessage = '';
+        try {
+          const res = await FinaggService.getNoticeList(cleanGstin, providerOptions);
+          payload = res?.data !== undefined ? res.data : res;
+        } catch (err) {
+          if (!isEmptyNoticeError(err)) throw err;
+          emptyMessage = err.message;
+        }
+
+        const noticesById = new Map();
+        extractNoticeArray(payload)
+          .map((item, idx) => normalizeNoticeListItem(item, idx))
+          .forEach((notice, index) => {
+            const noticeGstin = String(notice.gstin || '').trim().toUpperCase();
+            if (noticeGstin && noticeGstin !== cleanGstin) return;
+
+            const identifier = [notice.refid, notice.noticeNumber, notice.arn]
+              .filter((value) => !/^NOTICE-\d+$/i.test(String(value || '').trim()))
+              .find((value) => String(value || '').trim());
+            const key = identifier ? String(identifier).trim().toUpperCase() : `NOTICE-${index}`;
+            if (!noticesById.has(key)) noticesById.set(key, notice);
+          });
+        const notices = Array.from(noticesById.values());
 
         const result = {
           gstin: cleanGstin,
@@ -333,8 +359,11 @@ class NoticeService {
           fetchedAt: new Date().toISOString(),
           total: notices.length,
           notices,
-          raw: payload
+          raw: cleanDate ? payload : null
         };
+        if (notices.length === 0) {
+          result.emptyMessage = emptyMessage || 'No orders or notices found for this taxpayer.';
+        }
 
         if (!isTestEnv) {
           NOTICE_LIST_ERROR_CACHE.delete(cacheKey);
@@ -343,25 +372,6 @@ class NoticeService {
 
         return result;
       } catch (err) {
-        if (isEmptyNoticeError(err)) {
-          const emptyResult = {
-            gstin: cleanGstin,
-            date: cleanDate || null,
-            providerName,
-            portalConnected: true,
-            cached: false,
-            fetchedAt: new Date().toISOString(),
-            total: 0,
-            notices: [],
-            emptyMessage: err.message,
-            raw: null
-          };
-          if (!isTestEnv) {
-            NOTICE_LIST_ERROR_CACHE.delete(cacheKey);
-            NOTICE_LIST_CACHE.set(cacheKey, { ts: Date.now(), data: emptyResult });
-          }
-          return emptyResult;
-        }
         if (!isTestEnv && err?.statusCode !== 401 && err?.code !== 'SESSION_EXPIRED') {
           NOTICE_LIST_ERROR_CACHE.set(cacheKey, { ts: Date.now(), error: err });
         }
@@ -373,7 +383,7 @@ class NoticeService {
       }
     })();
 
-    if (!isTestEnv && !forceSync) {
+    if (!isTestEnv) {
       IN_FLIGHT_LIST.set(cacheKey, fetchPromise);
     }
 

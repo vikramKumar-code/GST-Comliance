@@ -248,25 +248,32 @@ class ReportService {
     let totalCgst = 0;
     let totalSgst = 0;
     let totalIgst = 0;
+    let totalCess = 0;
     let grandTotal = 0;
 
     const rows = bills.map((bill) => {
-      const taxable = roundToTwo(bill.subTotal || 0);
-      const cgst = roundToTwo(bill.totalCgst || 0);
-      const sgst = roundToTwo(bill.totalSgst || 0);
-      const igst = roundToTwo(bill.totalIgst || 0);
-      const totalTax = roundToTwo(bill.totalTax || (cgst + sgst + igst));
-      const total = roundToTwo(bill.grandTotal || (taxable + totalTax));
+      const sign = String(bill.documentType || 'INVOICE').toUpperCase() === 'CREDIT_NOTE' ? -1 : 1;
+      const taxable = roundToTwo(sign * Math.abs(Number(bill.subTotal || 0)));
+      const cgst = roundToTwo(sign * Math.abs(Number(bill.totalCgst || 0)));
+      const sgst = roundToTwo(sign * Math.abs(Number(bill.totalSgst || 0)));
+      const igst = roundToTwo(sign * Math.abs(Number(bill.totalIgst || 0)));
+      const cess = roundToTwo(sign * Math.abs(Number(bill.totalCess || 0)));
+      const totalTax = roundToTwo(sign * Math.abs(
+        bill.totalTax || (Math.abs(cgst) + Math.abs(sgst) + Math.abs(igst) + Math.abs(cess))
+      ));
+      const total = roundToTwo(sign * Math.abs(bill.grandTotal || (Math.abs(taxable) + Math.abs(totalTax))));
 
       totalTaxable = roundToTwo(totalTaxable + taxable);
       totalCgst = roundToTwo(totalCgst + cgst);
       totalSgst = roundToTwo(totalSgst + sgst);
       totalIgst = roundToTwo(totalIgst + igst);
+      totalCess = roundToTwo(totalCess + cess);
       grandTotal = roundToTwo(grandTotal + total);
 
       return {
         id: bill._id,
         billNumber: bill.billNumber,
+        documentType: bill.documentType || 'INVOICE',
         billDate: bill.billDate ? bill.billDate.toISOString().slice(0, 10) : '',
         vendorName: bill.vendorName,
         vendorGstin: bill.vendorGstin || 'Unregistered',
@@ -276,12 +283,13 @@ class ReportService {
         cgst,
         sgst,
         igst,
+        cess,
         totalTax,
         grandTotal: total
       };
     });
 
-    const finalTotalTax = roundToTwo(totalCgst + totalSgst + totalIgst);
+    const finalTotalTax = roundToTwo(totalCgst + totalSgst + totalIgst + totalCess);
 
     return {
       summary: {
@@ -290,6 +298,7 @@ class ReportService {
         totalCgst,
         totalSgst,
         totalIgst,
+        totalCess,
         totalTax: finalTotalTax,
         grandTotal
       },

@@ -107,11 +107,11 @@ userSchema.index(
 );
 userSchema.index(
   { googleId: 1 },
-  { sparse: true, partialFilterExpression: { googleId: { $type: 'string' } } }
+  { partialFilterExpression: { googleId: { $type: 'string' } } }
 );
 userSchema.index(
   { identityHash: 1 },
-  { unique: true, sparse: true, partialFilterExpression: { identityHash: { $type: 'string' } } }
+  { unique: true, partialFilterExpression: { identityHash: { $type: 'string' } } }
 );
 
 /**
@@ -147,7 +147,7 @@ userSchema.methods.isSuperAdmin = function () {
 /**
  * ✅ FIX 2: Pre-save hook for automatic password hashing & role promotion
  */
-userSchema.pre('save', async function (next) {
+userSchema.pre('save', async function () {
   // 1. Auto-promote to Super Admin if email matches env list
   if (this.isSuperAdmin() && this.systemRole !== 'SUPER_ADMIN') {
     this.systemRole = 'SUPER_ADMIN';
@@ -155,15 +155,13 @@ userSchema.pre('save', async function (next) {
 
   // 2. Automatically hash password if it's new or modified
   // This prevents accidental plaintext password storage
-  if (this.password && this.isModified('password')) {
-    try {
-      this.password = await bcrypt.hash(this.password, 10);
-    } catch (err) {
-      return next(err);
-    }
+  if (
+    this.password &&
+    this.isModified('password') &&
+    !/^\$2[aby]\$\d{2}\$/.test(this.password)
+  ) {
+    this.password = await bcrypt.hash(this.password, 10);
   }
-
-  next();
 });
 
 module.exports = mongoose.model('User', userSchema);

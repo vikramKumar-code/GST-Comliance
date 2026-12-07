@@ -221,8 +221,8 @@ class ImportController {
         rowCount: rows.length
       });
 
-      // ✅ FIX 3: Sanitize ALL rows before passing to service
-      const sanitizedRows = rows.map(sanitizeImportRow);
+      // Purchase rows have their own strict format and tax-field validation.
+      const sanitizedRows = rows.map((row) => (row && typeof row === 'object' ? { ...row } : row));
 
       const result = await ImportService.importBills(workspaceId, buyerGstin, sanitizedRows, options);
 

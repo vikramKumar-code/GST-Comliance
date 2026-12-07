@@ -99,7 +99,7 @@ async function runProviderAndValidationTests() {
   assert.equal(firstCall.url, '/taxpayerapi/v1.0/notices');
   assert.equal(firstCall.config.params.action, 'NOTCELIST');
   assert.equal(firstCall.config.params.gstin, gstin);
-  assert.match(firstCall.config.params.date, /^\d{2}\/\d{2}\/\d{4}$/, 'NOTCELIST defaults to today IST DD/MM/YYYY');
+  assert.equal(firstCall.config.params.date, undefined, 'NOTCELIST must omit the optional date when no filter is supplied');
   assert.equal(firstCall.config.headers.username, username);
   assert.equal(firstCall.config.headers['auth-token'], token);
   assert.equal(provider._preferredNoticeCandidateLabel, 'table-v1-notices');
@@ -353,10 +353,58 @@ async function runServiceAndControllerTests() {
     );
     console.log('✓ 8. Disconnected OTP session handled gracefully (passive 200 vs forceSync/details 401)');
 
+    // Unspecified date uses one unfiltered portal request and keeps results scoped to the GSTIN.
+    NoticeService.clearCache();
+    const listRequests = [];
+    FinaggService.getNoticeList = async (_gstin, opts) => {
+      listRequests.push(opts);
+      return {
+        data: {
+          noticelist: [
+            { refid: 'WINDOW_SHARED', gstin, status: 'Open' },
+            { refid: 'WINDOW_UNIQUE', gstin, status: 'Pending' },
+            { refid: 'OTHER_TAXPAYER', gstin: '29BBBBB1111B1Z2' }
+          ]
+        }
+      };
+    };
+
+    const dateIndependentList = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' });
+    assert.equal(listRequests.length, 1, 'Unfiltered NOTCELIST should require exactly one provider call');
+    assert.equal(listRequests[0].date, undefined, 'Optional date must be omitted for an unfiltered request');
+    assert.equal(dateIndependentList.date, null);
+    assert.deepEqual(
+      dateIndependentList.notices.map((notice) => notice.refid).sort(),
+      ['WINDOW_SHARED', 'WINDOW_UNIQUE']
+    );
+    assert.ok(dateIndependentList.notices.every((notice) => notice.gstin === gstin));
+    console.log('✓ 9. Missing date uses one unfiltered NOTCELIST request and scopes results to the active GSTIN');
+
     // Enable TTL cache & in-flight dedup tests outside NODE_ENV=test
     process.env.NODE_ENV = 'development';
     NoticeService.clearCache();
 
+    // TaxPro's NOTC_010 no-record response is an empty list, not a failed date scan.
+    let noDataCalls = 0;
+    FinaggService.getNoticeList = async (_g, opts) => {
+      noDataCalls += 1;
+      assert.equal(opts.date, undefined);
+      const err = new Error('No Records Found');
+      err.code = 'DATA_NOT_AVAILABLE';
+      err.errorCd = 'NOTC_010';
+      throw err;
+    };
+
+    const noDataList = await NoticeService.getNoticeList(gstin, {
+      token: 'OTP_TOK',
+      forceSync: true
+    });
+    assert.equal(noDataList.total, 0);
+    assert.ok(noDataList.emptyMessage);
+    assert.equal(noDataCalls, 1, 'NOTC_010 should not trigger per-date retries');
+    console.log('✓ 9a. NOTC_010 is normalized as an empty result without retries');
+
+    NoticeService.clearCache();
     let listCalls = 0;
     FinaggService.getNoticeList = async (_g, opts) => {
       listCalls += 1;
@@ -380,7 +428,8 @@ async function runServiceAndControllerTests() {
       };
     };
 
-    const first = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' });
+    const listDate = '01/12/2026';
+    const first = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate });
     assert.equal(first.portalConnected, true);
     assert.equal(first.cached, false);
     assert.equal(first.total, 1);
@@ -388,11 +437,11 @@ async function runServiceAndControllerTests() {
     assert.equal(first.notices[0].formType, 'ASMT-10');
     assert.equal(first.notices[0].section, 'Section 61');
 
-    const second = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' });
+    const second = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate });
     assert.equal(second.cached, true);
     assert.equal(listCalls, 1, 'Second read within TTL should hit NoticeService cache');
 
-    const synced = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', forceSync: true });
+    const synced = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate, forceSync: true });
     assert.equal(synced.cached, false);
     assert.equal(listCalls, 2, 'forceSync=true should bypass TTL cache');
 
@@ -429,14 +478,14 @@ async function runServiceAndControllerTests() {
       err.code = 'DATA_NOT_AVAILABLE';
       throw err;
     };
-    const emptyRes = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', forceSync: true });
+    const emptyRes = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate, forceSync: true });
     assert.equal(emptyRes.portalConnected, true);
     assert.equal(emptyRes.total, 0);
     assert.deepEqual(emptyRes.notices, []);
     assert.ok(emptyRes.emptyMessage);
     assert.equal(emptyCalls, 1);
 
-    const cachedEmptyRes = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' });
+    const cachedEmptyRes = await NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate });
     assert.equal(cachedEmptyRes.cached, true);
     assert.equal(cachedEmptyRes.total, 0);
     assert.equal(emptyCalls, 1, 'Empty NOTCELIST responses must also hit TTL cache');
@@ -451,10 +500,10 @@ async function runServiceAndControllerTests() {
       err.code = 'VALIDATION_ERROR';
       throw err;
     };
-    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' }), /Upstream bad request/);
-    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK' }), /Upstream bad request/);
+    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate }), /Upstream bad request/);
+    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate }), /Upstream bad request/);
     assert.equal(errCalls, 1, 'Repeated passive calls during error cooldown must not hit TaxPro again');
-    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', forceSync: true }), /Upstream bad request/);
+    await assert.rejects(() => NoticeService.getNoticeList(gstin, { token: 'OTP_TOK', date: listDate, forceSync: true }), /Upstream bad request/);
     assert.equal(errCalls, 2, 'Explicit forceSync=true bypasses error cooldown');
 
     // Detail caching & normalization + Base64 doc extraction

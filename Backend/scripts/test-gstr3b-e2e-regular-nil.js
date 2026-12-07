@@ -20,6 +20,7 @@ const returnsController = require('../src/controllers/returns.controller');
 const Invoice = require('../src/models/Invoice');
 const Bill = require('../src/models/Bill');
 const Filing = require('../src/models/Filing');
+const Return = require('../src/models/Return');
 const AuditLog = require('../src/models/AuditLog');
 const Workspace = require('../src/models/Workspace');
 const WorkspaceMember = require('../src/models/WorkspaceMember');
@@ -36,7 +37,7 @@ function createMockQuery(data) {
 
 async function runGstr3bEndToEndVerification() {
   console.log('\n================================================================');
-  console.log('   GSTR-3B REGULAR & NIL RETURN END-TO-END VERIFICATION         ');
+  console.log('   MOCK-BACKED GSTR-3B REGULAR & NIL FLOW VERIFICATION            ');
   console.log('================================================================');
 
   const originalInvoiceFind = Invoice.find;
@@ -44,6 +45,7 @@ async function runGstr3bEndToEndVerification() {
   const originalFilingFindOne = Filing.findOne;
   const originalFilingFind = Filing.find;
   const originalFilingFindOneAndUpdate = Filing.findOneAndUpdate;
+  const originalReturnFindOneAndUpdate = Return.findOneAndUpdate;
   const originalAuditLogCreate = AuditLog.create;
   const originalWorkspaceFindById = Workspace.findById;
   const originalWorkspaceFindOne = Workspace.findOne;
@@ -65,10 +67,16 @@ async function runGstr3bEndToEndVerification() {
   Workspace.findOne = () => ({ lean: async () => mockWs });
   WorkspaceMember.findOne = () => ({ lean: async () => ({ workspaceId: validWorkspaceId }) });
   AuditLog.create = async () => ({});
+  Return.findOneAndUpdate = async () => ({});
   Bill.find = () => createMockQuery([]);
 
   let portalRetStatus = 'SAVED';
   let portalTxPmt = null;
+  let failBreakupSave = false;
+  let gstr3bFileCalls = 0;
+  let failNilSummary = false;
+  let nilSummaryCallCount = 0;
+  let nilSummaryFinalValues = [];
 
   const mockTaxProProvider = {
     saveGstr3b: async (payload, ctx) => ({
@@ -91,23 +99,38 @@ async function runGstr3bEndToEndVerification() {
         reference_id: 'REF_OFFSET_GSTR3B_22222'
       };
     },
-    getGstr3bRetSum: async (...args) => ({
-      gstin: '06AHYPC8543R1ZC',
-      ret_period: '102026',
-      ret_status: portalRetStatus,
-      raw: '{"gstin":"06AHYPC8543R1ZC","ret_period":"102026","sec_sum":[]}',
-      data: {
+    getGstr3bRetSum: async (...args) => {
+      if (args[2]?.isNil) {
+        nilSummaryCallCount += 1;
+        nilSummaryFinalValues.push(args[2]?.final);
+        if (failNilSummary) throw new Error('RETSUM is unavailable');
+      }
+
+      return {
         gstin: '06AHYPC8543R1ZC',
         ret_period: '102026',
         ret_status: portalRetStatus,
-        tx_pmt: portalTxPmt
-      }
-    }),
-    fileGstr3b: async (period, options) => ({
-      status_cd: '1',
-      arn: 'AB061026000002Y',
-      ack_num: 'AB061026000002Y'
-    }),
+        raw: '{"gstin":"06AHYPC8543R1ZC","ret_period":"102026","sec_sum":[]}',
+        data: {
+          gstin: '06AHYPC8543R1ZC',
+          ret_period: '102026',
+          ret_status: portalRetStatus,
+          tx_pmt: portalTxPmt
+        }
+      };
+    },
+    fileGstr3b: async () => {
+      gstr3bFileCalls += 1;
+      return {
+        status_cd: '1',
+        arn: 'AB061026000002Y',
+        ack_num: 'AB061026000002Y'
+      };
+    },
+    saveGstr3bPastLiabilityBreakup: async () => {
+      if (failBreakupSave) throw new Error('RETBKP unavailable');
+      return { success: true, reference_id: 'REF_BKP_GSTR3B_33333' };
+    },
     getCashItcBalance: async () => ({
       data: {
         cash_bal: { igst: 1000, cgst: 1000, sgst: 1000, cess: 0 },
@@ -173,7 +196,10 @@ async function runGstr3bEndToEndVerification() {
     const reqPrepare = {
       workspaceId: validWorkspaceId,
       gstin: '06AHYPC8543R1ZC',
-      body: { period: '102026' },
+      body: {
+        period: '102026',
+        liabilityBreakup: [{ ret_period: '092026', liability: { iamt: 100, camt: 0, samt: 0, csamt: 0 } }]
+      },
       gstToken: 'MOCK_PORTAL_TOKEN',
       session: { workspaceId: validWorkspaceId, gstin: '06AHYPC8543R1ZC' },
       member: { _id: 'mem_1' },
@@ -206,6 +232,7 @@ async function runGstr3bEndToEndVerification() {
 
     Filing.findOne = (query) => ({
       lean: async () => {
+        if (query?.arn) return null;
         if (query?.status === 'Filed') return null;
         return inMemoryFiling;
       }
@@ -218,7 +245,8 @@ async function runGstr3bEndToEndVerification() {
         period: '102026',
         alreadyPrepared: true,
         otp: '654321',
-        pan: 'AHYPC8543R'
+        pan: 'AHYPC8543R',
+        liabilityBreakup: [{ ret_period: '092026', liability: { iamt: 100, camt: 0, samt: 0, csamt: 0 } }]
       },
       gstToken: 'MOCK_PORTAL_TOKEN',
       session: { workspaceId: validWorkspaceId, gstin: '06AHYPC8543R1ZC' },
@@ -234,6 +262,16 @@ async function runGstr3bEndToEndVerification() {
         json: (data) => { fileEvcResponseData = data; }
       })
     };
+
+    failBreakupSave = true;
+    let breakupFailure = null;
+    const callsBeforeBreakupFailure = gstr3bFileCalls;
+    await returnsController.fileGstr3bWithEvc(reqFileEvc, resFileEvc, (err) => {
+      breakupFailure = err;
+    });
+    assert.ok(breakupFailure, 'RETBKP failure must stop regular GSTR-3B filing');
+    assert.equal(gstr3bFileCalls, callsBeforeBreakupFailure, 'RETFILE must not run after RETBKP failure');
+    failBreakupSave = false;
 
     await returnsController.fileGstr3bWithEvc(reqFileEvc, resFileEvc, (err) => {
       if (err) throw err;
@@ -252,6 +290,46 @@ async function runGstr3bEndToEndVerification() {
     Bill.find = () => createMockQuery([]);
     Filing.findOne = () => ({ lean: async () => null });
     Filing.find = () => createMockQuery([]);
+    portalRetStatus = 'SAVED';
+    portalTxPmt = null;
+
+    nilSummaryCallCount = 0;
+    nilSummaryFinalValues = [];
+    const nilPreflight = await NilReturnService.preflightNilGstr3b(
+      validWorkspaceId,
+      '06AHYPC8543R1ZC',
+      '102026',
+      {
+        username: 'taxpro_user',
+        token: 'MOCK_PORTAL_TOKEN',
+        gstToken: 'MOCK_PORTAL_TOKEN'
+      }
+    );
+    assert.equal(nilPreflight.confirmed, true);
+    assert.equal(nilPreflight.method, 'getGstr3bRetSum');
+    assert.equal(nilSummaryCallCount, 1, 'Nil GSTR-3B RETSUM preflight must complete before EVC OTP');
+    assert.equal(nilSummaryFinalValues[0], false, 'Preflight RETSUM must request the non-final data schedule');
+
+    failNilSummary = true;
+    nilSummaryCallCount = 0;
+    nilSummaryFinalValues = [];
+    const callsBeforePreflightFailure = gstr3bFileCalls;
+    await assert.rejects(
+      NilReturnService.preflightNilGstr3b(
+        validWorkspaceId,
+        '06AHYPC8543R1ZC',
+        '102026',
+        {
+          username: 'taxpro_user',
+          token: 'MOCK_PORTAL_TOKEN',
+          gstToken: 'MOCK_PORTAL_TOKEN'
+        }
+      ),
+      /RETSUM is unavailable/
+    );
+    assert.equal(nilSummaryCallCount, 1, 'Failed preflight must not retry a known RETSUM method');
+    assert.equal(gstr3bFileCalls, callsBeforePreflightFailure, 'Nil RETFILE must not run when preflight RETSUM fails');
+    failNilSummary = false;
 
     const reqNil = {
       workspaceId: validWorkspaceId,
@@ -280,6 +358,18 @@ async function runGstr3bEndToEndVerification() {
       })
     };
 
+    failNilSummary = true;
+    nilSummaryCallCount = 0;
+    let nilSummaryError = null;
+    const nilFilesBeforeSummaryFailure = gstr3bFileCalls;
+    await returnsController.fileNilReturn(reqNil, resNil, (err) => {
+      nilSummaryError = err;
+    });
+    assert.ok(nilSummaryError?.message.includes('RETSUM is unavailable'));
+    assert.equal(nilSummaryCallCount, 1, 'Known RETSUM provider method must use only its canonical signature');
+    assert.equal(gstr3bFileCalls, nilFilesBeforeSummaryFailure, 'Nil RETFILE must not run when RETSUM cannot be confirmed');
+    failNilSummary = false;
+
     await returnsController.fileNilReturn(reqNil, resNil, (err) => {
       if (err) throw err;
     });
@@ -288,7 +378,7 @@ async function runGstr3bEndToEndVerification() {
     assert.equal(nilResponseData.success, true);
     assert.equal(nilResponseData.arn, 'AB061026000002Y');
     assert.equal(nilResponseData.status, 'Filed');
-    console.log('   ✓ Nil GSTR-3B filed successfully per CGST Rule 67A with ARN:', nilResponseData.arn);
+    console.log('   ✓ Mock-backed Nil GSTR-3B flow returned ARN:', nilResponseData.arn);
 
     /* -------------------------------------------------------------------------- */
     /* Scenario 4: Nil GSTR-3B Rejection when Business Activity Exists           */
@@ -307,7 +397,7 @@ async function runGstr3bEndToEndVerification() {
     console.log('   ✓ Nil GSTR-3B rejected properly when outward tax liability exists');
 
     console.log('\n================================================================');
-    console.log('   🎉 BOTH REGULAR & NIL GSTR-3B FLOWS FULLY VERIFIED (100%)!   ');
+    console.log('   🎉 MOCK-BACKED REGULAR & NIL GSTR-3B FLOWS VERIFIED!           ');
     console.log('================================================================\n');
   } finally {
     Invoice.find = originalInvoiceFind;
@@ -315,6 +405,7 @@ async function runGstr3bEndToEndVerification() {
     Filing.findOne = originalFilingFindOne;
     Filing.find = originalFilingFind;
     Filing.findOneAndUpdate = originalFilingFindOneAndUpdate;
+    Return.findOneAndUpdate = originalReturnFindOneAndUpdate;
     AuditLog.create = originalAuditLogCreate;
     Workspace.findById = originalWorkspaceFindById;
     Workspace.findOne = originalWorkspaceFindOne;

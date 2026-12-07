@@ -34,6 +34,7 @@ async function main() {
   const testGstin1 = '33AANCS2882A1ZG';
   const testGstin2 = '29ABCDE1234F1Z5';
   const period = '102026';
+  const duplicateArn = `ARN-NIL-${new mongoose.Types.ObjectId().toString()}`;
 
   try {
     // Clean up test data
@@ -50,7 +51,9 @@ async function main() {
       assert.equal(eligibility.eligible, true);
       assert.equal(eligibility.hasBusinessActivity, false);
       assert.equal(eligibility.activeInvoicesCount, 0);
-      assert.equal(eligibility.warnings.length, 0);
+      assert.equal(eligibility.localEligibilityOnly, true);
+      assert.equal(eligibility.portalConfirmationRequired, true);
+      assert.ok(eligibility.warnings.length > 0, 'Eligibility must disclose checks that remain portal-only');
     });
 
     // Test 2: Check eligibility when active sales invoice exists
@@ -93,9 +96,12 @@ async function main() {
     // Test 4: Rejects live filing outside production
     await runCheck('4. Does not fabricate a filed Nil GSTR-1 outside production', async () => {
       await assert.rejects(
-        NilReturnService.fileNilReturn(testWs1, testGstin1, period, 'GSTR1', {
+        NilReturnService.fileNilReturn(testWs2, testGstin2, period, 'GSTR1', {
           declarationAccepted: true,
-          verificationMode: '1_CLICK'
+          verificationMode: 'EVC',
+          username: 'test_portal_user',
+          otp: '654321',
+          pan: 'ABCDE1234F'
         }),
         (err) => {
           assert.equal(err.statusCode, 503);
@@ -115,20 +121,26 @@ async function main() {
         gstin: testGstin1,
         type: 'GSTR1',
         period,
-        arn: 'AA330000000001N',
+        arn: duplicateArn,
+        status: 'Filed',
         mode: 'NIL_ONLINE',
+        declarationAccepted: true,
         isNil: true
       });
 
       await assert.rejects(
         async () => {
           await NilReturnService.fileNilReturn(testWs1, testGstin1, period, 'GSTR1', {
-            declarationAccepted: true
+            declarationAccepted: true,
+            verificationMode: 'EVC',
+            username: 'test_portal_user',
+            otp: '654321',
+            pan: 'AANCS2882A'
           });
         },
         (err) => {
           assert.equal(err.code, 'VALIDATION_ERROR');
-          assert.ok(err.message.includes('already been filed'));
+          assert.ok(err.message.includes('already filed'));
           return true;
         }
       );
@@ -137,9 +149,12 @@ async function main() {
     // Test 6: GSTR-3B is also protected from simulated filing outside production
     await runCheck('6. Does not fabricate a filed Nil GSTR-3B outside production', async () => {
       await assert.rejects(
-        NilReturnService.fileNilReturn(testWs1, testGstin1, period, 'GSTR3B', {
+        NilReturnService.fileNilReturn(testWs2, testGstin2, period, 'GSTR3B', {
           declarationAccepted: true,
-          verificationMode: 'EVC'
+          verificationMode: 'EVC',
+          username: 'test_portal_user',
+          otp: '654321',
+          pan: 'ABCDE1234F'
         }),
         (err) => {
           assert.equal(err.statusCode, 503);

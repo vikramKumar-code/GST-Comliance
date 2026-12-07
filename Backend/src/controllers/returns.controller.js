@@ -1102,7 +1102,14 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
 
   // --- Step 12: PUT – RETBKP (Past liability breakup - strictly AFTER RETOFFSET and BEFORE RETFILE) ---
   const rawBreakup = req?.body?.liabilityBreakup || req?.body?.breakup || prepared?.liabilityBreakup || prepared?.breakup;
-  if (rawBreakup && typeof provider.saveGstr3bPastLiabilityBreakup === 'function') {
+  if (rawBreakup) {
+    if (typeof provider.saveGstr3bPastLiabilityBreakup !== 'function') {
+      throw ApiError.providerError(
+        'The active GST provider cannot save the supplied GSTR-3B past liability breakup. Filing was stopped.',
+        502
+      );
+    }
+
     try {
       logger.info('TaxPro Step 12: RETBKP dispatching past liability breakup POST-OFFSET per March 2026 guidelines', {
         gstin: ctx.gstin,
@@ -1118,11 +1125,12 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
         period: ctx.period
       });
     } catch (bkpErr) {
-      logger.warn('TaxPro Step 12 RETBKP non-fatal error post-offset', {
+      logger.error('TaxPro Step 12 RETBKP failed post-offset; GSTR-3B preparation stopped', {
         gstin: ctx.gstin,
         period: ctx.period,
         error: bkpErr.message
       });
+      throw bkpErr;
     }
   }
 
@@ -1954,6 +1962,34 @@ exports.checkNilEligibility = async (req, res, next) => {
       gstin,
       period,
       type
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.preflightNilGstr3b = async (req, res, next) => {
+  try {
+    const { workspaceId, gstin } = await resolveContext(req);
+    const period = requirePeriod(req.body?.period, 'period');
+    const NilReturnService = require('../services/nilReturn.service');
+    const result = await NilReturnService.preflightNilGstr3b(
+      workspaceId,
+      gstin,
+      period,
+      {
+        username: getUsername(req),
+        token: req.gstToken,
+        gstToken: req.gstToken
+      }
+    );
+
+    sendJson(res, 200, {
+      ...result,
+      success: true,
+      gstin,
+      period,
+      returnType: 'GSTR3B'
     });
   } catch (error) {
     forwardError(res, next, error);
@@ -4169,7 +4205,14 @@ exports.fileGstr3bWithEvc = async (req, res, next) => {
 
     // TaxPro Step 12: PUT – RETBKP (if liability breakup provided, strictly post-offset and pre-file)
     const rawBreakup = req.body?.liabilityBreakup || req.body?.breakup || prepared?.liabilityBreakup || prepared?.breakup;
-    if (rawBreakup && typeof provider.saveGstr3bPastLiabilityBreakup === 'function') {
+    if (rawBreakup) {
+      if (typeof provider.saveGstr3bPastLiabilityBreakup !== 'function') {
+        throw ApiError.providerError(
+          'The active GST provider cannot save the supplied GSTR-3B past liability breakup. Filing was stopped.',
+          502
+        );
+      }
+
       try {
         logger.info('TaxPro Step 12: RETBKP saving past liability breakup post-offset before RETFILE', { gstin, period });
         await provider.saveGstr3bPastLiabilityBreakup(gstin, period, rawBreakup, {
@@ -4189,7 +4232,12 @@ exports.fileGstr3bWithEvc = async (req, res, next) => {
           finalSummary = postBkpSummary;
         }
       } catch (bkpErr) {
-        logger.warn('TaxPro Step 12: RETBKP non-fatal error before RETFILE', { gstin, period, error: bkpErr.message });
+        logger.error('TaxPro Step 12 RETBKP failed; GSTR-3B RETFILE was not attempted', {
+          gstin,
+          period,
+          error: safeErrorMessage(bkpErr)
+        });
+        throw bkpErr;
       }
     }
 

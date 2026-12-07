@@ -920,7 +920,9 @@ function checkTaxProResponse(data, operation) {
       mappedError.errorCd = errorCd;
     }
 
-    logger.error(`TaxPro returned error status_cd:0 during [${operation}]`, {
+    const logNoticeListEmpty = operation === 'getNoticeList' && errorCd === 'NOTC_010';
+    const logStatus = logNoticeListEmpty ? logger.info : logger.error;
+    logStatus(`TaxPro returned ${logNoticeListEmpty ? 'empty notice list' : 'error status_cd:0'} during [${operation}]`, {
       status: 200,
       code: mappedError.code,
       error_cd: getValidErrorCd(errorCd),
@@ -1303,6 +1305,7 @@ class TaxProProvider {
   getCurrentGstr3bHeaders(gstin, username, token) {
     const ipUsr = this.getIpUsr();
     const { apiVersion } = this.getGstr3bRouteConfig();
+    const { aspid, password } = this._requireAsp();
 
     if (!ipUsr) {
       logger.error('TaxPro GSTR-3B request failed: TAXPRO_GSP_IP_USR is required for current profile');
@@ -1312,6 +1315,8 @@ class TaxProProvider {
     return {
       username,
       'auth-token': token || '',
+      aspid,
+      password,
       'state-cd': gstin.slice(0, 2),
       'ip-usr': ipUsr,
       txn: crypto.randomUUID().replace(/-/g, ''),
@@ -4602,7 +4607,7 @@ class TaxProProvider {
   }
 
   /**
-   * Fetch list of GST Portal notices (GET action=NOTCELIST, mandatory DD/MM/YYYY date).
+   * Fetch GST Portal notices (GET action=NOTCELIST; optional DD/MM/YYYY date filter).
    */
   async getNoticeList(gstin, options = {}) {
     const rawDate = options.date !== undefined && options.date !== null ? String(options.date).trim() : '';
@@ -4610,14 +4615,11 @@ class TaxProProvider {
       throw ApiError.validationError('Notice filter date must be in DD-MM-YYYY or DD/MM/YYYY format.');
     }
 
-    const istNow = new Date(Date.now() + (330 * 60 * 1000));
-    const defaultDate = `${String(istNow.getUTCDate()).padStart(2, '0')}/${String(istNow.getUTCMonth() + 1).padStart(2, '0')}/${istNow.getUTCFullYear()}`;
-    const effectiveDate = rawDate ? rawDate.replace(/-/g, '/') : defaultDate;
     const config = this._buildNoticeRequestConfig(
       gstin,
       'NOTCELIST',
       options,
-      { date: effectiveDate }
+      rawDate ? { date: rawDate.replace(/-/g, '/') } : {}
     );
 
     logger.debug(`TaxPro getNoticeList (NOTCELIST) dispatched for GSTIN ${config.cleanGstin}`);

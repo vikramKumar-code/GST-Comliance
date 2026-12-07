@@ -766,7 +766,7 @@ async function main() {
     assert.equal(call.config.headers['asp-secret'], undefined, 'Must not send GSP GetKey session headers on /dec/ calls');
   });
 
-  await runAsyncCheck('request-shape guard (intended contract, unconfirmed by a sandbox success)', async () => {
+  await runAsyncCheck('request-shape guard for current TaxPro API profiles', async () => {
     assert.equal(PERIOD_PLACEMENT, 'both', 'Default PERIOD_PLACEMENT constant must be both');
     // collectorPeriodPlacement is runtime-env driven (TAXPRO_PERIOD_PLACEMENT), skip env-dependent assertion.
     // The collector's fallback default is 'both' per capture-taxpro-samples.js:28.
@@ -845,8 +845,8 @@ async function main() {
       assert.equal(gstr3bHeaders.userrole, 'GSTR3B');
       assert.equal(gstr3bHeaders.rtn_typ, 'GSTR3B');
       assert.equal(gstr3bHeaders['Content-Type'], 'application/json');
-      assert.equal(gstr3bHeaders.aspid, undefined);
-      assert.equal(gstr3bHeaders.password, undefined);
+      assert.equal(gstr3bHeaders.aspid, testAspid);
+      assert.equal(gstr3bHeaders.password, testPassword);
       assert.equal(gstr3bHeaders.gstin, undefined);
       assert.equal(gstr3bHeaders.ret_period, undefined);
       assert.match(gstr3bHeaders.txn, /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i);
@@ -1417,8 +1417,8 @@ async function main() {
       'state-cd', 'ret_period', 'txn', 'ip-usr'
     ].sort();
     const expectedGstr3bHeaderKeys = [
-      'username', 'auth-token', 'state-cd', 'ip-usr', 'txn',
-      'api_version', 'userrole', 'rtn_typ', 'Content-Type'
+      'username', 'auth-token', 'aspid', 'password', 'state-cd', 'ip-usr',
+      'txn', 'api_version', 'userrole', 'rtn_typ', 'Content-Type'
     ].sort();
 
     for (let i = 0; i < 3; i++) {
@@ -1437,6 +1437,8 @@ async function main() {
       assert.equal(call.config.headers['ip-usr'], '198.51.100.25');
       assert.match(call.config.headers.txn, /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i);
       if (i === 1) {
+        assert.equal(call.config.headers.aspid, testAspid);
+        assert.equal(call.config.headers.password, testPassword);
         assert.equal(call.config.headers.api_version, '7.0');
         assert.equal(call.config.headers.userrole, 'GSTR3B');
         assert.equal(call.config.headers.rtn_typ, 'GSTR3B');

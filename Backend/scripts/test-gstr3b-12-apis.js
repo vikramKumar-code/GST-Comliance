@@ -120,7 +120,21 @@ async function testAll12Gstr3bApis() {
   assert.equal(dispatchedCalls[0].method, 'GET');
   assert.equal(dispatchedCalls[0].path, '/taxpayerapi/dec/v7.0/returns/gstr3b');
   assert.equal(dispatchedCalls[0].config.params.action, 'RETSUM');
+  assert.equal(dispatchedCalls[0].config.headers.aspid, 'TEST_ASPID');
+  assert.equal(dispatchedCalls[0].config.headers.password, 'TEST_PASSWORD');
   console.log('✓ 4. RETSUM (Get GSTR3B Details) - GET verified');
+
+  const providerWithoutAspCredentials = new TaxProProvider({
+    baseURL: 'https://gstsandbox.charteredinfo.com',
+    aspid: '',
+    password: '',
+    httpClient: fakeClient,
+    apiProfile: 'current'
+  });
+  await assert.rejects(
+    providerWithoutAspCredentials.getGstr3bRetSum(gstin, period, opts),
+    (err) => err.message.includes('TAXPRO_ASPID, TAXPRO_PASSWORD')
+  );
 
   // 5. RETOFFSET: PUT /taxpayerapi/dec/v7.0/returns/gstr3b?action=RETOFFSET
   dispatchedCalls.length = 0;
@@ -170,6 +184,27 @@ async function testAll12Gstr3bApis() {
   assert.ok(fileCall.config.params.sid, 'RETFILE must have sid parameter');
   assert.ok(fileCall.config.params.sign, 'RETFILE must have sign parameter');
   console.log('✓ 6. RETFILE (File GSTR3B data) - POST verified with sid/sign/api_version=7.0');
+
+  dispatchedCalls.length = 0;
+  const resNilFile = await provider.fileGstr3b(period, {
+    ...opts,
+    pan: 'ABCDE1234F',
+    otp: '123456',
+    isNil: true,
+    finalSummaryData: { gstin, ret_period: period },
+    finalSummaryRaw: JSON.stringify({ gstin, ret_period: period })
+  });
+  assert.equal(resNilFile.success, true);
+  const nilFileCall = dispatchedCalls.find(c => c.config?.params?.action === 'RETFILE');
+  assert.ok(nilFileCall, 'Nil GSTR-3B must dispatch RETFILE after its summary is supplied');
+  assert.deepEqual(JSON.parse(nilFileCall.body), {
+    gstin,
+    ret_period: period,
+    isnil: 'Y'
+  });
+  assert.equal(nilFileCall.config.params.st, 'EVC');
+  assert.equal(nilFileCall.config.params.sid, 'ABCDE1234F|123456');
+  console.log('✓ 6a. Nil GSTR-3B RETFILE sends the TaxPro EVC request with isnil=Y');
 
   // 7. RETBKP: PUT /taxpayerapi/dec/v7.0/returns/gstr3b?action=RETBKP
   dispatchedCalls.length = 0;
@@ -334,6 +369,8 @@ async function testAll12Gstr3bApis() {
   dispatchedCalls.length = 0;
   await scopedProvider.getGstr3bRetSum(gstin, period, opts);
   assert.equal(dispatchedCalls[0].path, '/taxpayerapi/dec/v7.1/returns/gstr3b');
+  assert.equal(dispatchedCalls[0].config.headers.aspid, 'TEST_ASPID');
+  assert.equal(dispatchedCalls[0].config.headers.password, 'TEST_PASSWORD');
   assert.equal(dispatchedCalls[0].config.headers.api_version, '7.1');
   assert.equal(dispatchedCalls[0].config.headers.userrole, 'GSTR3B');
   assert.equal(dispatchedCalls[0].config.params.action, 'RETSUM');

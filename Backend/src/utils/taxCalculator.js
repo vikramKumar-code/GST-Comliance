@@ -93,6 +93,12 @@ function extractStateCode(val) {
   return '';
 }
 
+function isValidIndianStateCode(code) {
+  const normalized = String(code || '').trim().padStart(2, '0');
+  return normalized !== '96' && normalized !== '97' &&
+    (normalized === '28' || Object.values(STATE_LOOKUP).includes(normalized));
+}
+
 /**
  * Validates if a GST rate is a standard slab
  * @param {number} rate - GST rate percentage
@@ -376,6 +382,7 @@ function validateTaxCalculation(totals) {
 
 module.exports = {
   extractStateCode,
+  isValidIndianStateCode,
   calculateLineItem,
   calculateInvoiceTotals,
   validateTaxCalculation, // ✅ NEW: Testing utility

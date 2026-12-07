@@ -794,14 +794,17 @@ function getNilGstr1PreFileStep(provider) {
 async function callNilSummaryMethod(provider, methodName, normType, authCtx, period, opts) {
   const gstin = authCtx.gstin;
 
+  if (methodName === 'getGstr3bRetSum') {
+    return provider.getGstr3bRetSum(gstin, period, {
+      ...opts,
+      final: opts.final === undefined ? 'Y' : opts.final
+    });
+  }
+
   const attempts = [];
 
   if (methodName === 'getReturnSummary' || methodName === 'getSummary') {
     attempts.push(() => provider[methodName](normType, gstin, period, opts));
-  }
-
-  if (methodName === 'getGstr3bRetSum') {
-    attempts.push(() => provider[methodName](gstin, period, { ...opts, final: 'Y' }));
   }
 
   attempts.push(() => provider[methodName](gstin, period, opts));
@@ -827,7 +830,7 @@ async function callNilSummaryMethod(provider, methodName, normType, authCtx, per
  * If provider does not expose a summary method and NIL_REQUIRE_PORTAL_CONFIRMATION=true,
  * filing is aborted. This is intentional statutory safety behaviour.
  */
-async function fetchNilSummary(provider, normType, authCtx, period, label) {
+async function fetchNilSummary(provider, normType, authCtx, period, label, summaryOptions = {}) {
   if (!NIL_REQUIRE_PORTAL_CONFIRMATION) {
     return {
       confirmed: false,
@@ -855,7 +858,8 @@ async function fetchNilSummary(provider, normType, authCtx, period, label) {
         period,
         ret_period: period,
         isNil: true,
-        raw: true
+        raw: true,
+        ...summaryOptions
       };
 
       const res = await callNilSummaryMethod(
@@ -1133,6 +1137,95 @@ class NilReturnService {
         'No tax liability, interest, late fees, or other penalty payable'
       ]
     };
+  }
+
+  /**
+   * Confirm Nil GSTR-3B with the portal before requesting EVC OTP.
+   * The filing endpoint repeats this check immediately before RETFILE.
+   */
+  static async preflightNilGstr3b(workspaceId, gstin, period, options = {}) {
+    if (!workspaceId) throw ApiError.validationError('Workspace ID is required.');
+
+    const normGstin = (gstin || '').trim().toUpperCase();
+    if (!isValidGstin(normGstin)) throw ApiError.invalidGstin('Invalid GSTIN format.');
+    if (!isValidPeriod(period)) throw ApiError.validationError('Invalid tax period format.');
+
+    const eligibility = await NilReturnService.checkEligibility(workspaceId, normGstin, period, 'GSTR3B');
+    if (eligibility.alreadyFiled) {
+      throw ApiError.validationError(
+        `GSTR3B for period ${period} is already filed with ARN: ${eligibility.arn}. Duplicate filing is prohibited.`
+      );
+    }
+    if (!eligibility.eligible) {
+      throw ApiError.validationError(
+        `Nil GSTR3B cannot be filed for ${period} — business activity exists in this period. ` +
+        (eligibility.warnings || []).join(' ')
+      );
+    }
+
+    const existing = await Filing.findOne({ workspaceId, type: 'GSTR3B', period }).lean();
+    if (existing?.status === 'Filed' && existing.arn) {
+      throw ApiError.validationError(`GSTR3B for period ${period} is already filed with ARN: ${existing.arn}.`);
+    }
+    if (['InProgress', 'ReadyToEVC', 'SUBMITTED', 'Submitted'].includes(existing?.status)) {
+      throw ApiError.validationError(`A filing for GSTR3B ${period} is already in progress. Please wait.`);
+    }
+    if (!isLiveFilingEnabled()) {
+      throw ApiError.providerError(
+        'Live nil-return filing is disabled outside production. EVC OTP was not requested.',
+        503
+      );
+    }
+
+    const FinaggService = require('./finagg.service');
+    const provider = FinaggService.getProvider();
+    if (!provider || typeof provider.getGstr3bRetSum !== 'function') {
+      throw ApiError.providerError(
+        'The active GST provider cannot confirm Nil GSTR-3B before EVC OTP. EVC OTP was not requested.',
+        502
+      );
+    }
+
+    let token = options.gstToken || options.token;
+    const username = typeof options.username === 'string' ? options.username.trim() : '';
+    if (!token && typeof provider.getActiveToken === 'function') {
+      token = provider.getActiveToken(normGstin, username);
+    }
+    if (!token || typeof token !== 'string' || !token.trim()) {
+      throw ApiError.sessionExpired(
+        'Active GST Portal session token is required to confirm Nil GSTR-3B before EVC OTP.'
+      );
+    }
+    if (!username) {
+      throw ApiError.validationError('GST portal username is required to confirm Nil GSTR-3B.');
+    }
+
+    const authCtx = {
+      gstin: normGstin,
+      username,
+      token: token.trim(),
+      gstToken: token.trim(),
+      period,
+      ret_period: period,
+      returnType: 'GSTR3B'
+    };
+    const confirmation = await fetchNilSummary(
+      provider,
+      'GSTR3B',
+      authCtx,
+      period,
+      'Nil GSTR-3B preflight RETSUM',
+      { final: false }
+    );
+
+    if (!confirmation.confirmed) {
+      throw ApiError.providerError(
+        'GSTN Nil GSTR-3B summary was not confirmed. EVC OTP was not requested.',
+        502
+      );
+    }
+
+    return { confirmed: true, method: confirmation.method || 'getGstr3bRetSum' };
   }
 
   /**

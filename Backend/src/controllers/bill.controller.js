@@ -2,72 +2,62 @@ const Bill = require('../models/Bill');
 const AuditLog = require('../models/AuditLog'); // ✅ Added for financial tracking
 const ApiError = require('../utils/apiError');
 const { resolveWorkspaceId, escapeRegex } = require('../utils/workspaceHelper');
+const {
+  calculateInvoiceTotals,
+  extractStateCode,
+  isValidGstSlab,
+  isValidIndianStateCode
+} = require('../utils/taxCalculator');
+const { isValidGstin } = require('../utils/gstin');
+
+function parseBillBoolean(value) {
+  if (typeof value === 'boolean') return value;
+  if (value === 1 || value === '1') return true;
+  if (value === 0 || value === '0') return false;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (['true', 'yes', 'y'].includes(normalized)) return true;
+    if (['false', 'no', 'n'].includes(normalized)) return false;
+  }
+  return null;
+}
 
 /**
- * Helper function to calculate line items and totals accurately.
- * Prevents code duplication between create and update operations.
+ * Keep manual bill entry and Excel import on the same GST calculation path.
  */
-function calculateBillTotals(lineItems, vendorGstin, buyerGstin) {
-  let subTotal = 0;
-  let totalCgst = 0;
-  let totalSgst = 0;
-  let totalIgst = 0;
-
-  // Safely extract 2-digit state codes
-  const vendorState = vendorGstin && String(vendorGstin).length >= 2 ? String(vendorGstin).slice(0, 2) : '';
-  const buyerState = buyerGstin && String(buyerGstin).length >= 2 ? String(buyerGstin).slice(0, 2) : '';
-
-  // Determine Intra vs Inter state
-  const isIntra = !vendorState || !buyerState || vendorState === buyerState;
-
-  const calculatedItems = lineItems.map((item) => {
+function calculateBillTotals(lineItems, vendorGstin, vendorStateCode, buyerGstin, placeOfSupply, isReverseCharge) {
+  const pos = extractStateCode(placeOfSupply) || extractStateCode(buyerGstin);
+  const supplierState = extractStateCode(vendorGstin) || extractStateCode(vendorStateCode);
+  if (!pos && lineItems.some((item) => Number(item.gstRate) > 0 && item.taxPreference !== 'EXEMPT' && item.taxPreference !== 'NIL' && item.taxPreference !== 'NON_GST')) {
+    throw ApiError.validationError('Place of Supply is required to calculate purchase GST correctly.');
+  }
+  if (!supplierState && lineItems.some((item) => Number(item.gstRate) > 0 && !item.igstAmount && !item.cgstAmount && !item.sgstAmount)) {
+    throw ApiError.validationError('Enter the vendor GSTIN or vendor state to determine whether CGST/SGST or IGST applies.');
+  }
+  for (const item of lineItems) {
+    const taxPreference = String(item.taxPreference || 'TAXABLE').toUpperCase();
+    const rate = taxPreference === 'TAXABLE' ? Number(item.gstRate || 0) : 0;
     const quantity = Math.max(0, Number(item.quantity) || 1);
-    const rate = Math.max(0, Number(item.rate) || 0);
-    const taxableAmount = Math.round(quantity * rate * 100) / 100;
-    const gstRate = Math.max(0, Number(item.gstRate) || 0);
-
-    let cgstAmount = 0;
-    let sgstAmount = 0;
-    let igstAmount = 0;
-
-    if (isIntra) {
-      cgstAmount = Math.round((taxableAmount * ((gstRate / 2) / 100)) * 100) / 100;
-      sgstAmount = Math.round((taxableAmount * ((gstRate / 2) / 100)) * 100) / 100;
-    } else {
-      igstAmount = Math.round((taxableAmount * (gstRate / 100)) * 100) / 100;
+    const unitRate = Math.max(0, Number(item.rate) || 0);
+    const discount = Math.max(0, Number(item.discount) || 0);
+    if (discount > quantity * unitRate) {
+      throw ApiError.validationError('Discount cannot exceed the line item value.');
     }
+    if (!isValidGstSlab(rate)) {
+      throw ApiError.validationError(`GST rate ${rate}% is not supported. Use a valid GST slab.`);
+    }
+  }
 
-    const totalTax = Math.round((cgstAmount + sgstAmount + igstAmount) * 100) / 100;
-    const totalAmount = Math.round((taxableAmount + totalTax) * 100) / 100;
-
-    subTotal += taxableAmount;
-    totalCgst += cgstAmount;
-    totalSgst += sgstAmount;
-    totalIgst += igstAmount;
-
-    return {
-      description: item.description ? String(item.description).trim() : 'Expense item',
-      hsnSac: item.hsnSac ? String(item.hsnSac).trim() : '',
-      quantity,
-      rate,
-      taxableAmount,
-      gstRate,
-      cgstAmount,
-      sgstAmount,
-      igstAmount,
-      totalTax,
-      totalAmount
-    };
-  });
-
-  subTotal = Math.round(subTotal * 100) / 100;
-  totalCgst = Math.round(totalCgst * 100) / 100;
-  totalSgst = Math.round(totalSgst * 100) / 100;
-  totalIgst = Math.round(totalIgst * 100) / 100;
-  const totalTax = Math.round((totalCgst + totalSgst + totalIgst) * 100) / 100;
-  const grandTotal = Math.round((subTotal + totalTax) * 100) / 100;
-
-  return { calculatedItems, subTotal, totalCgst, totalSgst, totalIgst, totalTax, grandTotal };
+  const totals = calculateInvoiceTotals(lineItems, supplierState, pos, { isReverseCharge });
+  return {
+    ...totals,
+    grandTotal: isReverseCharge ? totals.subTotal : totals.grandTotal,
+    calculatedItems: totals.calculatedItems.map((item) => ({
+      ...item,
+      totalAmount: isReverseCharge ? item.taxableAmount : item.totalAmount,
+      description: item.description || item.name || 'Expense item'
+    }))
+  };
 }
 
 exports.listBills = async (req, res, next) => {
@@ -154,32 +144,71 @@ exports.createBill = async (req, res, next) => {
 
     const {
       billNumber, vendorName, vendorGstin = '', billDate, dueDate,
-      category = 'Expense', lineItems = [], status = 'Pending', notes = ''
+      category = 'Expense', lineItems = [], status = 'Pending', notes = '',
+      placeOfSupply = '', vendorStateCode = '', isReverseCharge = false, itcEligible = true,
+      documentType = 'INVOICE'
     } = req.body;
 
     if (!billNumber || !billNumber.trim()) throw ApiError.validationError('Bill number is required.');
     if (!vendorName || !vendorName.trim()) throw ApiError.validationError('Vendor name is required.');
     if (!lineItems || lineItems.length === 0) throw ApiError.validationError('At least one bill item is required.');
+    const cleanVendorGstin = String(vendorGstin).trim().toUpperCase();
+    if (cleanVendorGstin && !isValidGstin(cleanVendorGstin)) {
+      throw ApiError.validationError('Vendor GSTIN is invalid. Correct it or leave it blank for an unregistered supplier.');
+    }
+    const cleanVendorStateCode = extractStateCode(vendorStateCode) || '';
+    if (vendorStateCode && !isValidIndianStateCode(cleanVendorStateCode)) {
+      throw ApiError.validationError('Vendor State must be a valid state code or state name.');
+    }
+    if (cleanVendorGstin && cleanVendorStateCode && cleanVendorGstin.slice(0, 2) !== cleanVendorStateCode) {
+      throw ApiError.validationError('Vendor State does not match the state code in Vendor GSTIN.');
+    }
+    const cleanPos = extractStateCode(placeOfSupply) || extractStateCode(req.gstin);
+    const explicitPos = extractStateCode(placeOfSupply);
+    if (placeOfSupply && (!explicitPos || (!isValidIndianStateCode(explicitPos) && !['96', '97'].includes(explicitPos)))) {
+      throw ApiError.validationError('Place of Supply must be a valid state code or state name.');
+    }
+    const cleanDocumentType = String(documentType || 'INVOICE').trim().toUpperCase();
+    if (!['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(cleanDocumentType)) {
+      throw ApiError.validationError('Document Type must be Invoice, Credit Note, or Debit Note.');
+    }
+    const cleanReverseCharge = parseBillBoolean(isReverseCharge);
+    const cleanItcEligible = parseBillBoolean(itcEligible);
+    if (cleanReverseCharge === null) throw ApiError.validationError('Reverse charge must be Yes/No or True/False.');
+    if (cleanItcEligible === null) throw ApiError.validationError('ITC Eligible must be Yes/No or True/False.');
+    const cleanCategory = category === 'Raw Material' ? 'Inventory' : category;
 
-    // Use helper function for calculation
-    const totals = calculateBillTotals(lineItems, vendorGstin, req.gstin);
+    const totals = calculateBillTotals(
+      lineItems,
+      cleanVendorGstin,
+      cleanVendorStateCode,
+      req.gstin,
+      cleanPos,
+      cleanReverseCharge
+    );
 
     const bill = await Bill.create({
       workspaceId,
       billNumber: billNumber.trim(),
+      documentType: cleanDocumentType,
       vendorName: vendorName.trim(),
-      vendorGstin: String(vendorGstin).trim().toUpperCase(),
+      vendorGstin: cleanVendorGstin,
+      vendorStateCode: cleanVendorStateCode,
+      placeOfSupply: cleanPos,
       billDate: billDate ? new Date(billDate) : new Date(),
       dueDate: dueDate ? new Date(dueDate) : null,
-      category,
+      category: cleanCategory,
       lineItems: totals.calculatedItems,
       subTotal: totals.subTotal,
       totalCgst: totals.totalCgst,
       totalSgst: totals.totalSgst,
       totalIgst: totals.totalIgst,
+      totalCess: totals.totalCess,
       totalTax: totals.totalTax,
       grandTotal: totals.grandTotal,
       status,
+      isReverseCharge: cleanReverseCharge,
+      itcEligible: cleanItcEligible,
       notes: notes.trim()
     });
 
@@ -207,29 +236,84 @@ exports.updateBill = async (req, res, next) => {
     const bill = await Bill.findOne({ _id: req.params.id, workspaceId });
     if (!bill) throw ApiError.notFound('Bill not found in this workspace.');
 
-    const { billNumber, vendorName, vendorGstin, billDate, dueDate, category, status, notes, lineItems } = req.body;
+    const {
+      billNumber, vendorName, vendorGstin, billDate, dueDate, category, status, notes, lineItems,
+      vendorStateCode, placeOfSupply, isReverseCharge, itcEligible, documentType
+    } = req.body;
 
     if (billNumber) bill.billNumber = billNumber.trim();
     if (vendorName) bill.vendorName = vendorName.trim();
-    if (vendorGstin !== undefined) bill.vendorGstin = String(vendorGstin).trim().toUpperCase();
+    if (vendorGstin !== undefined) {
+      const cleanVendorGstin = String(vendorGstin).trim().toUpperCase();
+      if (cleanVendorGstin && !isValidGstin(cleanVendorGstin)) {
+        throw ApiError.validationError('Vendor GSTIN is invalid. Correct it or leave it blank for an unregistered supplier.');
+      }
+      bill.vendorGstin = cleanVendorGstin;
+    }
+    if (vendorStateCode !== undefined) {
+      const cleanVendorStateCode = extractStateCode(vendorStateCode) || '';
+      if (vendorStateCode && !isValidIndianStateCode(cleanVendorStateCode)) {
+        throw ApiError.validationError('Vendor State must be a valid state code or state name.');
+      }
+      if (bill.vendorGstin && cleanVendorStateCode && bill.vendorGstin.slice(0, 2) !== cleanVendorStateCode) {
+        throw ApiError.validationError('Vendor State does not match the state code in Vendor GSTIN.');
+      }
+      bill.vendorStateCode = cleanVendorStateCode;
+    }
     if (billDate) bill.billDate = new Date(billDate);
     if (dueDate !== undefined) bill.dueDate = dueDate ? new Date(dueDate) : null;
-    if (category) bill.category = category;
+    if (category) bill.category = category === 'Raw Material' ? 'Inventory' : category;
     if (status) bill.status = status;
     if (notes !== undefined) bill.notes = notes;
+    if (placeOfSupply !== undefined) {
+      const cleanPos = extractStateCode(placeOfSupply);
+      if (placeOfSupply && (!cleanPos || (!isValidIndianStateCode(cleanPos) && !['96', '97'].includes(cleanPos)))) {
+        throw ApiError.validationError('Place of Supply must be a valid state code or state name.');
+      }
+      bill.placeOfSupply = cleanPos || extractStateCode(req.gstin);
+    }
+    if (isReverseCharge !== undefined) {
+      const cleanReverseCharge = parseBillBoolean(isReverseCharge);
+      if (cleanReverseCharge === null) throw ApiError.validationError('Reverse charge must be Yes/No or True/False.');
+      bill.isReverseCharge = cleanReverseCharge;
+    }
+    if (itcEligible !== undefined) {
+      const cleanItcEligible = parseBillBoolean(itcEligible);
+      if (cleanItcEligible === null) throw ApiError.validationError('ITC Eligible must be Yes/No or True/False.');
+      bill.itcEligible = cleanItcEligible;
+    }
+    if (documentType !== undefined) {
+      const cleanDocumentType = String(documentType).trim().toUpperCase();
+      if (!['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(cleanDocumentType)) {
+        throw ApiError.validationError('Document Type must be Invoice, Credit Note, or Debit Note.');
+      }
+      bill.documentType = cleanDocumentType;
+    }
 
-    // ✅ FIX 1: Recalculate totals if lineItems or vendorGstin (state) changes
-    if (lineItems || vendorGstin !== undefined) {
+    if (bill.vendorGstin && bill.vendorStateCode && bill.vendorGstin.slice(0, 2) !== bill.vendorStateCode) {
+      throw ApiError.validationError('Vendor State does not match the state code in Vendor GSTIN.');
+    }
+
+    if (lineItems || vendorGstin !== undefined || vendorStateCode !== undefined || placeOfSupply !== undefined || isReverseCharge !== undefined) {
       const itemsToCalc = lineItems || bill.lineItems;
       const vendorToCalc = vendorGstin !== undefined ? vendorGstin : bill.vendorGstin;
+      const posToCalc = placeOfSupply !== undefined ? bill.placeOfSupply : (bill.placeOfSupply || req.gstin);
 
-      const totals = calculateBillTotals(itemsToCalc, vendorToCalc, req.gstin);
+      const totals = calculateBillTotals(
+        itemsToCalc,
+        vendorToCalc,
+        bill.vendorStateCode,
+        req.gstin,
+        posToCalc,
+        bill.isReverseCharge
+      );
 
       bill.lineItems = totals.calculatedItems;
       bill.subTotal = totals.subTotal;
       bill.totalCgst = totals.totalCgst;
       bill.totalSgst = totals.totalSgst;
       bill.totalIgst = totals.totalIgst;
+      bill.totalCess = totals.totalCess;
       bill.totalTax = totals.totalTax;
       bill.grandTotal = totals.grandTotal;
     }
