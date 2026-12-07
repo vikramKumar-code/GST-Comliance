@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useFocusTrap from '../hooks/useFocusTrap';
+import useDebouncedValue from '../hooks/useDebounce';
 import { getItcReconciliation, getRefundEstimate } from '../api/reconciliation.api';
 import Loader from './Loader';
 import ErrorMessage from './ErrorMessage';
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import Button from './ui/Button';
 import Badge from './ui/Badge';
+import SegmentedControl from './ui/SegmentedControl';
 
 // Pagination constants
 const ITEMS_PER_PAGE = 50;
@@ -37,17 +39,28 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 200);
   const [currentPage, setCurrentPage] = useState(1);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [showComparisonModal, setShowComparisonModal] = useState(false);
   const [comparisonItem, setComparisonItem] = useState(null);
   const [availablePeriods, setAvailablePeriods] = useState([]);
+  const mountedRef = useRef(true);
+  const fetchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const modalRef = useFocusTrap(isOpen && !loading, () => handleClose());
 
   const fetchData = useCallback(async (p) => {
     if (!p) return;
+    const reqId = ++fetchReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -55,6 +68,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
         getItcReconciliation(p),
         getRefundEstimate(p),
       ]);
+      if (!mountedRef.current || reqId !== fetchReqIdRef.current) return;
       setReconciliation(recRes);
       setRefundEstimate(refRes);
 
@@ -63,9 +77,13 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
         setAvailablePeriods(recRes.availablePeriods);
       }
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -114,8 +132,8 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
   const filteredItems = useMemo(() => {
     let items = filterBucket === 'ALL' ? allItems : allItems.filter((item) => item.bucket === filterBucket);
 
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
+    if (debouncedSearchQuery.trim()) {
+      const query = debouncedSearchQuery.toLowerCase();
       items = items.filter(item =>
         (item.vendorName || '').toLowerCase().includes(query) ||
         (item.vendorGstin || '').toLowerCase().includes(query) ||
@@ -125,7 +143,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
     }
 
     return items;
-  }, [allItems, filterBucket, searchQuery]);
+  }, [allItems, filterBucket, debouncedSearchQuery]);
 
   // Sort items
   const sortedItems = useMemo(() => {
@@ -149,13 +167,19 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
     });
   }, [filteredItems, sortConfig]);
 
+  const totalPages = Math.max(1, Math.ceil(sortedItems.length / ITEMS_PER_PAGE));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
   // Paginate items
   const paginatedItems = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+    const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
     return sortedItems.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-  }, [sortedItems, currentPage]);
+  }, [sortedItems, safeCurrentPage]);
 
-  const totalPages = Math.ceil(sortedItems.length / ITEMS_PER_PAGE);
+  const handleFilterBucketChange = (nextBucket) => {
+    setFilterBucket(nextBucket);
+    setCurrentPage(1);
+  };
 
   const handleSort = (key) => {
     setSortConfig(prev => ({
@@ -201,10 +225,10 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
     ]);
 
     const csvContent = [headers, ...rows]
-      .map(row => row.map(cell => `"${cell}"`).join(','))
+      .map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
       .join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -212,7 +236,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleViewComparison = (item) => {
@@ -232,7 +256,8 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
     >
       <div
         ref={modalRef}
-        className="relative w-full max-w-6xl max-h-[92vh] bg-surface rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-surface-border animate-in zoom-in-95 duration-150"
+        data-print-root="true"
+        className="relative w-full max-w-6xl max-h-[92vh] bg-surface rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-surface-border animate-in duration-150"
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-surface-border flex items-center justify-between bg-slate-50 shrink-0">
@@ -304,30 +329,36 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-6 border-b border-surface-border bg-white flex gap-6 shrink-0">
+        <div
+          role="tablist"
+          aria-label="ITC reconciliation views"
+          className="px-6 border-b border-surface-border bg-white flex gap-6 shrink-0 overflow-x-auto"
+        >
           <button
             type="button"
-            className={`py-3 text-xs font-bold border-b-2 flex items-center gap-2 transition cursor-pointer ${activeTab === 'RECONCILIATION'
-                ? 'border-brand-600 text-brand-700'
+            role="tab"
+            aria-selected={activeTab === 'RECONCILIATION'}
+            className={`py-3 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${activeTab === 'RECONCILIATION'
+                ? 'border-brand-700 text-brand-800'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             onClick={() => setActiveTab('RECONCILIATION')}
-            aria-label="ITC 2B Reconciliation tab"
           >
             <Scale className="w-4 h-4" />
             <span>ITC 2B Reconciliation</span>
           </button>
           <button
             type="button"
-            className={`py-3 text-xs font-bold border-b-2 flex items-center gap-2 transition cursor-pointer ${activeTab === 'REFUND_ESTIMATE'
-                ? 'border-brand-600 text-brand-700'
+            role="tab"
+            aria-selected={activeTab === 'REFUND_ESTIMATE'}
+            className={`py-3 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${activeTab === 'REFUND_ESTIMATE'
+                ? 'border-brand-700 text-brand-800'
                 : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             onClick={() => setActiveTab('REFUND_ESTIMATE')}
-            aria-label="GST Refund & Liability Estimator tab"
           >
             <Coins className="w-4 h-4" />
-            <span>GST Refund & Liability Estimator</span>
+            <span>GST Refund &amp; Liability Estimator</span>
           </button>
         </div>
 
@@ -352,7 +383,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                   icon={<CheckCircle2 className="w-4 h-4 text-success-600" />}
                   color="success"
                   active={filterBucket === 'MATCHED'}
-                  onClick={() => setFilterBucket(filterBucket === 'MATCHED' ? 'ALL' : 'MATCHED')}
+                  onClick={() => handleFilterBucketChange(filterBucket === 'MATCHED' ? 'ALL' : 'MATCHED')}
                   label="Claimable ITC"
                 />
 
@@ -363,7 +394,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                   icon={<AlertTriangle className="w-4 h-4 text-danger-600" />}
                   color="danger"
                   active={filterBucket === 'MISSING_IN_2B'}
-                  onClick={() => setFilterBucket(filterBucket === 'MISSING_IN_2B' ? 'ALL' : 'MISSING_IN_2B')}
+                  onClick={() => handleFilterBucketChange(filterBucket === 'MISSING_IN_2B' ? 'ALL' : 'MISSING_IN_2B')}
                   label="At-Risk ITC"
                 />
 
@@ -373,7 +404,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                   icon={<RefreshCw className="w-4 h-4 text-amber-600" />}
                   color="amber"
                   active={filterBucket === 'MISMATCHED_VALUE'}
-                  onClick={() => setFilterBucket(filterBucket === 'MISMATCHED_VALUE' ? 'ALL' : 'MISMATCHED_VALUE')}
+                  onClick={() => handleFilterBucketChange(filterBucket === 'MISMATCHED_VALUE' ? 'ALL' : 'MISMATCHED_VALUE')}
                   label="Amount differs"
                 />
 
@@ -383,7 +414,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                   icon={<FileQuestion className="w-4 h-4 text-blue-600" />}
                   color="blue"
                   active={filterBucket === 'EXTRA_IN_2B'}
-                  onClick={() => setFilterBucket(filterBucket === 'EXTRA_IN_2B' ? 'ALL' : 'EXTRA_IN_2B')}
+                  onClick={() => handleFilterBucketChange(filterBucket === 'EXTRA_IN_2B' ? 'ALL' : 'EXTRA_IN_2B')}
                   label="Unrecorded in books"
                 />
               </div>
@@ -429,25 +460,22 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                 </div>
               </div>
 
-              {/* Filter Pills */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter options">
-                  <span className="text-xs text-slate-400 font-medium mr-1">Filter:</span>
-                  {['ALL', 'MATCHED', 'MISSING_IN_2B', 'MISMATCHED_VALUE', 'EXTRA_IN_2B'].map(bucket => (
-                    <FilterPill
-                      key={bucket}
-                      bucket={bucket}
-                      count={bucket === 'ALL' ? allItems.length :
-                        bucket === 'MATCHED' ? summary.matchedCount || 0 :
-                          bucket === 'MISSING_IN_2B' ? summary.missingIn2bCount || 0 :
-                            bucket === 'MISMATCHED_VALUE' ? summary.mismatchedCount || 0 :
-                              summary.extraIn2bCount || 0}
-                      active={filterBucket === bucket}
-                      onClick={() => setFilterBucket(bucket)}
-                    />
-                  ))}
-                </div>
-                <span className="text-xs text-slate-400">
+              {/* Filter Radio Segmented Control */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+                <SegmentedControl
+                  ariaLabel="Filter ITC reconciliation records by status"
+                  size="xs"
+                  value={filterBucket}
+                  onChange={handleFilterBucketChange}
+                  options={[
+                    { value: 'ALL', label: 'All', badge: allItems.length },
+                    { value: 'MATCHED', label: 'Matched', badge: summary.matchedCount || 0 },
+                    { value: 'MISSING_IN_2B', label: 'Missing in 2B', badge: summary.missingIn2bCount || 0 },
+                    { value: 'MISMATCHED_VALUE', label: 'Discrepancies', badge: summary.mismatchedCount || 0 },
+                    { value: 'EXTRA_IN_2B', label: 'Extra in 2B', badge: summary.extraIn2bCount || 0 },
+                  ]}
+                />
+                <span className="text-xs text-slate-500">
                   Showing <strong>{paginatedItems.length}</strong> of <strong>{filteredItems.length}</strong> records
                 </span>
               </div>
@@ -575,14 +603,14 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
               {totalPages > 1 && (
                 <div className="flex items-center justify-between pt-2">
                   <span className="text-xs text-slate-500">
-                    Page {currentPage} of {totalPages}
+                    Page {safeCurrentPage} of {totalPages}
                   </span>
                   <div className="flex gap-2">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                      disabled={currentPage === 1}
+                      disabled={safeCurrentPage === 1}
                     >
                       Previous
                     </Button>
@@ -590,7 +618,7 @@ export default function ItcReconciliationModal({ isOpen, onClose, initialPeriod 
                       variant="outline"
                       size="sm"
                       onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
+                      disabled={safeCurrentPage === totalPages}
                     >
                       Next
                     </Button>
@@ -658,8 +686,14 @@ function KpiCard({ title, count, amount, icon, color, active, onClick, label }) 
 
   return (
     <div
-      className={`p-4 rounded-xl border transition cursor-pointer ${colorClasses[color]}`}
+      className={`p-4 rounded-xl border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600/30 ${colorClasses[color]}`}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick?.();
+        }
+      }}
       role="button"
       tabIndex={0}
       aria-pressed={active}
@@ -678,36 +712,6 @@ function KpiCard({ title, count, amount, icon, color, active, onClick, label }) 
         </div>
       )}
     </div>
-  );
-}
-
-function FilterPill({ bucket, count, active, onClick }) {
-  const labels = {
-    ALL: 'All',
-    MATCHED: 'Matched',
-    MISSING_IN_2B: 'Missing in 2B',
-    MISMATCHED_VALUE: 'Discrepancies',
-    EXTRA_IN_2B: 'Extra in 2B',
-  };
-
-  const colors = {
-    ALL: active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-    MATCHED: active ? 'bg-success-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-    MISSING_IN_2B: active ? 'bg-danger-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-    MISMATCHED_VALUE: active ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-    EXTRA_IN_2B: active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-  };
-
-  return (
-    <button
-      type="button"
-      className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition cursor-pointer ${colors[bucket]}`}
-      onClick={onClick}
-      aria-pressed={active}
-      aria-label={`Filter by ${labels[bucket]}`}
-    >
-      {labels[bucket]} ({count})
-    </button>
   );
 }
 
@@ -838,7 +842,7 @@ function ComparisonModal({ item, onClose }) {
           </button>
         </div>
         <div className="p-6 overflow-y-auto max-h-[calc(80vh-8rem)]">
-          <div className="grid grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <h4 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
                 <FileText className="w-4 h-4" />

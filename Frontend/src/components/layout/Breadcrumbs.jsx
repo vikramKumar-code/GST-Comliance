@@ -14,7 +14,7 @@ const PATH_TITLES = {
   bills: 'Bills',
   expenses: 'Expenses',
   returns: 'GST Returns',
-  summary: 'Annual Summary',
+  summary: 'Return Summary',
   'filing-history': 'Filing History',
   notices: 'Notices & Communications',
   gstr1: 'GSTR-1 Hub',
@@ -44,7 +44,7 @@ export default function Breadcrumbs({ className = '' }) {
         <li>
           <Link
             to="/dashboard"
-            className="text-slate-400 hover:text-indigo-600 transition flex items-center gap-1 text-decoration-none"
+            className="text-slate-500 hover:text-brand-800 transition flex items-center gap-1 no-underline"
           >
             <Home className="w-3.5 h-3.5" />
             <span>Home</span>
@@ -58,15 +58,15 @@ export default function Breadcrumbs({ className = '' }) {
 
           return (
             <li key={routeTo} className="flex items-center gap-1.5">
-              <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               {isLast ? (
-                <span className="font-semibold text-slate-800" aria-current="page">
+                <span className="font-semibold text-slate-900" aria-current="page">
                   {label}
                 </span>
               ) : (
                 <Link
                   to={routeTo}
-                  className="text-slate-500 hover:text-indigo-600 transition text-decoration-none"
+                  className="text-slate-600 hover:text-brand-800 transition no-underline"
                 >
                   {label}
                 </Link>

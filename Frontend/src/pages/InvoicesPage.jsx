@@ -1,9 +1,8 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   FileText,
   Plus,
-  Search,
   Printer,
   Truck,
   Copy,
@@ -33,6 +32,8 @@ import {
 import { listCustomers } from '../api/customers.api';
 import { listItems } from '../api/items.api';
 import { useAuth } from '../context/AuthContext';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import Loader from '../components/common/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import ConfirmDialog from '../components/common/ConfirmDialog';
@@ -49,6 +50,9 @@ import {
   Select,
   Modal,
   Badge,
+  SearchInput,
+  TablePagination,
+  useToast,
 } from '../components/ui';
 import {
   formatCurrency,
@@ -73,6 +77,7 @@ const DEFAULT_LINE_ITEM = {
 
 export default function InvoicesPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const [invoices, setInvoices] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -80,8 +85,36 @@ export default function InvoicesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 300);
   const [statusFilter, setStatusFilter] = useState('');
   const [totalCount, setTotalCount] = useState(0);
+  const mountedRef = useRef(true);
+  const invoicesReqIdRef = useRef(0);
+  const copyIrnTimerRef = useRef(null);
+  const handledQueryInvoiceIdRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyIrnTimerRef.current) {
+        clearTimeout(copyIrnTimerRef.current);
+      }
+    };
+  }, []);
+
+  const {
+    currentPage,
+    totalPages,
+    totalItems: paginatedTotalItems,
+    pageSize,
+    paginatedItems: paginatedInvoices,
+    nextPage,
+    prevPage,
+    hasNextPage,
+    hasPrevPage,
+    resetPage,
+  } = usePagination(invoices, 25);
 
   // View / Modal state
   const [isCreating, setIsCreating] = useState(false);
@@ -135,7 +168,7 @@ export default function InvoicesPage() {
 
   const handleVerifyInvoiceCustomerGstin = async () => {
     if (!customerGstin || customerGstin.trim().length < 15) {
-      alert('Enter a valid 15-character GSTIN to verify.'); // ✅ FIX: Replaced setToast with alert
+      toast.warning('Please enter a valid 15-character GSTIN to verify.');
       return;
     }
     setVerifyingCustomerGstin(true);
@@ -149,12 +182,12 @@ export default function InvoicesPage() {
         if (clean.length >= 2) {
           setPlaceOfSupply(clean.slice(0, 2));
         }
-        alert(`Verified: ${legal} (${tp?.status || 'Active'})`); // ✅ FIX: Replaced setToast with alert
+        toast.success(`${legal} (${tp?.status || 'Active'})`, 'GSTIN Verified');
       } else {
-        alert('GSTIN verified, but legal name could not be resolved.'); // ✅ FIX: Replaced setToast with alert
+        toast.info('GSTIN verified, but legal name could not be resolved automatically.');
       }
     } catch (err) {
-      alert(err?.message || 'Taxpayer lookup failed.'); // ✅ FIX: Replaced setToast with alert
+      toast.error(err?.message || 'Unable to verify GSTIN right now. Check the number and retry.', 'Verification Failed');
     } finally {
       setVerifyingCustomerGstin(false);
     }
@@ -165,16 +198,22 @@ export default function InvoicesPage() {
     (user?.gstin && user.gstin.length >= 2 ? user.gstin.slice(0, 2) : '06');
 
   const fetchInvoices = useCallback(async (q = '', st = '') => {
+    const reqId = ++invoicesReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await listInvoices({ q, status: st, limit: 1000 });
+      if (!mountedRef.current || reqId !== invoicesReqIdRef.current) return;
       setInvoices(res.data || []);
       setTotalCount(res.pagination?.total ?? (res.data || []).length);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === invoicesReqIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === invoicesReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -184,6 +223,7 @@ export default function InvoicesPage() {
         listCustomers({ limit: 100 }),
         listItems(),
       ]);
+      if (!mountedRef.current) return;
       setCustomers(custRes.data || []);
       setAvailableItems(itemRes.data || []);
     } catch {
@@ -260,18 +300,29 @@ export default function InvoicesPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [sellerState]);
 
+  // Load customer/item references once per workspace (not per search keystroke)
+  useEffect(() => {
+    let isMounted = true;
+    Promise.resolve().then(() => {
+      if (isMounted) loadReferenceData();
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [loadReferenceData, user?.workspaceId]);
+
   useEffect(() => {
     let isMounted = true;
     Promise.resolve().then(() => {
       if (isMounted) {
-        fetchInvoices(searchQuery, statusFilter);
-        loadReferenceData();
+        resetPage();
+        fetchInvoices(debouncedSearchQuery, statusFilter);
       }
     });
     return () => {
       isMounted = false;
     };
-  }, [fetchInvoices, loadReferenceData, searchQuery, statusFilter, user?.workspaceId]);
+  }, [fetchInvoices, resetPage, debouncedSearchQuery, statusFilter, user?.workspaceId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -279,11 +330,22 @@ export default function InvoicesPage() {
       Promise.resolve().then(() => {
         if (isMounted) handleOpenCreate();
       });
+    } else {
+      const targetId = searchParams.get('id');
+      if (targetId && handledQueryInvoiceIdRef.current !== targetId && invoices.length > 0) {
+        const match = invoices.find((inv) => String(inv._id) === String(targetId));
+        if (match) {
+          handledQueryInvoiceIdRef.current = targetId;
+          Promise.resolve().then(() => {
+            if (isMounted) setViewingInvoice(match);
+          });
+        }
+      }
     }
     return () => {
       isMounted = false;
     };
-  }, [searchParams, handleOpenCreate]);
+  }, [searchParams, handleOpenCreate, invoices]);
 
   const handleCustomerSelect = (id) => {
     setCustomerId(id);
@@ -418,7 +480,7 @@ export default function InvoicesPage() {
   const handleSaveInvoice = async (e) => {
     e.preventDefault();
     if (!customerName.trim()) {
-      alert('Please enter or select a customer.');
+      toast.warning('Please enter or select a customer name before saving.');
       return;
     }
 
@@ -426,7 +488,10 @@ export default function InvoicesPage() {
     if (cleanGstin) {
       const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
       if (!GSTIN_REGEX.test(cleanGstin)) {
-        alert('Customer GSTIN is invalid. According to GST rules, GSTIN must be exactly 15 alphanumeric characters (e.g. 29ABCDE1234F1Z5) or left blank for B2C consumer sales.');
+        toast.warning(
+          'Customer GSTIN must be 15 valid alphanumeric characters (e.g. 29ABCDE1234F1Z5), or leave blank for B2C sales.',
+          'Invalid Customer GSTIN'
+        );
         return;
       }
     }
@@ -436,12 +501,18 @@ export default function InvoicesPage() {
     const cleanStin = ecomSupplierGstin.trim().toUpperCase();
 
     if ((cleanEcomTable === 'SUPECOM_52' || cleanEcomTable === 'SUPECOM_95') && !/^[A-Za-z0-9._\s]{15}$/.test(cleanEtin)) {
-      alert('Please enter a valid 15-character E-Commerce Operator GSTIN / TCS ID (ETIN) for Table 14 reporting.');
+      toast.warning(
+        'Please enter a valid 15-character E-Commerce Operator GSTIN / TCS ID (ETIN) for Table 14 reporting.',
+        'Invalid Operator ID'
+      );
       return;
     }
 
     if (cleanEcomTable === 'ECOM_95' && cleanStin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanStin)) {
-      alert('Actual Supplier GSTIN (if entered) must be a valid 15-character GSTIN, or leave blank for unregistered suppliers.');
+      toast.warning(
+        'Actual Supplier GSTIN must be a valid 15-character GSTIN, or leave blank for unregistered suppliers.',
+        'Invalid Supplier GSTIN'
+      );
       return;
     }
 
@@ -602,10 +673,13 @@ export default function InvoicesPage() {
 
   const handleCopyIrn = (irnText) => {
     if (!irnText) return;
-    navigator.clipboard.writeText(irnText).then(() => {
+    navigator.clipboard?.writeText(irnText).then(() => {
       setCopiedIrn(true);
-      setTimeout(() => setCopiedIrn(false), 2500);
-    });
+      if (copyIrnTimerRef.current) clearTimeout(copyIrnTimerRef.current);
+      copyIrnTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedIrn(false);
+      }, 2500);
+    }).catch(() => {});
   };
 
   // Tally invoice computed properties
@@ -773,6 +847,8 @@ export default function InvoicesPage() {
               </Button>
             }
           />
+
+          <ErrorMessage error={error} onRetry={() => setError(null)} />
 
           <form onSubmit={handleSaveInvoice} className="space-y-6">
             {/* Top Cards: Customer & Invoice Details */}
@@ -1309,23 +1385,21 @@ export default function InvoicesPage() {
           <Card className="p-3.5 bg-slate-50/60">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 flex-1 max-w-lg">
-                <div className="relative flex-1">
-                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                    <Search className="w-3.5 h-3.5" />
-                  </span>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by invoice #, customer name, GSTIN..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-hidden focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/10 transition"
-                  />
-                </div>
+                <SearchInput
+                  size="sm"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onClear={() => setSearchQuery('')}
+                  placeholder="Search by invoice #, customer name, GSTIN..."
+                  ariaLabel="Search invoices"
+                  className="flex-1"
+                />
 
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-hidden focus:border-indigo-600"
+                  aria-label="Filter invoices by status"
+                  className="h-9 px-3 text-xs rounded-lg border border-surface-border bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
                 >
                   <option value="">All Statuses</option>
                   <option value="Draft">Draft</option>
@@ -1348,7 +1422,8 @@ export default function InvoicesPage() {
                 <Loader message="Loading invoices records..." />
               </div>
             ) : invoices.length > 0 ? (
-              <div className="overflow-x-auto">
+              <>
+                <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
                     <tr>
@@ -1364,7 +1439,7 @@ export default function InvoicesPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {invoices.map((inv) => (
+                    {paginatedInvoices.map((inv) => (
                       <tr key={inv._id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4 font-mono font-semibold text-indigo-600">
                           <button
@@ -1458,6 +1533,18 @@ export default function InvoicesPage() {
                   </tbody>
                 </table>
               </div>
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={paginatedTotalItems}
+                pageSize={pageSize}
+                onPrev={prevPage}
+                onNext={nextPage}
+                hasPrevPage={hasPrevPage}
+                hasNextPage={hasNextPage}
+                itemLabel="invoices"
+              />
+              </>
             ) : (
               <div className="py-16 text-center text-slate-400">
                 <FileText className="w-10 h-10 mx-auto mb-2 text-slate-300" />
@@ -1491,8 +1578,8 @@ export default function InvoicesPage() {
           subtitle={`Customer: ${viewingInvoice.customerName} • Grand Total: ${formatCurrency(viewingInvoice.grandTotal)}`}
           size="xl"
           footer={
-            <div className="flex items-center justify-between w-full">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex flex-wrap items-center gap-2">
                 {viewingInvoice.einvoiceStatus === 'Generated' ? (
                   <>
                     <Button
@@ -1772,13 +1859,13 @@ export default function InvoicesPage() {
             <Button variant="outline" size="sm" onClick={() => setShowEwbModal(false)}>
               Cancel
             </Button>
-            <Button variant="primary" size="sm" onClick={handleGenerateEwbSubmit} isLoading={ewbLoading}>
+            <Button type="submit" form="ewb-form" variant="primary" size="sm" isLoading={ewbLoading}>
               Generate E-Way Bill
             </Button>
           </>
         }
       >
-        <form onSubmit={handleGenerateEwbSubmit} className="space-y-4">
+        <form id="ewb-form" onSubmit={handleGenerateEwbSubmit} className="space-y-4">
           <Input
             label="Vehicle Registration Number *"
             value={ewbForm.vehicleNo}
@@ -1823,13 +1910,13 @@ export default function InvoicesPage() {
             <Button variant="outline" size="sm" onClick={() => setShowCancelModal(false)}>
               Keep IRN Active
             </Button>
-            <Button variant="danger" size="sm" onClick={handleCancelEInvoiceSubmit} isLoading={cancelLoading}>
+            <Button type="submit" form="cancel-irn-form" variant="danger" size="sm" isLoading={cancelLoading}>
               Confirm Cancellation
             </Button>
           </>
         }
       >
-        <form onSubmit={handleCancelEInvoiceSubmit} className="space-y-4">
+        <form id="cancel-irn-form" onSubmit={handleCancelEInvoiceSubmit} className="space-y-4">
           <Select
             label="Statutory Cancellation Reason *"
             value={cancelForm.reasonCode}

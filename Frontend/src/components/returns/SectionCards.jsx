@@ -1,18 +1,13 @@
+import { memo } from 'react';
 import { ArrowRight } from 'lucide-react';
 import Loader from '../Loader';
 import { formatCurrency, formatPeriod } from '../../utils/format';
 import { SECTION_COLOR_CONFIG } from '../../utils/returnHelpers';
 
 /**
- * Grid of 7 GSTR-1 section cards
- * @param {Object} props
- * @param {Array} props.cards Array of section card objects
- * @param {Function} props.onCardClick Callback when a section card is clicked
- * @param {boolean} [props.loading]
- * @param {string} [props.period]
- * @param {Function} [props.onSelectSection]
+ * Grid of GSTR-1 section cards (memoized to prevent redundant re-renders)
  */
-export function SectionCards({
+export const SectionCards = memo(function SectionCards({
   cards = [],
   onCardClick,
   loading = false,
@@ -114,6 +109,6 @@ export function SectionCards({
       })}
     </div>
   );
-}
+});
 
 export default SectionCards;

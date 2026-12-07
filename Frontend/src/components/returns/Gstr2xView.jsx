@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useRef } from 'react';
 import {
   Coins,
   RefreshCw,
@@ -6,7 +6,6 @@ import {
   XCircle,
   Save,
   ShieldCheck,
-  AlertCircle,
   KeyRound,
   Info
 } from 'lucide-react';
@@ -14,7 +13,9 @@ import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import Modal from '../ui/Modal';
 import Input from '../ui/Input';
+import Tabs from '../ui/Tabs';
 import MetricCard from '../ui/MetricCard';
+import ErrorMessage from '../ErrorMessage';
 import {
   Table,
   TableHeader,
@@ -96,6 +97,9 @@ export default function Gstr2xView({
   const [evcBusy, setEvcBusy] = useState(false);
   const [evcError, setEvcError] = useState('');
   const [evcSuccess, setEvcSuccess] = useState(null);
+  const [evcDeclared, setEvcDeclared] = useState(false);
+  const saveLockRef = useRef(false);
+  const evcLockRef = useRef(false);
 
   const handleFetch = useCallback(
     async ({ forceSync = false } = {}) => {
@@ -215,6 +219,7 @@ export default function Gstr2xView({
   };
 
   const handleSaveDecisions = async () => {
+    if (saveLockRef.current) return;
     const buckets = buildActionBuckets();
     const totalToSave =
       buckets.tds.length + buckets.tdsa.length + buckets.tcs.length + buckets.tcsa.length;
@@ -223,6 +228,7 @@ export default function Gstr2xView({
       return;
     }
 
+    saveLockRef.current = true;
     setSaving(true);
     setError(null);
     setStatusBanner(null);
@@ -246,16 +252,19 @@ export default function Gstr2xView({
     } catch (err) {
       setError(err);
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
   };
 
   const handleRequestEvcOtp = async () => {
+    if (evcLockRef.current) return;
     const cleanPan = pan.trim().toUpperCase();
     if (!isValidPan(cleanPan)) {
-      setEvcError('Enter a valid 10-character PAN of the Authorised Signatory (e.g. ABCDE1234F).');
+      setEvcError('Please enter a valid 10-character PAN of the Authorised Signatory (e.g. ABCDE1234F).');
       return;
     }
+    evcLockRef.current = true;
     setEvcBusy(true);
     setEvcError('');
     try {
@@ -268,24 +277,31 @@ export default function Gstr2xView({
       });
       setOtpSent(true);
     } catch (err) {
-      setEvcError(err?.message || 'Failed to dispatch EVC OTP.');
+      setEvcError(err?.message || 'Unable to send EVC OTP right now. Please verify PAN and try again.');
     } finally {
+      evcLockRef.current = false;
       setEvcBusy(false);
     }
   };
 
   const handleFileGstr2x = async () => {
+    if (evcLockRef.current) return;
     const cleanPan = pan.trim().toUpperCase();
     const cleanOtp = evcOtp.trim();
     if (!isValidPan(cleanPan)) {
-      setEvcError('Enter a valid 10-character PAN.');
+      setEvcError('Please enter a valid 10-character PAN.');
+      return;
+    }
+    if (!evcDeclared) {
+      setEvcError('Please confirm the verification declaration before filing GSTR-2X.');
       return;
     }
     if (!isValidEvcOtp(cleanOtp)) {
-      setEvcError('Enter the 4 to 8 character EVC OTP.');
+      setEvcError('Please enter the 4 to 8 character EVC OTP sent to your registered mobile/email.');
       return;
     }
 
+    evcLockRef.current = true;
     setEvcBusy(true);
     setEvcError('');
     try {
@@ -307,8 +323,9 @@ export default function Gstr2xView({
       setDecisions({});
       onFilingSuccess?.(res);
     } catch (err) {
-      setEvcError(err?.message || 'GSTR-2X filing failed.');
+      setEvcError(err?.message || 'GSTR-2X filing could not be completed. Verify your OTP and try again.');
     } finally {
+      evcLockRef.current = false;
       setEvcBusy(false);
     }
   };
@@ -361,15 +378,7 @@ export default function Gstr2xView({
         </div>
       </div>
 
-      {error && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-          <div>
-            <div className="font-semibold">GSTR-2X Action Error</div>
-            <div className="mt-0.5">{error.message || 'Unable to process GSTR-2X request.'}</div>
-          </div>
-        </div>
-      )}
+      <ErrorMessage error={error} onRetry={() => handleFetch({ forceSync: Boolean(gstr2xData) })} />
 
       {statusBanner && (
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2.5">
@@ -437,22 +446,13 @@ export default function Gstr2xView({
           {/* Action Toolbar + Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 flex-wrap">
-                {SECTION_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setSectionTab(tab.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                      sectionTab === tab.id
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <Tabs
+                variant="pills"
+                ariaLabel="Filter GSTR-2X credit sections"
+                tabs={SECTION_TABS}
+                activeTab={sectionTab}
+                onChange={setSectionTab}
+              />
 
               <div className="flex items-center gap-2 flex-wrap">
                 {!isFiled && stats.pendingCount > 0 && (
@@ -487,6 +487,7 @@ export default function Gstr2xView({
                       setEvcSuccess(null);
                       setOtpSent(false);
                       setEvcOtp('');
+                      setEvcDeclared(false);
                       setEvcOpen(true);
                     }}
                   >
@@ -691,19 +692,34 @@ export default function Gstr2xView({
               onChange={(e) => setPan(e.target.value.toUpperCase())}
               placeholder="ABCDE1234F"
               maxLength={10}
-              disabled={otpSent && evcBusy}
+              required
+              disabled={otpSent || evcBusy}
               className="font-mono"
             />
 
             {otpSent && (
-              <Input
-                label="EVC OTP"
-                value={evcOtp}
-                onChange={(e) => setEvcOtp(e.target.value.trim())}
-                placeholder="Enter OTP received on mobile/email"
-                maxLength={8}
-                className="font-mono"
-              />
+              <>
+                <Input
+                  label="EVC OTP"
+                  value={evcOtp}
+                  onChange={(e) => setEvcOtp(e.target.value.trim())}
+                  placeholder="Enter OTP received on mobile/email"
+                  maxLength={8}
+                  required
+                  className="font-mono"
+                />
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={evcDeclared}
+                    onChange={(e) => setEvcDeclared(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-brand-700 focus:ring-brand-600 cursor-pointer"
+                  />
+                  <span>
+                    I solemnly declare that the TDS/TCS credit accept/reject decisions above are true and accurate as per GST law.
+                  </span>
+                </label>
+              </>
             )}
           </div>
         )}

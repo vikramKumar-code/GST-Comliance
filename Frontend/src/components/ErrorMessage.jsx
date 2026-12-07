@@ -1,275 +1,314 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertCircle,
+  RefreshCw,
+  KeyRound,
+  LogIn,
+  Lightbulb,
+  X,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Check,
+} from 'lucide-react';
 
 /**
- * Simple, Clean & Visually Attractive Error Banner Component
- * Formatted with balanced margin, padding, modern typography, and compact actions.
+ * User-friendly, actionable Error & Notice Banner.
+ * Replaces technical HTTP/Axios/JSON jargon with clear titles, explanations, and next steps.
  */
-export default function ErrorMessage({ error, onRetry }) {
-  const [dismissed, setDismissed] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
+export default function ErrorMessage({ error, onRetry, onReconnect, className = '' }) {
+  const [dismissedFor, setDismissedFor] = useState(null);
+  const [detailsOpenFor, setDetailsOpenFor] = useState(null);
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
 
-  // Reset dismissed state whenever error object changes
-  const [prevError, setPrevError] = useState(error);
-  if (error !== prevError) {
-    setPrevError(error);
-    setDismissed(false);
-    setShowDetails(false);
-    setCopied(false);
-  }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
-  if (!error || dismissed) return null;
+  if (!error || dismissedFor === error) return null;
 
-  const rawMessage = typeof error === 'string' ? error : error.message || 'An unexpected issue occurred.';
-  const code = error?.code;
-  const status = error?.status;
-  const rawData = error?.data;
+  const isString = typeof error === 'string';
+  const code = isString ? null : error?.code;
+  const status = isString ? null : error?.status;
+  const sessionScope = isString ? null : error?.sessionScope;
+  const rawData = isString ? null : error?.data;
+  const errorCd = isString
+    ? null
+    : error?.errorCd || error?.error_cd || rawData?.errorCd || rawData?.error_cd;
+  const validationDetails = isString
+    ? null
+    : error?.validationDetails || rawData?.validationDetails || null;
 
-  const lowerMsg = String(rawMessage).toLowerCase();
-
-  // Smart Contextual Titles & Actionable Guidance
-  let errorTitle = 'Notice';
-  let userTip = null;
-  let providerBadge = null;
-
-  // Safe Provider Badge Mapping
-  const errorCd = rawData?.error_cd || error?.error_cd;
-  if (errorCd) providerBadge = errorCd;
-
-  if (code === 'PROVIDER_AUTH' || code === 'PROVIDER_ERROR') {
-    errorTitle = errorCd ? `GST Portal Notice (${errorCd})` : 'GST Portal Service Notice';
-    if (errorCd === 'GSP102' || errorCd === 'AUTH4038' || errorCd === 'GSP052A' || lowerMsg.includes('authtoken') || lowerMsg.includes('session')) {
-      errorTitle = 'GST Portal Session Notice';
-      userTip = 'Your GST Portal session has expired on the government portal. Please reconnect your session via GST Return Hub.';
-    } else if (errorCd === 'OTP0010' || lowerMsg.includes('authorized signatory')) {
-      errorTitle = 'Authorized Signatory Notice';
-      userTip = 'For Companies / LLPs, enter the personal PAN of the designated Director / Partner (4th letter must be "P").';
-    } else if (errorCd === 'AUTH143' || lowerMsg.includes('invalid request parameters')) {
-      errorTitle = 'Invalid Request Parameters (AUTH143)';
-      userTip = 'The GST Portal rejected the request parameters. Please verify that the selected Return Period (MMYYYY) is an open and active tax period on gst.gov.in.';
-    } else if (errorCd === 'RET11406' || errorCd === 'RET11404') {
-      userTip = 'The government portal is currently compiling the return summary. Please wait 1-2 minutes and retry.';
-    } else if (errorCd === 'AUTH4037') {
-      userTip = 'API Access is disabled on gst.gov.in. Please login to the portal and enable API Access under My Profile > Manage API Access.';
-    } else if (errorCd === 'RET01202') {
-      userTip = 'The preceding tax period has not been filed yet. GSTN requires returns to be filed chronologically.';
-    } else if (errorCd && String(errorCd).toUpperCase().startsWith('RTN-3BRCLM')) {
-      errorTitle = 'GST Reclaim Ledger Error (' + errorCd + ')';
-      userTip = 'Reclaimed ITC in Table 4(D)(1) exceeds the balance in your Electronic Credit Reversal and Re-claimed Statement, or Opening Balance is not declared on gst.gov.in.';
-    } else {
-      userTip = 'The government GST portal rejected this request. Please verify your portal return status or reconnect session.';
+  const sanitizeRawMessage = (msg) => {
+    const str = String(msg || '').trim();
+    if (
+      !str ||
+      /^request failed with status code \d+/i.test(str) ||
+      /^network error$/i.test(str) ||
+      /<html|<!doctype/i.test(str)
+    ) {
+      return 'We could not complete this request right now. Please try again.';
     }
-  } else if (code === 'INVALID_GSTIN' || (lowerMsg.includes('gstin') && lowerMsg.includes('invalid') && !lowerMsg.includes('provider'))) {
-    errorTitle = 'GSTIN Validation Notice';
-    userTip = 'Please ensure the GSTIN contains exactly 15 alphanumeric characters matching state and PAN format.';
+    // Strip robotic technical code prefixes like "(GSP102)" or "API Error:"
+    return str
+      .replace(/^GST Portal (?:Error|Notice)\s*\([^)]+\)\s*:\s*/i, '')
+      .replace(/^\[[A-Z0-9_-]+\]\s*/, '');
+  };
+
+  const primaryMessage = sanitizeRawMessage(
+    isString ? error : error?.message || 'An unexpected issue occurred.'
+  );
+  const lowerMsg = primaryMessage.toLowerCase();
+
+  let errorTitle = 'Unable to Complete Action';
+  let userTip = null;
+  let actionType = null; // 'login' | 'otp' | null
+
+  const isGstPortalError =
+    code === 'PROVIDER_AUTH' ||
+    code === 'PROVIDER_ERROR' ||
+    sessionScope === 'portal';
+
+  if (code === 'SESSION_EXPIRED' || status === 401) {
+    if (sessionScope === 'app' && !lowerMsg.includes('otp') && !lowerMsg.includes('gst portal')) {
+      errorTitle = 'Session Expired';
+      userTip = 'Your login session has expired for security. Please sign in again to continue.';
+      actionType = 'login';
+    } else {
+      errorTitle = 'GST Portal Session Expired';
+      userTip = 'Your temporary GST Portal OTP session has expired. Verify a fresh OTP to reconnect.';
+      actionType = 'otp';
+    }
+  } else if (isGstPortalError) {
+    errorTitle = 'GST Portal Request Unsuccessful';
+    if (
+      errorCd === 'GSP102' ||
+      errorCd === 'AUTH4038' ||
+      errorCd === 'GSP052A' ||
+      errorCd === 'AUTH4033' ||
+      lowerMsg.includes('authtoken') ||
+      lowerMsg.includes('otp session')
+    ) {
+      errorTitle = 'GST Portal Session Expired';
+      userTip = 'Reconnect your GST Portal session with a fresh OTP from GST Return Hub.';
+      actionType = 'otp';
+    } else if (errorCd === 'OTP0010' || lowerMsg.includes('authorized signatory')) {
+      errorTitle = 'Authorized Signatory Required';
+      userTip = 'For Companies or LLPs, enter the personal PAN of an authorized Director or Partner.';
+    } else if (errorCd === 'AUTH143' || lowerMsg.includes('invalid request parameters')) {
+      errorTitle = 'Invalid Return Period or Details';
+      userTip = 'Please confirm that the selected tax period (MMYYYY) is active on the GST portal.';
+    } else if (errorCd === 'RET11406' || errorCd === 'RET11404') {
+      errorTitle = 'Return Summary In Progress';
+      userTip = 'The GST portal is still generating your summary. Wait 1–2 minutes and click Retry.';
+    } else if (errorCd === 'AUTH4037') {
+      errorTitle = 'GST Portal API Access Disabled';
+      userTip = 'Log in to gst.gov.in and enable API Access under My Profile > Manage API Access.';
+    } else if (errorCd === 'RET01202') {
+      errorTitle = 'Previous Period Return Pending';
+      userTip = 'File earlier tax periods first — the GST portal requires sequential monthly filing.';
+    } else if (errorCd && String(errorCd).toUpperCase().startsWith('RTN-3BRCLM')) {
+      errorTitle = 'ITC Reclaim Balance Mismatch';
+      userTip = 'Reclaimed ITC in Table 4(D)(1) exceeds your Electronic Credit Reversal & Re-claimed ledger balance.';
+    } else {
+      userTip = 'Check your GST portal connection and return period, then try again.';
+    }
+  } else if (code === 'INVALID_GSTIN' || (lowerMsg.includes('gstin') && lowerMsg.includes('invalid'))) {
+    errorTitle = 'Invalid GSTIN Format';
+    userTip = 'Please enter a valid 15-character alphanumeric GSTIN (for example, 27AABCU9603R1ZM).';
   } else if (code === 'OTP_INVALID' || lowerMsg.includes('otp') || lowerMsg.includes('verification code')) {
-    errorTitle = 'OTP Verification Notice';
-    userTip = 'Please check the 4-8 digit code sent to your registered contact or request a fresh OTP.';
-  } else if (code === 'SESSION_EXPIRED' || status === 401 || lowerMsg.includes('session')) {
-    errorTitle = 'GST Portal Session Expired';
-    userTip = 'Your active GST Portal session has expired. Please verify OTP on GST Return Hub to reconnect.';
-  } else if (code === 'FORBIDDEN' || status === 403 || lowerMsg.includes('forbidden') || lowerMsg.includes('permission')) {
-    errorTitle = 'Access Permission Restricted';
-    userTip = 'Your current role does not have permission for this action. Contact your workspace administrator.';
+    errorTitle = 'Invalid or Expired OTP';
+    userTip = 'Double-check the digits you entered or request a new OTP.';
+  } else if (code === 'FORBIDDEN' || status === 403 || lowerMsg.includes('permission')) {
+    errorTitle = 'Permission Required';
+    userTip = 'Your current workspace role does not allow this action. Ask a workspace Owner or Admin for access.';
+  } else if (code === 'CONFLICT' || status === 409) {
+    errorTitle = 'Duplicate or Conflicting Entry';
+    userTip = 'A matching record already exists. Review your entries or update the existing record.';
   } else if (code === 'RATE_LIMITED' || status === 429) {
     errorTitle = 'Too Many Requests';
-    userTip = 'Rate limit reached for security. Please wait a minute before submitting again.';
-  } else if (code === 'PROVIDER_DOWN' || status === 502 || status === 503 || lowerMsg.includes('gateway') || lowerMsg.includes('unavailable')) {
-    errorTitle = 'GSTN Gateway Notice';
-    userTip = 'The government GST portal servers are experiencing high traffic. Please retry in a few moments.';
-  } else if (status === 404 || code === 'NOT_FOUND') {
-    errorTitle = 'Record Not Found';
-    userTip = 'The requested tax record or return data could not be found for this period.';
+    userTip = 'Please wait a minute before trying again.';
+  } else if (code === 'NETWORK_ERROR') {
+    errorTitle = 'Connection Unavailable';
+    userTip = 'Check your internet connection and verify the server is reachable, then try again.';
+  } else if (code === 'REQUEST_TIMEOUT' || status === 504) {
+    errorTitle = 'Request Timed Out';
+    userTip = 'The server took too long to respond. Refresh the status before submitting again.';
+  } else if (code === 'PROVIDER_DOWN' || status === 503) {
+    errorTitle = 'Service Temporarily Unavailable';
+    userTip = 'The GST service or server is experiencing high load. Please retry in a couple of minutes.';
+  } else if (status === 404 || code === 'NOT_FOUND' || code === 'DATA_NOT_AVAILABLE') {
+    errorTitle = code === 'DATA_NOT_AVAILABLE' ? 'No Data Available Yet' : 'Record Not Found';
+    userTip =
+      code === 'DATA_NOT_AVAILABLE'
+        ? 'No return data was found for this period. Try syncing or choosing another month.'
+        : 'This item may have been deleted or moved.';
+  } else if (code === 'VALIDATION_ERROR' || status === 400 || status === 422) {
+    errorTitle = 'Please Check Your Details';
+    userTip = 'Review the highlighted information and correct any invalid fields.';
   }
-  if (lowerMsg.includes('portal user is not registered') || code === 'AUTH4037') {
-    providerBadge = 'AUTH4037';
-  } else if (lowerMsg.includes('expired or was not found') || code === 'GSP053') {
-    providerBadge = 'GSP053';
-  } else if (code === 'PROVIDER_DOWN' || code === 'GSP032') {
-    providerBadge = 'GSP032';
-  } else if (code === 'DATA_NOT_AVAILABLE' || code === 'RET2B1023') {
-    providerBadge = 'RET2B1023';
-  }
+
+  const showDetails = detailsOpenFor === error;
+  const showDevDiagnostics = import.meta.env.DEV && Boolean(rawData || code || status);
 
   const handleCopyDiagnostics = async (e) => {
     e.stopPropagation();
     const payload = {
-      message: rawMessage,
+      message: primaryMessage,
       code: code || null,
       status: status || null,
+      errorCd: errorCd || null,
       details: rawData || null,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     };
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      await navigator.clipboard?.writeText(JSON.stringify(payload, null, 2));
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 2000);
     } catch {
-      // Ignore clipboard write failure
+      // Ignore clipboard failure
     }
   };
 
   return (
     <div
-      className="custom-error-banner my-3 shadow-xs rounded-3 overflow-hidden"
       role="alert"
-      aria-live="assertive"
-      style={{
-        backgroundColor: '#ffffff',
-        border: '1px solid #fecaca',
-        borderLeft: '4.5px solid #ef4444',
-        padding: '0.95rem 1.25rem',
-        animation: 'slideDownAlert 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
-      }}
+      aria-live="polite"
+      className={`my-3 rounded-xl border border-rose-200 border-l-4 border-l-rose-600 bg-white p-4 shadow-xs animate-in ${className}`}
     >
-      <div className="d-flex align-items-start gap-2.5">
-        {/* Modern Alert Icon */}
-        <div
-          className="d-flex align-items-center justify-content-center rounded-circle flex-shrink-0 shadow-xs"
-          style={{
-            width: '34px',
-            height: '34px',
-            backgroundColor: '#fee2e2',
-            color: '#dc2626',
-            marginTop: '1px'
-          }}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="8" x2="12" y2="12" />
-            <line x1="12" y1="16" x2="12.01" y2="16" />
-          </svg>
+      <div className="flex items-start gap-3">
+        <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+          <AlertCircle className="w-4 h-4" />
         </div>
 
-        {/* Error Main Body */}
-        <div className="flex-grow-1 min-w-0">
-          {/* Header Bar with Title, Badges, and Action Buttons */}
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
-            <div className="d-flex align-items-center gap-1.5 flex-wrap">
-              <span className="fw-bold text-dark" style={{ fontSize: '0.93rem', letterSpacing: '-0.01em' }}>
-                {errorTitle}
-              </span>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <h4 className="text-xs font-bold text-slate-900 tracking-tight mb-0">
+              {errorTitle}
+            </h4>
 
-              {status && (
-                <span
-                  className="badge font-monospace px-1.5 py-0.5 rounded"
-                  style={{ backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.7rem' }}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {actionType === 'login' && (
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-800 hover:bg-brand-900 text-white text-[11px] font-semibold no-underline transition-colors"
                 >
-                  HTTP {status}
-                </span>
+                  <LogIn className="w-3 h-3" />
+                  Log In Again
+                </Link>
               )}
 
-              {providerBadge && (
-                <span
-                  className="badge font-monospace px-1.5 py-0.5 rounded text-white"
-                  style={{ backgroundColor: '#dc2626', fontSize: '0.7rem' }}
-                >
-                  {providerBadge}
-                </span>
-              )}
+              {actionType === 'otp' &&
+                (onReconnect ? (
+                  <button
+                    type="button"
+                    onClick={onReconnect}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-800 hover:bg-brand-900 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    Reconnect Portal OTP
+                  </button>
+                ) : (
+                  <Link
+                    to="/returns"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-800 hover:bg-brand-900 text-white text-[11px] font-semibold no-underline transition-colors"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    Reconnect Portal OTP
+                  </Link>
+                ))}
 
-              {code && !providerBadge && (
-                <span
-                  className="badge font-monospace px-1.5 py-0.5 rounded"
-                  style={{ backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', fontSize: '0.7rem' }}
-                >
-                  {code}
-                </span>
-              )}
-            </div>
-
-            {/* Quick Actions: Retry and Dismiss */}
-            <div className="d-flex align-items-center gap-2">
-              {(code === 'SESSION_EXPIRED' || status === 401) && (
-                <a
-                  href="/login"
-                  className="btn btn-sm btn-danger py-0.5 px-2.5 rounded-pill fw-semibold shadow-xs d-flex align-items-center gap-1 text-decoration-none"
-                  style={{ fontSize: '0.75rem', minHeight: '26px' }}
-                >
-                  🔑 Verify OTP Again
-                </a>
-              )}
               {onRetry && (
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="btn btn-sm btn-outline-danger py-0.5 px-2.5 rounded-pill fw-semibold shadow-xs d-flex align-items-center gap-1"
-                  style={{ fontSize: '0.75rem', minHeight: '26px' }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-[11px] font-semibold cursor-pointer transition-colors"
                 >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-                  </svg>
-                  Retry Now
+                  <RefreshCw className="w-3 h-3" />
+                  Retry
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => setDismissed(true)}
-                className="btn btn-link btn-sm text-secondary p-0 text-decoration-none d-flex align-items-center justify-content-center"
-                style={{ width: '22px', height: '22px', fontSize: '0.95rem', lineHeight: 1 }}
-                title="Dismiss message"
-                aria-label="Dismiss alert"
+                onClick={() => setDismissedFor(error)}
+                aria-label="Dismiss error message"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Primary Message */}
-          <div className="text-secondary mb-1" style={{ fontSize: '0.86rem', lineHeight: '1.45' }}>
-            {rawMessage}
-          </div>
+          <p className="text-xs text-slate-700 mt-1 mb-0 leading-relaxed break-words">
+            {primaryMessage}
+          </p>
 
-          {/* Simple Inline User Tip (Clean and compact) */}
+          {Array.isArray(validationDetails) && validationDetails.length > 0 && (
+            <ul className="mt-1.5 mb-0 pl-4 list-disc space-y-0.5 text-[11px] text-rose-700">
+              {validationDetails.slice(0, 5).map((item, i) => (
+                <li key={i}>
+                  {typeof item === 'string'
+                    ? item
+                    : item?.message || `${item?.field || 'Field'}: invalid value`}
+                </li>
+              ))}
+            </ul>
+          )}
+
           {userTip && (
-            <div className="text-muted d-flex align-items-baseline gap-1.5 mt-1" style={{ fontSize: '0.8rem' }}>
-              <span className="flex-shrink-0" style={{ fontSize: '0.85rem' }}>💡</span>
-              <span style={{ color: '#475569' }}>{userTip}</span>
+            <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-slate-50 border border-slate-200/70 px-2.5 py-1.5 text-[11px] text-slate-600">
+              <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+              <span className="leading-snug">{userTip}</span>
             </div>
           )}
 
-          {/* Collapsible Diagnostics Toggle */}
-          {(rawData || code || status) && (
-            <div className="mt-2 pt-1.5 border-top d-flex align-items-center justify-content-between flex-wrap gap-2" style={{ borderColor: '#f1f5f9' }}>
+          {showDevDiagnostics && (
+            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setShowDetails(!showDetails)}
-                className="btn btn-link btn-sm p-0 text-secondary text-decoration-none"
-                style={{ fontSize: '0.74rem' }}
+                onClick={() => setDetailsOpenFor(showDetails ? null : error)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
               >
-                {showDetails ? '▴ Hide Technical Diagnostics' : '▾ View Technical Diagnostics'}
+                {showDetails ? (
+                  <>
+                    <ChevronUp className="w-3 h-3" />
+                    Hide Developer Diagnostics
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3 h-3" />
+                    Developer Diagnostics
+                  </>
+                )}
               </button>
 
               {showDetails && (
                 <button
                   type="button"
                   onClick={handleCopyDiagnostics}
-                  className="btn btn-link btn-sm p-0 text-primary text-decoration-none fw-semibold"
-                  style={{ fontSize: '0.74rem' }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 hover:text-brand-900 cursor-pointer"
                 >
-                  {copied ? '✓ Copied to clipboard!' : 'Copy Diagnostics'}
+                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copied ? 'Copied' : 'Copy JSON'}
                 </button>
               )}
             </div>
           )}
 
-          {/* Collapsed Diagnostics Panel */}
-          {showDetails && (rawData || code || status) && (
-            <pre
-              className="p-2.5 rounded-2 mt-2 mb-0 font-monospace text-dark overflow-auto shadow-xs"
-              style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', maxHeight: '130px', fontSize: '0.73rem' }}
-            >
-              <code>{JSON.stringify({ code, status, data: rawData || null }, null, 2)}</code>
+          {showDevDiagnostics && showDetails && (
+            <pre className="mt-2 mb-0 p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto max-h-36 border border-slate-800">
+              <code>{JSON.stringify({ code, status, errorCd, data: rawData || null }, null, 2)}</code>
             </pre>
           )}
         </div>

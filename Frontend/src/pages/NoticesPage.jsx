@@ -1,10 +1,11 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import {
   FileText,
   RefreshCw,
   Search,
-  Calendar,
   Eye,
   Download,
   Code2,
@@ -14,7 +15,6 @@ import {
   ExternalLink,
   Copy,
   Check,
-  X,
   KeyRound,
   AlertTriangle,
   Inbox,
@@ -28,12 +28,14 @@ import {
   Card,
   CardHeader,
   CardTitle,
+  SegmentedControl,
   CardDescription,
   CardContent,
   Button,
   Input,
   Badge,
   Modal,
+  TablePagination,
   Table,
   TableHeader,
   TableBody,
@@ -43,16 +45,7 @@ import {
 } from '../components/ui';
 import ErrorMessage from '../components/ErrorMessage';
 
-const NOTICE_DATE_REGEX = /^\d{2}[-/]\d{2}[-/]\d{4}$/;
 const NOTICE_REFID_REGEX = /^[A-Za-z0-9_./:-]{1,100}$/;
-
-const DATE_PRESET_OFFSETS = [
-  { label: 'Today', daysAgo: 0 },
-  { label: '7 days ago', daysAgo: 7 },
-  { label: '15 days ago', daysAgo: 15 },
-  { label: '30 days ago', daysAgo: 30 },
-  { label: '45 days ago', daysAgo: 45 },
-];
 
 const STATUS_TABS = [
   { id: 'all', label: 'All' },
@@ -60,27 +53,6 @@ const STATUS_TABS = [
   { id: 'demand', label: 'Orders & Demand' },
   { id: 'closed', label: 'Replied / Closed' },
 ];
-
-function getIstDateString(daysAgo = 0) {
-  const istMs = Date.now() + (330 * 60 * 1000) - (daysAgo * 24 * 60 * 60 * 1000);
-  const dt = new Date(istMs);
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const yyyy = dt.getUTCFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
-function toHtmlDateInputValue(ddmmyyyy) {
-  const match = String(ddmmyyyy || '').trim().match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-  if (!match) return '';
-  return `${match[3]}-${match[2]}-${match[1]}`;
-}
-
-function fromHtmlDateInputValue(yyyymmdd) {
-  const match = String(yyyymmdd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return '';
-  return `${match[3]}/${match[2]}/${match[1]}`;
-}
 
 function formatDateTime(value) {
   if (!value) return '—';
@@ -187,11 +159,21 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
   const [listError, setListError] = useState(null);
 
   // Filter / lookup inputs
-  const [dateInput, setDateInput] = useState('');
-  const [dateError, setDateError] = useState('');
-  const [appliedDate, setAppliedDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
   const [statusFilter, setStatusFilter] = useState('all');
+  const mountedRef = useRef(true);
+  const listReqIdRef = useRef(0);
+  const detailReqIdRef = useRef(0);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const [lookupRefId, setLookupRefId] = useState('');
   const [lookupError, setLookupError] = useState('');
@@ -213,7 +195,8 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
     navigate('/returns?portalAuth=1&returnTo=/notices');
   }, [navigate]);
 
-  const fetchNotices = useCallback(async ({ date = '', forceSync = false } = {}) => {
+  const fetchNotices = useCallback(async ({ forceSync = false } = {}) => {
+    const reqId = ++listReqIdRef.current;
     setListError(null);
     if (forceSync) {
       setListSyncing(true);
@@ -223,45 +206,24 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
 
     try {
       const res = await getNoticeList({
-        date: date || undefined,
         forceSync,
       });
+      if (!mountedRef.current || reqId !== listReqIdRef.current) return;
       setListData(res);
     } catch (err) {
-      setListError(err);
+      if (mountedRef.current && reqId === listReqIdRef.current) {
+        setListError(err);
+      }
     } finally {
-      setListLoading(false);
-      setListSyncing(false);
+      if (mountedRef.current && reqId === listReqIdRef.current) {
+        setListLoading(false);
+        setListSyncing(false);
+      }
     }
   }, []);
 
-  const handleApplyDateFilter = (e) => {
-    e.preventDefault();
-    const trimmed = dateInput.trim();
-    if (trimmed && !NOTICE_DATE_REGEX.test(trimmed)) {
-      setDateError('Enter date in DD-MM-YYYY or DD/MM/YYYY format.');
-      return;
-    }
-    setDateError('');
-    setAppliedDate(trimmed);
-    fetchNotices({ date: trimmed, forceSync: false });
-  };
-
-  const handleClearDateFilter = () => {
-    setDateInput('');
-    setDateError('');
-    setAppliedDate('');
-  };
-
   const handleForceSyncList = () => {
-    const trimmed = dateInput.trim();
-    if (trimmed && !NOTICE_DATE_REGEX.test(trimmed)) {
-      setDateError('Enter date in DD-MM-YYYY or DD/MM/YYYY format.');
-      return;
-    }
-    setDateError('');
-    setAppliedDate(trimmed);
-    fetchNotices({ date: trimmed, forceSync: true });
+    fetchNotices({ forceSync: true });
   };
 
   const openNoticeDetails = useCallback(async (refid, { forceSync = false } = {}) => {
@@ -269,6 +231,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
     if (!NOTICE_REFID_REGEX.test(cleanRefId)) {
       return;
     }
+    const reqId = ++detailReqIdRef.current;
     setActiveRefId(cleanRefId);
     setDetailModalOpen(true);
     setDetailError(null);
@@ -281,11 +244,16 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
 
     try {
       const res = await getNoticeDetails(cleanRefId, { forceSync });
+      if (!mountedRef.current || reqId !== detailReqIdRef.current) return;
       setDetailData(res);
     } catch (err) {
-      setDetailError(err);
+      if (mountedRef.current && reqId === detailReqIdRef.current) {
+        setDetailError(err);
+      }
     } finally {
-      setDetailLoading(false);
+      if (mountedRef.current && reqId === detailReqIdRef.current) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
@@ -307,9 +275,12 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
   const handleCopyText = async (key, value) => {
     try {
       const text = typeof value === 'string' ? value : JSON.stringify(value ?? {}, null, 2);
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard?.writeText(text);
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(''), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopiedKey('');
+      }, 1800);
     } catch {
       // Clipboard API unavailable in restricted contexts; ignore silently
     }
@@ -341,7 +312,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
   }, [notices]);
 
   const filteredNotices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     return notices.filter((item) => {
       if (statusFilter !== 'all') {
         const cat = getStatusCategory(item.status, item.formType);
@@ -367,7 +338,19 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [notices, searchQuery, statusFilter]);
+  }, [notices, debouncedSearchQuery, statusFilter]);
+
+  const {
+    currentPage,
+    totalPages,
+    totalItems: totalNoticesCount,
+    pageSize,
+    paginatedItems: paginatedNotices,
+    nextPage,
+    prevPage,
+    hasNextPage,
+    hasPrevPage,
+  } = usePagination(filteredNotices, 25);
 
   const isSessionExpiredError = listError?.code === 'SESSION_EXPIRED' || listError?.status === 401;
   const portalConnected = isSessionExpiredError
@@ -386,14 +369,14 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
       {/* Clean Light Fintech Page Header (matching workspace UI) */}
       <PageHeader
         title="GST Portal Orders & Notices"
-        subtitle="Track Show Cause Notices (ASMT-10 / DRC-01), demand orders, and due dates from the last 60 days — synced only when you click."
+        subtitle="View the orders and notices available from TaxPro. The date filter is optional, so a sync uses one NOTCELIST request."
         badge={
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant={portalConnected ? 'success' : 'warning'}>
               {portalConnected ? `OTP Verified · ${displayGstin}` : `OTP Required · ${displayGstin}`}
             </Badge>
             <Badge variant="indigo" dot={false}>
-              Manual Sync · 60-Day Window
+              Manual Sync · One Request
             </Badge>
           </div>
         }
@@ -540,9 +523,8 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Portal Connection
             </span>
-            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-              portalConnected ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'
-            }`}>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${portalConnected ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'
+              }`}>
               {portalConnected ? <ShieldCheck className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
             </div>
           </div>
@@ -566,9 +548,9 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
           <CardHeader className="py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <CardTitle>Fetch Notices by Issue Date</CardTitle>
+                  <CardTitle>Notices &amp; Alerts</CardTitle>
                 <CardDescription>
-                  GST Portal supports notices issued within the past 60 days. Pick a date or leave blank for today.
+                    Fetches this taxpayer's available notice list in one request. A date filter is optional.
                 </CardDescription>
               </div>
               <Badge variant="neutral" dot={false} size="xs">
@@ -576,90 +558,11 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
               </Badge>
             </div>
           </CardHeader>
-          <CardContent className="p-4 space-y-3.5">
-            {/* Quick Date Chips */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-slate-500 mr-1">60-Day Presets:</span>
-              {DATE_PRESET_OFFSETS.map((preset) => {
-                const presetDate = getIstDateString(preset.daysAgo);
-                const isSelected = dateInput.trim().replace(/-/g, '/') === presetDate;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setDateInput(presetDate);
-                      if (dateError) setDateError('');
-                    }}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/60'
-                    }`}
-                  >
-                    {preset.label} · {presetDate.slice(0, 5)}
-                  </button>
-                );
-              })}
-            </div>
-
-            <form onSubmit={handleApplyDateFilter} className="flex flex-col sm:flex-row sm:items-end gap-2.5">
-              <div className="flex-1">
-                <Input
-                  label="Notice Issue Date (DD/MM/YYYY)"
-                  value={dateInput}
-                  onChange={(e) => {
-                    setDateInput(e.target.value);
-                    if (dateError) setDateError('');
-                  }}
-                  error={dateError}
-                  placeholder={`Today (${getIstDateString(0)}) or DD/MM/YYYY`}
-                  leftIcon={<Calendar className="w-3.5 h-3.5" />}
-                />
-              </div>
-              <div className={`flex items-center gap-2 ${dateError ? 'pb-5' : ''}`}>
-                <label
-                  className="inline-flex items-center justify-center h-[34px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer shrink-0"
-                  title="Pick from calendar"
-                >
-                  <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    type="date"
-                    aria-label="Pick notice issue date"
-                    value={toHtmlDateInputValue(dateInput)}
-                    onChange={(e) => {
-                      const converted = fromHtmlDateInputValue(e.target.value);
-                      if (converted) {
-                        setDateInput(converted);
-                        if (dateError) setDateError('');
-                      }
-                    }}
-                    className="sr-only"
-                  />
-                </label>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  isLoading={listLoading}
-                  disabled={listLoading || listSyncing || !portalConnected}
-                  title={!portalConnected ? 'Verify OTP on GST Return Hub first' : 'Fetch notices for selected date'}
-                >
-                  Fetch Notices
-                </Button>
-                {(appliedDate || dateInput) && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="md"
-                    title="Clear date filter"
-                    onClick={handleClearDateFilter}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </Button>
-                )}
-              </div>
-            </form>
+          <CardContent className="p-4">
+            <p className="text-xs text-slate-600">
+              Active taxpayer: <span className="font-mono font-semibold text-slate-800">{displayGstin}</span>.
+              Use <span className="font-semibold">Sync Notices</span> above to load notices and alerts; no date selection is needed.
+            </p>
           </CardContent>
         </Card>
 
@@ -678,7 +581,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
             </div>
           </CardHeader>
           <CardContent className="p-4 flex flex-col justify-between gap-3">
-            <form onSubmit={handleDirectLookup} className="flex items-end gap-2">
+            <form onSubmit={handleDirectLookup} className="flex flex-col sm:flex-row sm:items-end gap-2.5">
               <div className="flex-1">
                 <Input
                   label="Notice Reference ID"
@@ -692,7 +595,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
                   className="font-mono"
                 />
               </div>
-              <div className={lookupError ? 'pb-5' : ''}>
+              <div className={lookupError ? 'sm:pb-5' : ''}>
                 <Button
                   type="submit"
                   variant="outline"
@@ -700,13 +603,14 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
                   disabled={!portalConnected}
                   title={!portalConnected ? 'Verify OTP on GST Return Hub first' : 'Fetch notice details from TaxPro'}
                   leftIcon={<Eye className="w-3.5 h-3.5" />}
+                  className="w-full sm:w-auto"
                 >
                   View Details
                 </Button>
               </div>
             </form>
             <div className="rounded-lg bg-slate-50 border border-slate-200/70 px-3 py-2 text-[11px] text-slate-600 flex items-center justify-between gap-2">
-              <span>Works even for older notices outside the 60-day list if you have the ID.</span>
+              <span>Works for notices outside the default list if you have the reference ID.</span>
               <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </div>
           </CardContent>
@@ -718,7 +622,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
         <div className="space-y-2">
           <ErrorMessage
             error={listError}
-            onRetry={() => fetchNotices({ date: appliedDate, forceSync: true })}
+            onRetry={() => fetchNotices({ forceSync: true })}
           />
           {isSessionExpiredError && (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
@@ -738,9 +642,9 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
             <div>
               <CardTitle>Notices &amp; Orders Register ({filteredNotices.length})</CardTitle>
               <CardDescription>
-                {appliedDate
-                  ? `Showing portal sync results for ${appliedDate}`
-                  : 'Click "Sync Notices" or "Fetch Notices" above to load live GSTN records.'}
+                {listData
+                  ? `Showing portal records for taxpayer GSTIN ${displayGstin}.`
+                  : 'Click "Sync Notices" above to load live GSTN records for this taxpayer.'}
               </CardDescription>
             </div>
           </div>
@@ -748,30 +652,23 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
           <div className="flex flex-wrap items-center gap-2.5">
             {notices.length > 0 && (
               <>
-                <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-                  {STATUS_TABS.map((tab) => {
-                    const active = statusFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setStatusFilter(tab.id)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white text-slate-900 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {tab.label} ({statusCounts[tab.id] ?? 0})
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="w-56">
+                <SegmentedControl
+                  ariaLabel="Filter notices by status"
+                  size="xs"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={STATUS_TABS.map((tab) => ({
+                    value: tab.id,
+                    label: tab.label,
+                    badge: statusCounts[tab.id] ?? 0,
+                  }))}
+                />
+                <div className="w-full sm:w-56">
                   <Input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter Ref ID, Notice No, Form..."
+                    aria-label="Filter notices by Reference ID, Notice number, or Form"
                     leftIcon={<Search className="w-3.5 h-3.5" />}
                   />
                 </div>
@@ -792,13 +689,13 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
         </CardHeader>
 
         <CardContent className="p-0">
-          {listLoading && !listData ? (
+          {(listLoading || listSyncing) && !listData ? (
             <div className="p-14 text-center space-y-2.5 text-xs text-slate-500">
               <RefreshCw className="w-6 h-6 animate-spin text-indigo-600 mx-auto" />
               <div className="text-sm font-semibold text-slate-800">
-                Connecting to GST Portal for {displayGstin}...
+                Checking available notices for {displayGstin}...
               </div>
-              <div>Fetching notices and orders via TaxPro Notice API v1.0</div>
+              <div>Fetching the available notice list from TaxPro in one request.</div>
             </div>
           ) : filteredNotices.length === 0 ? (
             <div className="p-12 text-center space-y-3.5">
@@ -818,14 +715,12 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
                 <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
                   {!listData
                     ? portalConnected
-                      ? 'No background API calls run automatically. Pick a date preset or click "Sync Notices" whenever you want to check the GST Portal.'
+                      ? 'Click "Sync Notices" to check all notices available for this taxpayer. No date is required.'
                       : 'Verify OTP once on GST Return Hub, then come back here and click "Sync Notices".'
                     : notices.length > 0
                       ? 'Clear your search text or switch back to "All" to view every fetched notice.'
                       : portalConnected
-                        ? appliedDate
-                          ? `No notices were found for ${appliedDate}. Try another preset date within the last 60 days or use Direct Lookup.`
-                          : 'No notices were issued for today. Select a date within the past 60 days using the quick presets above.'
+                        ? 'No notices were returned by TaxPro. If you have a notice reference ID, try Direct Lookup.'
                         : 'Connect your GST Portal OTP session on GST Return Hub and click Sync Notices.'}
                 </p>
               </div>
@@ -857,7 +752,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredNotices.map((notice, idx) => {
+                {paginatedNotices.map((notice, idx) => {
                   const rowKey = notice.refid || notice.noticeNumber || `notice-${idx}`;
                   const canOpen = Boolean(notice.refid && NOTICE_REFID_REGEX.test(notice.refid));
                   const copyId = `ref-${rowKey}`;
@@ -927,6 +822,19 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
                 })}
               </TableBody>
             </Table>
+          )}
+          {!listLoading && filteredNotices.length > 0 && (
+            <TablePagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              totalItems={totalNoticesCount}
+              pageSize={pageSize}
+              onPrev={prevPage}
+              onNext={nextPage}
+              hasPrevPage={hasPrevPage}
+              hasNextPage={hasNextPage}
+              itemLabel="notices"
+            />
           )}
         </CardContent>
 

@@ -69,12 +69,14 @@ export default function Gstr3bPortalToolsModal({
       ]);
 
       if (resAuto.status === 'fulfilled') setAutoLiabData(resAuto.value?.data || resAuto.value);
-      // RETINT mapper returns { interest: { igst, cgst, sgst, cess }, data: inner }
-      // resInt.value?.data = raw portal data (inner), NOT the mapped shape.
-      // Use resInt.value directly which IS the mapped object with .interest at top level.
       if (resInt.status === 'fulfilled') setSystemInterestData(resInt.value);
       if (resClose.status === 'fulfilled') setClosingBalData(resClose.value?.data || resClose.value);
       if (resRcm.status === 'fulfilled') setRcmBalData(resRcm.value?.data || resRcm.value);
+
+      const failures = [resAuto, resInt, resClose, resRcm].filter((r) => r.status === 'rejected');
+      if (failures.length === 4) {
+        setError(failures[0].reason?.message || 'Unable to load GST portal calculation details right now.');
+      }
     } catch (err) {
       setError(err?.message || 'Could not fetch portal auto-calc details.');
     } finally {
@@ -102,7 +104,7 @@ export default function Gstr3bPortalToolsModal({
       setValidationResult(res?.data || res);
       setSuccess('GSTR-3B validated against GSTN auto-calculated data successfully!');
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Validation against auto-calculated data failed.');
+      setError(err?.message || 'Validation against auto-calculated data failed.');
     } finally {
       setActionLoading(false);
     }
@@ -114,12 +116,11 @@ export default function Gstr3bPortalToolsModal({
     setSuccess(null);
     try {
       await recomputeGstr3bInterest(period);
-      setSuccess('Interest re-computation request submitted successfully (CMPINT)!');
-      // Refresh interest
+      setSuccess('Interest re-computation request submitted successfully!');
       const freshInt = await getGstr3bRetInt(period);
       setSystemInterestData(freshInt);
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to recompute interest.');
+      setError(err?.message || 'Failed to recompute interest.');
     } finally {
       setActionLoading(false);
     }
@@ -146,9 +147,9 @@ export default function Gstr3bPortalToolsModal({
         breakup: formatted
       });
 
-      setSuccess('Past liability breakup saved to GST Portal successfully (RETBKP)!');
+      setSuccess('Past liability breakup saved to GST Portal successfully!');
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to save liability breakup.');
+      setError(err?.message || 'Failed to save liability breakup.');
     } finally {
       setActionLoading(false);
     }
@@ -181,21 +182,31 @@ export default function Gstr3bPortalToolsModal({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 bg-slate-50 px-6 pt-2 gap-4 text-xs font-semibold">
+        <div
+          role="tablist"
+          aria-label="GSTR-3B Portal Tools tabs"
+          className="flex border-b border-slate-200 bg-slate-50 px-4 sm:px-6 pt-2 gap-4 text-xs font-semibold overflow-x-auto"
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'auto_calc'}
             onClick={() => setActiveTab('auto_calc')}
-            className={`pb-2.5 px-2 border-b-2 transition-colors ${
+            className={`pb-2.5 px-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'auto_calc'
                 ? 'border-purple-600 text-purple-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Auto-Calc & Interest (AUTOLIAB / RETINT)
+            Auto-Calc &amp; Interest (AUTOLIAB / RETINT)
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'ledgers'}
             onClick={() => setActiveTab('ledgers')}
-            className={`pb-2.5 px-2 border-b-2 transition-colors ${
+            className={`pb-2.5 px-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'ledgers'
                 ? 'border-purple-600 text-purple-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -205,8 +216,11 @@ export default function Gstr3bPortalToolsModal({
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'breakup'}
             onClick={() => setActiveTab('breakup')}
-            className={`pb-2.5 px-2 border-b-2 transition-colors ${
+            className={`pb-2.5 px-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'breakup'
                 ? 'border-purple-600 text-purple-700 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -290,7 +304,7 @@ export default function Gstr3bPortalToolsModal({
                     <p className="text-[11px] text-slate-500">
                       Calculated automatically by GSTN on delayed filing or late tax payment.
                     </p>
-                    <div className="grid grid-cols-4 gap-2 pt-1 text-center font-mono text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center font-mono text-xs">
                       <div className="bg-white p-2 rounded-lg border border-slate-200">
                         <span className="text-[10px] text-slate-400 block font-sans">IGST</span>
                         <span className="font-bold text-slate-700">{formatCurrency(systemInterestData?.interest?.igst || 0)}</span>
@@ -355,7 +369,7 @@ export default function Gstr3bPortalToolsModal({
                     <p className="text-[11px] text-slate-500">
                       Balance in Electronic Credit Reversal & Re-claimed Statement as reported on GSTN.
                     </p>
-                    <div className="grid grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
                       <div className="bg-white p-2 rounded-lg border border-slate-200">
                         <span className="text-[10px] text-slate-400 block font-sans">IGST</span>
                         <span className="font-bold text-slate-800">
@@ -391,7 +405,7 @@ export default function Gstr3bPortalToolsModal({
                     <p className="text-[11px] text-slate-500">
                       Latest reverse charge liability closing balance from GST Portal.
                     </p>
-                    <div className="grid grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
                       <div className="bg-white p-2 rounded-lg border border-slate-200">
                         <span className="text-[10px] text-slate-400 block font-sans">IGST</span>
                         <span className="font-bold text-slate-800">
@@ -435,7 +449,7 @@ export default function Gstr3bPortalToolsModal({
                   </div>
 
                   {breakupList.map((row, idx) => (
-                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 grid grid-cols-5 gap-2 text-xs">
+                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                       <div>
                         <label className="block text-[10px] font-semibold text-slate-500 mb-1">Period (MMYYYY)</label>
                         <input

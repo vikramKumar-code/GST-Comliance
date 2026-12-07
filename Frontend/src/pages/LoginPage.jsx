@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import GoogleLoginButton from '../components/GoogleLoginButton';
 import { signin } from '../api/auth.api';
@@ -27,6 +27,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -55,12 +62,14 @@ export default function LoginPage() {
 
     // ✅ Client-side validation
     if (!isValidEmail(email)) {
-      setError('Please enter a valid email address.');
+      setError('Please enter a valid email address (for example, name@company.com).');
+      document.getElementById('email')?.focus();
       return;
     }
 
     if (password.length < 6) {
       setError('Password must be at least 6 characters long.');
+      document.getElementById('password')?.focus();
       return;
     }
 
@@ -78,7 +87,8 @@ export default function LoginPage() {
         loginSuccess(res);
 
         // ✅ Show success message briefly before redirect
-        setTimeout(() => {
+        if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = setTimeout(() => {
           if (res.isSuperAdmin || res.user?.isSuperAdmin || res.user?.systemRole === 'SUPER_ADMIN') {
             navigate('/admin', { replace: true });
           } else {
@@ -135,7 +145,7 @@ export default function LoginPage() {
       {/* ====================================================================
           LEFT SHOWCASE PANEL (Enterprise Fintech Theme)
           ==================================================================== */}
-      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-navy-950 via-brand-950 to-navy-900 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
         {/* Subtle grid background pattern */}
         <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1px,transparent_1px)] [background-size:20px_20px] pointer-events-none opacity-60" />
         <div className="absolute top-1/4 -left-20 w-80 h-80 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -235,7 +245,7 @@ export default function LoginPage() {
           ==================================================================== */}
       <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
         {/* Top Utility Bar */}
-        <div className="flex items-center justify-between pb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-6">
           <Link
             to="/"
             className="text-slate-500 hover:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -287,6 +297,7 @@ export default function LoginPage() {
           {/* ✅ Error Notification with auto-dismiss */}
           {error && (
             <div
+              id="login-error"
               className="p-3.5 rounded-xl bg-danger-50 border border-danger-200 text-danger-700 text-xs flex items-start gap-2.5 mb-4"
               role="alert"
               aria-live="assertive"
@@ -294,8 +305,9 @@ export default function LoginPage() {
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="flex-1">{error}</span>
               <button
+                type="button"
                 onClick={() => setError('')}
-                className="text-danger-500 hover:text-danger-700 font-bold"
+                className="text-danger-500 hover:text-danger-700 font-bold cursor-pointer px-1"
                 aria-label="Dismiss error"
               >
                 ×
@@ -321,7 +333,7 @@ export default function LoginPage() {
               {/* Email Field */}
               <div>
                 <label htmlFor="email" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Email Address
+                  Email Address <span className="text-rose-600" aria-hidden="true">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
@@ -345,7 +357,7 @@ export default function LoginPage() {
               <div>
                 <div className="flex justify-between items-center mb-1.5">
                   <label htmlFor="password" className="block text-xs font-semibold text-slate-700">
-                    Password
+                    Password <span className="text-rose-600" aria-hidden="true">*</span>
                   </label>
                   <button
                     type="button"

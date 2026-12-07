@@ -1,8 +1,11 @@
 import { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { X, Search, Building2, Info } from 'lucide-react';
+import { X, Search, Building2, Info, MoreHorizontal, CheckCircle2, Ban } from 'lucide-react';
 import Button from '../ui/Button';
+import { DropdownMenu } from '../ui/DropdownMenu';
+import { ActionMenu } from '../ui/ActionMenu';
+import ConfirmDialog from '../common/ConfirmDialog';
 import { TableEmptyState } from './EmptyStates';
 import useFocusTrap from '../../hooks/useFocusTrap';
 import usePagination from '../../hooks/usePagination';
@@ -21,8 +24,9 @@ export function InvoiceDrilldownModal({
   onIncludeAll
 }) {
   const [tableSearch, setTableSearch] = useState('');
+  const [showExcludeConfirm, setShowExcludeConfirm] = useState(false);
 
-  const modalRef = useFocusTrap(Boolean(activeSection), onClose);
+  const modalRef = useFocusTrap(Boolean(activeSection) && !showExcludeConfirm, onClose);
 
   // Filter items by search query
   const searchTerm = tableSearch.toLowerCase().trim();
@@ -51,6 +55,9 @@ export function InvoiceDrilldownModal({
 
   const IconComp = activeSection.icon;
   const includedCount = modalFilteredItems.filter((i) => !i.isExcluded).length;
+  const excludableCount = modalFilteredItems.filter(
+    (item) => !item?.isPortal && !item?.isHsnRow && !item?.isDocRow && String(item?._id ?? '').trim()
+  ).length;
 
   return createPortal(
     <div
@@ -110,22 +117,35 @@ export function InvoiceDrilldownModal({
           <div className="flex items-center gap-2 text-xs flex-wrap">
             {!isPortalGstr1Active && activeSection.key !== 'hsn' && activeSection.key !== 'docIssue' && (
               <>
-                <Button
+                <DropdownMenu
+                  label="More Actions"
+                  icon={MoreHorizontal}
                   variant="outline"
                   size="sm"
-                  onClick={() => onExcludeAll(modalFilteredItems)}
-                  className="text-rose-700 border-rose-300 hover:bg-rose-50"
-                >
-                  Exclude All
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onIncludeAll(modalFilteredItems)}
-                  className="text-emerald-700 border-emerald-300 hover:bg-emerald-50"
-                >
-                  Include All
-                </Button>
+                  align="right"
+                  ariaLabel="Bulk invoice inclusion actions"
+                  items={[
+                    {
+                      id: 'include-all',
+                      label: `Include All (${modalFilteredItems.length})`,
+                      icon: CheckCircle2,
+                      onClick: () => onIncludeAll(modalFilteredItems),
+                      disabled: modalFilteredItems.length === 0,
+                    },
+                    {
+                      id: 'divider-excl',
+                      divider: true,
+                    },
+                    {
+                      id: 'exclude-all',
+                      label: `Exclude All Filtered (${excludableCount})`,
+                      icon: Ban,
+                      danger: true,
+                      disabled: excludableCount === 0,
+                      onClick: () => setShowExcludeConfirm(true),
+                    },
+                  ]}
+                />
                 <span className="text-slate-300">|</span>
               </>
             )}
@@ -255,7 +275,7 @@ export function InvoiceDrilldownModal({
                     <th className="py-3 px-3 text-right">IGST (₹)</th>
                     <th className="py-3 px-3 text-right">CGST+SGST (₹)</th>
                     <th className="py-3 px-3 text-right">Grand Total (₹)</th>
-                    <th className="py-3 px-3 text-center">Action</th>
+                    <th className="py-3 px-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -312,7 +332,7 @@ export function InvoiceDrilldownModal({
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
                           {formatCurrency(item.grandTotal || 0)}
                         </td>
-                        <td className="py-2.5 px-3 text-center">
+                        <td className="py-2.5 px-3 text-right">
                           {item.isPortal ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               ✓ Filed on Portal
@@ -320,27 +340,37 @@ export function InvoiceDrilldownModal({
                           ) : item.isHsnRow || item.isDocRow ? (
                             <span className="text-[10px] text-slate-400 font-medium">System Row</span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => onToggleExclude(item._id)}
-                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition shadow-2xs cursor-pointer ${
-                                isExcluded
-                                  ? 'bg-brand-50 text-brand-700 border border-brand-300 hover:bg-brand-100'
-                                  : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                              }`}
-                              title={
-                                isExcluded
-                                  ? 'Include this invoice back in the GSTR-1 return filing'
-                                  : 'Exclude this invoice from GSTR-1 (Invoice stays safely saved in DB)'
-                              }
-                              aria-label={
-                                isExcluded
-                                  ? `Include ${item.invoiceNumber}`
-                                  : `Exclude ${item.invoiceNumber}`
-                              }
-                            >
-                              {isExcluded ? '✓ Include Back' : '✕ Exclude'}
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {isExcluded && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Excluded
+                                </span>
+                              )}
+                              <ActionMenu
+                                ariaLabel={
+                                  isExcluded
+                                    ? `Actions for excluded invoice ${item.invoiceNumber}`
+                                    : `Actions for invoice ${item.invoiceNumber}`
+                                }
+                                items={[
+                                  isExcluded
+                                    ? {
+                                        id: 'include',
+                                        label: 'Include Back in GSTR-1',
+                                        icon: CheckCircle2,
+                                        onClick: () => onToggleExclude(item._id),
+                                      }
+                                    : {
+                                        id: 'exclude',
+                                        label: 'Exclude from GSTR-1',
+                                        description: 'Invoice stays safely saved in DB',
+                                        icon: Ban,
+                                        danger: true,
+                                        onClick: () => onToggleExclude(item._id),
+                                      },
+                                ]}
+                              />
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -391,6 +421,20 @@ export function InvoiceDrilldownModal({
           </Button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={showExcludeConfirm}
+        title="Exclude Filtered Invoices"
+        message={`Exclude all ${excludableCount} matching invoices from this GSTR-1 return payload? Your saved invoices will remain in your books.`}
+        confirmLabel="Exclude All"
+        cancelLabel="Cancel"
+        isDestructive
+        onConfirm={() => {
+          setShowExcludeConfirm(false);
+          onExcludeAll(modalFilteredItems);
+        }}
+        onCancel={() => setShowExcludeConfirm(false)}
+      />
     </div>,
     document.body
   );

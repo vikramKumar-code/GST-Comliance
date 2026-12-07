@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { FileCode2, X, Check, Copy, Download, FileText } from 'lucide-react';
 import Button from '../ui/Button';
+import { DropdownMenu } from '../ui/DropdownMenu';
+import { useToast } from '../ui/toastContext';
 import useFocusTrap from '../../hooks/useFocusTrap';
 import { safeCopyToClipboard, downloadOfflineJson, downloadTallyXml } from '../../utils/returnHelpers';
 
@@ -16,7 +18,18 @@ export function JsonViewerModal({
   period
 }) {
   const [copiedJson, setCopiedJson] = useState(false);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
+  const toast = useToast();
   const modalRef = useFocusTrap(isOpen, onClose);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -26,23 +39,27 @@ export function JsonViewerModal({
     const success = await safeCopyToClipboard(JSON.stringify(payload, null, 2));
     if (success) {
       setCopiedJson(true);
-      setTimeout(() => setCopiedJson(false), 2000);
+      toast.success('JSON payload copied to clipboard.');
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedJson(false);
+      }, 2000);
     } else {
-      alert('Failed to copy to clipboard. Please try again.');
+      toast.error('Unable to copy to clipboard. Check browser clipboard permissions.');
     }
   };
 
   const handleDownloadOfflineJson = () => {
     const success = downloadOfflineJson(prepareData, authGstin, period);
     if (!success) {
-      alert('Failed to download file. Please try again.');
+      toast.error('Unable to download the JSON file right now. Please try again.');
     }
   };
 
   const handleDownloadTallyXml = () => {
     const success = downloadTallyXml(prepareData, authGstin, period);
     if (!success) {
-      alert('Failed to download XML file. Please try again.');
+      toast.error('Unable to download the Tally XML file right now. Please try again.');
     }
   };
 
@@ -96,24 +113,30 @@ export function JsonViewerModal({
               )}
               <span>{copiedJson ? 'Copied!' : 'Copy JSON'}</span>
             </Button>
-            <Button
-              variant="outline"
+            <DropdownMenu
+              label="Export"
+              icon={Download}
+              variant="primary"
               size="sm"
-              onClick={handleDownloadOfflineJson}
-              className="border-indigo-500/50 text-indigo-300 hover:bg-indigo-950/60"
-            >
-              <Download className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
-              <span>Download GST Offline JSON</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleDownloadTallyXml}
-              className="border-emerald-500/50 text-emerald-300 hover:bg-emerald-950/60"
-            >
-              <FileText className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
-              <span>Download Tally XML</span>
-            </Button>
+              align="left"
+              ariaLabel="Export GSTR-1 payload"
+              items={[
+                {
+                  id: 'offline-json',
+                  label: 'Download GST Offline JSON',
+                  description: 'Official GSTN portal schema JSON',
+                  icon: Download,
+                  onClick: handleDownloadOfflineJson,
+                },
+                {
+                  id: 'tally-xml',
+                  label: 'Download Tally XML',
+                  description: 'Accounting voucher XML export',
+                  icon: FileText,
+                  onClick: handleDownloadTallyXml,
+                },
+              ]}
+            />
           </div>
           <Button
             variant="outline"

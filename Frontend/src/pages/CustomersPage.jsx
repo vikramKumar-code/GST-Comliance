@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import {
   Users,
   Plus,
-  Search,
   Edit2,
   Trash2,
   CheckCircle2,
@@ -30,6 +31,8 @@ import {
   Select,
   Modal,
   Badge,
+  SearchInput,
+  TablePagination,
 } from '../components/ui';
 
 const INITIAL_FORM = {
@@ -54,10 +57,34 @@ export default function CustomersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 300);
   const [showModal, setShowModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState(null);
+  const mountedRef = useRef(true);
+  const fetchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const {
+    currentPage,
+    totalPages,
+    totalItems: totalCustomersCount,
+    pageSize,
+    paginatedItems: paginatedCustomers,
+    nextPage,
+    prevPage,
+    hasNextPage,
+    hasPrevPage,
+    resetPage,
+  } = usePagination(customers, 25);
 
   // Confirm delete dialog state
   const [deleteTargetId, setDeleteTargetId] = useState(null);
@@ -121,15 +148,21 @@ export default function CustomersPage() {
   }, []);
 
   const fetchCustomers = useCallback(async (query = '') => {
+    const reqId = ++fetchReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await listCustomers({ q: query });
+      if (!mountedRef.current || reqId !== fetchReqIdRef.current) return;
       setCustomers(res.data || []);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -137,13 +170,14 @@ export default function CustomersPage() {
     let isMounted = true;
     Promise.resolve().then(() => {
       if (isMounted) {
-        fetchCustomers(searchQuery);
+        resetPage();
+        fetchCustomers(debouncedSearchQuery);
       }
     });
     return () => {
       isMounted = false;
     };
-  }, [fetchCustomers, searchQuery, user?.workspaceId]);
+  }, [fetchCustomers, resetPage, debouncedSearchQuery, user?.workspaceId]);
 
   // Open modal if URL has ?action=new
   useEffect(() => {
@@ -160,6 +194,9 @@ export default function CustomersPage() {
 
   const handleOpenEdit = (customer) => {
     setEditingCustomer(customer);
+    setModalError(null);
+    setGstinVerifySuccess(null);
+    setGstinVerifyError(null);
     setFormData({
       name: customer.name || '',
       companyName: customer.companyName || '',
@@ -179,10 +216,13 @@ export default function CustomersPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (!formData.name.trim()) {
+      setModalError('Please enter the customer or contact name.');
+      return;
+    }
 
     setSaving(true);
-    setError(null);
+    setModalError(null);
 
     const pos =
       formData.placeOfSupply.trim() ||
@@ -215,7 +255,7 @@ export default function CustomersPage() {
       setShowModal(false);
       fetchCustomers(searchQuery);
     } catch (err) {
-      setError(err);
+      setModalError(err);
     } finally {
       setSaving(false);
     }
@@ -257,18 +297,15 @@ export default function CustomersPage() {
       {/* Search Bar & Counter */}
       <Card className="p-3.5 bg-slate-50/60">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <Search className="w-3.5 h-3.5" />
-            </span>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by customer name, company, GSTIN, phone..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-hidden focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/10 transition"
-            />
-          </div>
+          <SearchInput
+            size="sm"
+            ariaLabel="Search customers"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery('')}
+            placeholder="Search by customer name, company, GSTIN, phone..."
+            className="flex-1 max-w-md"
+          />
 
           <div className="text-xs text-slate-500 font-medium">
             Showing <strong className="font-mono text-slate-700">{customers.length}</strong> registered clients
@@ -283,7 +320,8 @@ export default function CustomersPage() {
             <Loader message="Loading customer records..." />
           </div>
         ) : customers.length > 0 ? (
-          <div className="overflow-x-auto">
+          <>
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
                 <tr>
@@ -311,7 +349,7 @@ export default function CustomersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {customers.map((c) => (
+                {paginatedCustomers.map((c) => (
                   <tr key={c._id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 font-semibold text-slate-900">
                       {c.name}
@@ -369,6 +407,18 @@ export default function CustomersPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalCustomersCount}
+            pageSize={pageSize}
+            onPrev={prevPage}
+            onNext={nextPage}
+            hasPrevPage={hasPrevPage}
+            hasNextPage={hasNextPage}
+            itemLabel="customers"
+          />
+          </>
         ) : (
           <div className="py-16 text-center text-slate-400">
             <Users className="w-10 h-10 mx-auto mb-2 text-slate-300" />
@@ -409,9 +459,10 @@ export default function CustomersPage() {
               Cancel
             </Button>
             <Button
+              type="submit"
+              form="customer-form"
               variant="primary"
               size="sm"
-              onClick={handleSave}
               isLoading={saving}
             >
               {editingCustomer ? 'Save Changes' : 'Create Customer'}
@@ -419,7 +470,8 @@ export default function CustomersPage() {
           </>
         }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="customer-form" onSubmit={handleSave} className="space-y-4">
+          <ErrorMessage error={modalError} onRetry={() => setModalError(null)} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
               label="Contact / Primary Name *"
@@ -454,11 +506,12 @@ export default function CustomersPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label htmlFor="customer-gstin-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 GSTIN (15 Alphanumeric)
               </label>
               <div className="flex items-center gap-1.5">
                 <input
+                  id="customer-gstin-input"
                   type="text"
                   value={formData.gstin}
                   onChange={(e) => {
@@ -474,7 +527,7 @@ export default function CustomersPage() {
                   }}
                   placeholder="29AABCU9603R1Z2"
                   maxLength={15}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-surface-border font-mono uppercase bg-white focus:outline-hidden focus:border-indigo-600"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-mono uppercase bg-white focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
                 />
                 <Button
                   type="button"

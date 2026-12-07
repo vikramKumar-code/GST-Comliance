@@ -1,11 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { importInvoices, importBills } from '../api/import.api';
 import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import PeriodSelector from '../components/PeriodSelector';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { getLastMonthPeriod } from '../utils/validators';
 import {
   parseFlipkartGstrReport,
@@ -71,8 +71,10 @@ const SAMPLE_PURCHASES = [
     'Bill Number': 'BILL-001',
     'Bill Date': '30-10-2026',
     'Document Type': 'INVOICE',
+    'Category': 'Inventory',
     'Vendor Name': 'Godrej Supplies Ltd',
     'Vendor GSTIN': '06AAACG1234D1Z9',
+    'Vendor State': '06',
     'Place of Supply': '06',
     'Item Name': 'Raw Metal Sheets',
     'HSN/SAC': '7208',
@@ -82,10 +84,15 @@ const SAMPLE_PURCHASES = [
     'Discount': 0,
     'Taxable Amount': 3500,
     'GST Rate (%)': 18,
+    'Tax Preference': 'TAXABLE',
     'IGST Amount': 0,
     'CGST Amount': 315,
     'SGST Amount': 315,
-    'Total Amount': 4130
+    'Cess Rate (%)': 0,
+    'Cess Amount': 0,
+    'Total Amount': 4130,
+    'RCM': false,
+    'ITC Eligible': true
   }
 ];
 
@@ -102,21 +109,109 @@ export default function ExcelImportPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+  const fileInputRef = useRef(null);
+  const activeReaderRef = useRef(null);
+  const mountedRef = useRef(true);
+  const fileReadIdRef = useRef(0);
+  const revokeTimerRef = useRef(null);
+  const importLockRef = useRef(false);
+  const sellerGstinFallback = user?.currentWorkspace?.gstin || user?.gstin || '';
+  const sellerStateCode = resolveIndianStateCode(user?.currentWorkspace?.stateCode, '');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (activeReaderRef.current && activeReaderRef.current.readyState === FileReader.LOADING) {
+        activeReaderRef.current.abort();
+      }
+      if (revokeTimerRef.current) {
+        clearTimeout(revokeTimerRef.current);
+      }
+    };
+  }, []);
 
   const flipkartPrepared = useMemo(() => {
     if (!flipkartReport) return null;
     return buildFlipkartImportPayload(flipkartReport, {
       period: flipkartPeriod,
-      sellerGstinFallback: user?.currentWorkspace?.gstin || user?.gstin || ''
+      sellerGstinFallback
     });
-  }, [flipkartReport, flipkartPeriod, user]);
+  }, [flipkartReport, flipkartPeriod, sellerGstinFallback]);
+
+  const salesDistribution = useMemo(() => {
+    if (importType !== 'sales' || parsedRows.length === 0) return null;
+    const b2bRows = [];
+    const b2clRows = [];
+    const b2csRows = [];
+    const cdnrRows = [];
+    const expRows = [];
+    const nilRows = [];
+    const ecomRows = [];
+
+    for (const row of parsedRows) {
+      if (!row || typeof row !== 'object') continue;
+      const docType = String(row['Document Type'] || row['documentType'] || 'INVOICE').toUpperCase();
+      const rawPos = String(
+        row['Place of Supply'] ||
+        row['Delivered State Code'] ||
+        row['Delivered State (PoS)'] ||
+        row['pos'] ||
+        ''
+      ).trim();
+      const pos = resolveIndianStateCode(rawPos, rawPos);
+      const gstin = String(row['Customer GSTIN'] || row['customerGstin'] || '').trim().toUpperCase();
+      const rawAmount = row['Total Amount'] ?? row['totalAmount'] ?? 0;
+      const totalAmount =
+        typeof rawAmount === 'number'
+          ? (Number.isFinite(rawAmount) ? rawAmount : 0)
+          : (parseFloat(String(rawAmount).replace(/[^0-9.-]/g, '')) || 0);
+      const taxPref = String(row['Tax Preference'] || row['taxPreference'] || 'TAXABLE').trim().toUpperCase();
+      const ecomTable = String(row['E-Commerce Table'] || row['ecomReportingTable'] || '').trim().toUpperCase();
+      const ecomOp = String(row['E-Com Operator GSTIN'] || row['ecomOperatorGstin'] || '').trim();
+
+      if (ecomTable || ecomOp) {
+        ecomRows.push(row);
+      }
+
+      if (docType === 'CREDIT_NOTE' || docType === 'DEBIT_NOTE') {
+        cdnrRows.push(row);
+      } else if (pos === '96' || String(row['isExport'] || row['Is Export']).toLowerCase() === 'true') {
+        expRows.push(row);
+      } else if (['NIL', 'EXEMPT', 'NON_GST'].includes(taxPref)) {
+        nilRows.push(row);
+      } else if (ecomTable === 'SUPECOM_95' || ecomTable === 'ECOM_95') {
+        // Handled strictly in Table 14(b) / Table 15
+      } else if (gstin.length === 15) {
+        b2bRows.push(row);
+      } else if (totalAmount > 100000 && pos.length === 2 && (!sellerStateCode || pos !== sellerStateCode)) {
+        b2clRows.push(row);
+      } else {
+        b2csRows.push(row);
+      }
+    }
+
+    return { b2bRows, b2clRows, b2csRows, cdnrRows, expRows, nilRows, ecomRows };
+  }, [importType, parsedRows, sellerStateCode]);
+
+  const previewHeaders = useMemo(
+    () => (parsedRows.length > 0 ? Object.keys(parsedRows[0] || {}).slice(0, 6) : []),
+    [parsedRows]
+  );
 
   const resetState = () => {
+    fileReadIdRef.current += 1;
+    if (activeReaderRef.current && activeReaderRef.current.readyState === FileReader.LOADING) {
+      activeReaderRef.current.abort();
+    }
     setSelectedFile(null);
     setParsedRows([]);
     setFlipkartReport(null);
     setError(null);
     setResult(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleDrag = (e) => {
@@ -128,13 +223,27 @@ export default function ExcelImportPage() {
 
   const processFile = (file) => {
     if (!file) return;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name || '')) {
+      setError(new Error('Unsupported file format. Please upload an .xlsx, .xls, or .csv file.'));
+      return;
+    }
+
     setSelectedFile(file);
     setError(null);
     setResult(null);
 
+    if (activeReaderRef.current && activeReaderRef.current.readyState === FileReader.LOADING) {
+      activeReaderRef.current.abort();
+    }
+
+    const readId = ++fileReadIdRef.current;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    activeReaderRef.current = reader;
+    reader.onload = async (event) => {
       try {
+        const XLSX = await import('xlsx');
+        if (!mountedRef.current || readId !== fileReadIdRef.current) return;
+
         const data = new Uint8Array(event.target.result);
         const workbook = XLSX.read(data, { type: 'array', cellDates: true });
         const firstSheetName = workbook.SheetNames[0];
@@ -143,7 +252,7 @@ export default function ExcelImportPage() {
         }
 
         if (importType === 'sales') {
-          const fkParsed = parseFlipkartGstrReport(workbook);
+          const fkParsed = parseFlipkartGstrReport(workbook, XLSX);
           if (fkParsed) {
             setFlipkartReport(fkParsed);
             setParsedRows([]);
@@ -161,10 +270,12 @@ export default function ExcelImportPage() {
           setParsedRows(rows);
         }
       } catch (err) {
-        setError(new Error('Failed to read spreadsheet: ' + err.message));
+        if (!mountedRef.current || readId !== fileReadIdRef.current) return;
+        setError(new Error('Failed to read spreadsheet: ' + (err?.message || 'Unknown parse error')));
       }
     };
     reader.onerror = () => {
+      if (!mountedRef.current || readId !== fileReadIdRef.current) return;
       setError(new Error('Failed to read file from disk.'));
     };
     reader.readAsArrayBuffer(file);
@@ -186,11 +297,14 @@ export default function ExcelImportPage() {
   };
 
   const handleImport = async () => {
+    if (importLockRef.current) return;
+
     if (flipkartReport && flipkartPrepared) {
       if (flipkartPrepared.rows.length === 0 && flipkartPrepared.docSeries.length === 0) {
         setError(new Error('No net taxable supplies or document series found in this Flipkart report.'));
         return;
       }
+      importLockRef.current = true;
       setLoading(true);
       setError(null);
       setResult(null);
@@ -200,16 +314,18 @@ export default function ExcelImportPage() {
           docSeries: flipkartPrepared.docSeries,
           sellerGstin: flipkartReport.sellerGstin || ''
         });
-        setResult(res);
+        if (mountedRef.current) setResult(res);
       } catch (err) {
-        setError(err);
+        if (mountedRef.current) setError(err);
       } finally {
-        setLoading(false);
+        importLockRef.current = false;
+        if (mountedRef.current) setLoading(false);
       }
       return;
     }
 
     if (parsedRows.length === 0) return;
+    importLockRef.current = true;
     setLoading(true);
     setError(null);
     setResult(null);
@@ -221,15 +337,16 @@ export default function ExcelImportPage() {
       } else {
         res = await importBills(parsedRows, { skipDuplicates });
       }
-      setResult(res);
+      if (mountedRef.current) setResult(res);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current) setError(err);
     } finally {
-      setLoading(false);
+      importLockRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   };
 
-  const handleDownload = (format = 'xlsx') => {
+  const handleDownload = async (format = 'xlsx') => {
     try {
       const isSales = importType === 'sales';
       const filename = isSales
@@ -238,30 +355,49 @@ export default function ExcelImportPage() {
       const data = isSales ? SAMPLE_SALES : SAMPLE_PURCHASES;
       const sheetName = isSales ? 'Sales Invoices' : 'Purchase Bills';
 
-      const ws = XLSX.utils.json_to_sheet(data);
-      if (format === 'xlsx') {
-        const standardCols = [
-          { wch: 16 }, // Invoice/Bill Number
-          { wch: 14 }, // Date
-          { wch: 16 }, // Document Type
-          { wch: 22 }, // Party Name
-          { wch: 18 }, // Party GSTIN
-          { wch: 16 }, // Place of Supply
-          { wch: 22 }, // Item Name
-          { wch: 12 }, // HSN/SAC
-          { wch: 12 }, // Unit (UQC)
-          { wch: 10 }, // Quantity
-          { wch: 10 }, // Rate
-          { wch: 10 }, // Discount
-          { wch: 16 }, // Taxable Amount
-          { wch: 14 }, // GST Rate (%)
-          { wch: 14 }, // IGST Amount
-          { wch: 14 }, // CGST Amount
-          { wch: 14 }, // SGST Amount
-          { wch: 16 }  // Total Amount
+      // Lightweight native CSV download without loading xlsx bundle
+      if (format === 'csv') {
+        const headers = Object.keys(data[0] || {});
+        const csvLines = [
+          headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(','),
+          ...data.map((row) =>
+            headers.map((h) => `"${String(row[h] ?? '').replace(/"/g, '""')}"`).join(',')
+          ),
         ];
-        ws['!cols'] = standardCols;
+        const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        if (revokeTimerRef.current) clearTimeout(revokeTimerRef.current);
+        revokeTimerRef.current = setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
       }
+
+      const XLSX = await import('xlsx');
+      const ws = XLSX.utils.json_to_sheet(data);
+      const standardCols = [
+        { wch: 16 }, // Invoice/Bill Number
+        { wch: 14 }, // Date
+        { wch: 16 }, // Document Type
+        { wch: 22 }, // Party Name
+        { wch: 18 }, // Party GSTIN
+        { wch: 16 }, // Place of Supply
+        { wch: 22 }, // Item Name
+        { wch: 12 }, // HSN/SAC
+        { wch: 12 }, // Unit (UQC)
+        { wch: 10 }, // Quantity
+        { wch: 10 }, // Rate
+        { wch: 10 }, // Discount
+        { wch: 16 }, // Taxable Amount
+        { wch: 14 }, // GST Rate (%)
+        { wch: 14 }, // IGST Amount
+        { wch: 14 }, // CGST Amount
+        { wch: 14 }, // SGST Amount
+        { wch: 16 }  // Total Amount
+      ];
+      ws['!cols'] = standardCols;
 
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, sheetName);
@@ -318,31 +454,23 @@ export default function ExcelImportPage() {
 
         {/* Import Type Selector */}
         <div className="card border shadow-sm bg-white p-3 mb-4">
-          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <div>
-              <span className="fw-semibold text-dark me-2 small">Select Module to Import:</span>
-              <div className="btn-group btn-group-sm" role="group">
-                <button
-                  type="button"
-                  className={`btn ${importType === 'sales' ? 'btn-primary' : 'btn-outline-secondary'}`}
-                  onClick={() => {
-                    setImportType('sales');
-                    resetState();
-                  }}
-                >
-                  📤 Sales Invoices
-                </button>
-                <button
-                  type="button"
-                  className={`btn ${importType === 'bills' ? 'btn-primary' : 'btn-outline-secondary'}`}
-                  onClick={() => {
-                    setImportType('bills');
-                    resetState();
-                  }}
-                >
-                  📥 Purchase Bills
-                </button>
-              </div>
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+            <div className="d-flex align-items-center flex-wrap gap-2">
+              <span className="fw-semibold text-dark small">Select Module to Import:</span>
+              <SegmentedControl
+                ariaLabel="Select import module type"
+                size="sm"
+                value={importType}
+                onChange={(val) => {
+                  if (loading) return;
+                  setImportType(val);
+                  resetState();
+                }}
+                options={[
+                  { value: 'sales', label: 'Sales Invoices' },
+                  { value: 'bills', label: 'Purchase Bills' },
+                ]}
+              />
             </div>
             <div className="d-flex align-items-center gap-2">
               <button
@@ -374,31 +502,45 @@ export default function ExcelImportPage() {
           </h2>
 
           <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Upload ${importType === 'sales' ? 'Sales Invoices' : 'Purchase Bills'} spreadsheet`}
             className={`border rounded-3 p-5 text-center ${dragActive ? 'border-primary bg-primary-subtle' : 'border-dashed bg-light'}`}
             style={{ borderStyle: 'dashed', borderWidth: '2px', cursor: 'pointer' }}
             onDragEnter={handleDrag}
             onDragLeave={handleDrag}
             onDragOver={handleDrag}
             onDrop={handleDrop}
-            onClick={() => document.getElementById('excelFileInput')?.click()}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
           >
-            <div className="fs-1 mb-2">📊</div>
+            <div className="fs-1 mb-2" aria-hidden="true">📊</div>
             <div className="fw-semibold text-dark mb-1">
               {selectedFile ? selectedFile.name : 'Choose an Excel (.xlsx, .xls) or CSV (.csv) file or drag and drop it here'}
             </div>
             <div className="text-muted small mb-3">
               Supports standard Sales/Purchase Excel &amp; CSV sheets plus Flipkart GSTR-1 &amp; GSTR-8 multi-sheet reports.
             </div>
+            <label htmlFor="excelFileInput" className="visually-hidden">
+              Select spreadsheet file
+            </label>
             <input
+              ref={fileInputRef}
               id="excelFileInput"
               type="file"
               accept=".xlsx, .xls, .csv"
               className="d-none"
+              onClick={(e) => e.stopPropagation()}
               onChange={handleFileChange}
             />
-            <button type="button" className="btn btn-outline-primary btn-sm">
+            <span className="btn btn-outline-primary btn-sm">
               Browse File
-            </button>
+            </span>
           </div>
 
           {error && (
@@ -450,10 +592,10 @@ export default function ExcelImportPage() {
               {flipkartReport.sellerGstin &&
                 (user?.currentWorkspace?.gstin || user?.gstin) &&
                 flipkartReport.sellerGstin !== String(user?.currentWorkspace?.gstin || user?.gstin).toUpperCase() && (
-                <div className="alert alert-warning py-2 px-3 small mb-3">
-                  ⚠️ Report Seller GSTIN (<strong>{flipkartReport.sellerGstin}</strong>) does not match your active workspace GSTIN (<strong>{user?.currentWorkspace?.gstin || user?.gstin}</strong>).
-                </div>
-              )}
+                  <div className="alert alert-warning py-2 px-3 small mb-3">
+                    ⚠️ Report Seller GSTIN (<strong>{flipkartReport.sellerGstin}</strong>) does not match your active workspace GSTIN (<strong>{user?.currentWorkspace?.gstin || user?.gstin}</strong>).
+                  </div>
+                )}
 
               <div className="row g-2 mb-3">
                 <div className="col-6 col-md-3">
@@ -587,7 +729,7 @@ export default function ExcelImportPage() {
           {/* Parsed Preview Table & GSTR-1 Section Distribution */}
           {parsedRows.length > 0 && !result && (
             <div className="mt-4 pt-3 border-top">
-              <div className="d-flex justify-content-between align-items-center mb-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <span className="small fw-semibold text-dark">
                   Found <span className="badge bg-primary text-white">{parsedRows.length}</span> rows in{' '}
                   <code className="text-dark">{selectedFile?.name}</code>
@@ -604,129 +746,82 @@ export default function ExcelImportPage() {
               </div>
 
               {/* GSTR-1 Section Auto-Distribution Cards */}
-              {importType === 'sales' && (() => {
-                const b2bRows = [];
-                const b2clRows = [];
-                const b2csRows = [];
-                const cdnrRows = [];
-                const expRows = [];
-                const nilRows = [];
-                const ecomRows = [];
+              {salesDistribution && (
+                <div className="mb-4 p-3 bg-slate-50 border rounded-3">
+                  <div className="d-flex align-items-center justify-content-between mb-2">
+                    <span className="small fw-bold text-dark d-flex align-items-center gap-1.5">
+                      <span>📊</span>
+                      <span>Auto-Distributed GSTR-1 Sections Preview</span>
+                    </span>
+                    <span className="text-muted text-[11px]">Based on GSTIN, POS, Amount &amp; E-Com Table</span>
+                  </div>
 
-                for (const row of parsedRows) {
-                  const docType = String(row['Document Type'] || row['documentType'] || 'INVOICE').toUpperCase();
-                  const rawPos = String(
-                    row['Place of Supply'] ||
-                    row['Delivered State Code'] ||
-                    row['Delivered State (PoS)'] ||
-                    row['pos'] ||
-                    ''
-                  ).trim();
-                  const pos = resolveIndianStateCode(rawPos, rawPos);
-                  const gstin = String(row['Customer GSTIN'] || row['customerGstin'] || '').trim().toUpperCase();
-                  const totalAmount = Number(row['Total Amount'] || row['totalAmount'] || 0);
-                  const taxPref = String(row['Tax Preference'] || row['taxPreference'] || 'TAXABLE').trim().toUpperCase();
-                  const ecomTable = String(row['E-Commerce Table'] || row['ecomReportingTable'] || '').trim().toUpperCase();
-                  const ecomOp = String(row['E-Com Operator GSTIN'] || row['ecomOperatorGstin'] || '').trim();
-
-                  if (ecomTable || ecomOp) {
-                    ecomRows.push(row);
-                  }
-
-                  if (docType === 'CREDIT_NOTE' || docType === 'DEBIT_NOTE') {
-                    cdnrRows.push(row);
-                  } else if (pos === '96' || String(row['isExport'] || row['Is Export']).toLowerCase() === 'true') {
-                    expRows.push(row);
-                  } else if (['NIL', 'EXEMPT', 'NON_GST'].includes(taxPref)) {
-                    nilRows.push(row);
-                  } else if (ecomTable === 'SUPECOM_95' || ecomTable === 'ECOM_95') {
-                    // Handled strictly in Table 14(b) / Table 15
-                  } else if (gstin.length === 15) {
-                    b2bRows.push(row);
-                  } else if (totalAmount > 100000 && pos.length === 2) {
-                    b2clRows.push(row);
-                  } else {
-                    b2csRows.push(row);
-                  }
-                }
-
-                return (
-                  <div className="mb-4 p-3 bg-slate-50 border rounded-3">
-                    <div className="d-flex align-items-center justify-content-between mb-2">
-                      <span className="small fw-bold text-dark d-flex align-items-center gap-1.5">
-                        <span>📊</span>
-                        <span>Auto-Distributed GSTR-1 Sections Preview</span>
-                      </span>
-                      <span className="text-muted text-[11px]">Based on GSTIN, POS, Amount &amp; E-Com Table</span>
+                  <div className="row g-2">
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 4 (B2B)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.b2bRows.length} Invoices</div>
+                        <div className="text-[11px] text-primary">Registered Buyers</div>
+                      </div>
                     </div>
 
-                    <div className="row g-2">
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 4 (B2B)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{b2bRows.length} Invoices</div>
-                          <div className="text-[11px] text-primary">Registered Buyers</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 5 (B2CL)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.b2clRows.length} Invoices</div>
+                        <div className="text-[11px] text-indigo-600">Inter-state &gt; ₹1L</div>
                       </div>
+                    </div>
 
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 5 (B2CL)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{b2clRows.length} Invoices</div>
-                          <div className="text-[11px] text-indigo-600">Inter-state &gt; ₹1L</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 7 (B2CS)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.b2csRows.length} Invoices</div>
+                        <div className="text-[11px] text-teal-600">Consumer / Small</div>
                       </div>
+                    </div>
 
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 7 (B2CS)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{b2csRows.length} Invoices</div>
-                          <div className="text-[11px] text-teal-600">Consumer / Small</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 8 (NIL)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.nilRows.length} Invoices</div>
+                        <div className="text-[11px] text-info">Nil / Exempt / Non-GST</div>
                       </div>
+                    </div>
 
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 8 (NIL)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{nilRows.length} Invoices</div>
-                          <div className="text-[11px] text-info">Nil / Exempt / Non-GST</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 9B (CDNR)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.cdnrRows.length} Notes</div>
+                        <div className="text-[11px] text-amber-600">Credit / Debit</div>
                       </div>
+                    </div>
 
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 9B (CDNR)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{cdnrRows.length} Notes</div>
-                          <div className="text-[11px] text-amber-600">Credit / Debit</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 6A (EXP)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.expRows.length} Invoices</div>
+                        <div className="text-[11px] text-purple-600">Exports</div>
                       </div>
+                    </div>
 
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 6A (EXP)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{expRows.length} Invoices</div>
-                          <div className="text-[11px] text-purple-600">Exports</div>
-                        </div>
-                      </div>
-
-                      <div className="col-6 col-md">
-                        <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
-                          <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 14/15 (E-COM)</div>
-                          <div className="fw-bold text-dark fs-6 mt-1">{ecomRows.length} Rows</div>
-                          <div className="text-[11px] text-secondary">E-Com / TCS</div>
-                        </div>
+                    <div className="col-6 col-md">
+                      <div className="p-2.5 bg-white border rounded-2 shadow-2xs">
+                        <div className="text-[10px] text-muted font-monospace fw-bold">TABLE 14/15 (E-COM)</div>
+                        <div className="fw-bold text-dark fs-6 mt-1">{salesDistribution.ecomRows.length} Rows</div>
+                        <div className="text-[11px] text-secondary">E-Com / TCS</div>
                       </div>
                     </div>
                   </div>
-                );
-              })()}
+                </div>
+              )}
 
               {/* Preview Table snippet */}
               <div className="table-responsive border rounded mb-3" style={{ maxHeight: '220px' }}>
                 <table className="table table-sm table-hover mb-0 small">
                   <thead className="table-light sticky-top">
                     <tr>
-                      {Object.keys(parsedRows[0] || {}).slice(0, 6).map((key) => (
+                      {previewHeaders.map((key) => (
                         <th key={key} className="text-nowrap">{key}</th>
                       ))}
                     </tr>
@@ -734,9 +829,16 @@ export default function ExcelImportPage() {
                   <tbody>
                     {parsedRows.slice(0, 5).map((row, i) => (
                       <tr key={i}>
-                        {Object.values(row).slice(0, 6).map((val, idx) => (
-                          <td key={idx} className="text-nowrap">{String(val)}</td>
-                        ))}
+                        {previewHeaders.map((key) => {
+                          const val = row?.[key];
+                          const displayVal =
+                            val instanceof Date
+                              ? val.toLocaleDateString('en-IN')
+                              : String(val ?? '');
+                          return (
+                            <td key={key} className="text-nowrap">{displayVal}</td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
@@ -798,7 +900,7 @@ export default function ExcelImportPage() {
                   </div>
                 </div>
                 <p className="small mb-2">
-                  Processed {result.totalProcessed || parsedRows.length} transaction(s) into your active workspace.
+                  Processed {result.totalProcessed ?? (flipkartPrepared?.rows?.length || parsedRows.length)} transaction(s) into your active workspace.
                 </p>
                 <div className="d-flex gap-2 flex-wrap">
                   {importType === 'sales' ? (
@@ -806,12 +908,12 @@ export default function ExcelImportPage() {
                       <Link to="/returns/gstr1" className="btn btn-sm btn-success fw-semibold">
                         🚀 Proceed to GSTR-1 Preparation →
                       </Link>
-                      <Link to="/invoices" className="btn btn-sm btn-outline-dark fw-semibold">
+                      <Link to="/sales/invoices" className="btn btn-sm btn-outline-dark fw-semibold">
                         📋 View Invoices
                       </Link>
                     </>
                   ) : (
-                    <Link to="/bills" className="btn btn-sm btn-outline-dark fw-semibold">
+                    <Link to="/purchases/bills" className="btn btn-sm btn-outline-dark fw-semibold">
                       📥 View Purchase Bills
                     </Link>
                   )}
@@ -833,7 +935,7 @@ export default function ExcelImportPage() {
                       <li key={idx}>
                         {err.invoiceNumber || err.billNumber ? `[${err.invoiceNumber || err.billNumber}] ` : ''}
                         {err.row ? `Row ${err.row}: ` : ''}
-                        {err.error || err.message}
+                        {err.error || err.message || 'Invalid row data. Please check required fields.'}
                       </li>
                     ))}
                   </ul>
@@ -862,7 +964,7 @@ export default function ExcelImportPage() {
               <div className="p-3 border rounded bg-light">
                 <div className="fw-bold text-dark mb-1">Purchase Bills Format</div>
                 <p className="mb-0">
-                  Includes Bill Number, Bill Date, Document Type, Vendor Name, Vendor GSTIN, Place of Supply, Item Name, HSN/SAC, Unit (UQC), Quantity, Rate, Discount, Taxable Amount, GST Rate (%), IGST, CGST, SGST, and Total Amount.
+                  Includes Bill Number, Bill Date, Document Type (INVOICE/CREDIT_NOTE/DEBIT_NOTE), Category, Vendor Name/GSTIN/State, Place of Supply, Item Name, HSN/SAC, Unit (UQC), Quantity, Rate, Discount, Taxable Amount, GST Rate, Tax Preference, IGST/CGST/SGST, Cess Rate/Amount, Total Amount per line, RCM, and ITC Eligible. For unregistered vendors, enter Vendor State when GST is charged. Use the same bill number and vendor for each line of a multi-item bill. Tax and total values are checked against the calculated values; rows with mismatches are not imported.
                 </p>
               </div>
             </div>

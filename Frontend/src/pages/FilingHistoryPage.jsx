@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getReturnsSummary } from '../api/returns.api';
@@ -8,8 +8,6 @@ import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
 import { formatPeriod, formatDate } from '../utils/format';
-import NilReturnModal from '../components/NilReturnModal';
-import FilingCertificateModal from '../components/FilingCertificateModal';
 import {
   ArrowRight,
   Copy,
@@ -18,6 +16,9 @@ import {
   Award,
 } from 'lucide-react';
 import Button from '../components/ui/Button';
+
+const NilReturnModal = lazy(() => import('../components/NilReturnModal'));
+const FilingCertificateModal = lazy(() => import('../components/FilingCertificateModal'));
 import Badge from '../components/ui/Badge';
 import Card from '../components/ui/Card';
 import PageHeader from '../components/ui/PageHeader';
@@ -34,32 +35,65 @@ export default function FilingHistoryPage() {
   const { user } = useAuth();
   const [period, setPeriod] = useState(getLastMonthPeriod());
   const [filings, setFilings] = useState([]);
+  const [hasFetched, setHasFetched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [nilModalOpen, setNilModalOpen] = useState(false);
   const [copiedArn, setCopiedArn] = useState(null);
   const [selectedCertificate, setSelectedCertificate] = useState(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const workspaceSyncKey = user?.workspaceId || '';
+  const [prevWorkspaceSyncKey, setPrevWorkspaceSyncKey] = useState(workspaceSyncKey);
+  if (workspaceSyncKey !== prevWorkspaceSyncKey) {
+    setPrevWorkspaceSyncKey(workspaceSyncKey);
+    setFilings([]);
+    setHasFetched(false);
+    setError(null);
+  }
 
   const fetchHistory = useCallback(async (p) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getReturnsSummary(p, { fetchRetTrack: true });
-      // ✅ FIX: Robust data extraction - handle both 'filings' and 'data.filings' keys
+      if (!mountedRef.current || reqId !== requestIdRef.current) return;
       const filingsData = data?.filings || data?.data?.filings || [];
       setFilings(Array.isArray(filingsData) ? filingsData : []);
+      setHasFetched(true);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  const handleCopyArn = (arn) => {
-    if (arn) {
-      navigator.clipboard.writeText(arn);
+  const handleCopyArn = async (arn) => {
+    if (!arn) return;
+    try {
+      await navigator.clipboard?.writeText(arn);
       setCopiedArn(arn);
-      setTimeout(() => setCopiedArn(null), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedArn(null);
+      }, 2000);
+    } catch {
+      // Ignore clipboard failure
     }
   };
 
@@ -99,7 +133,16 @@ export default function FilingHistoryPage() {
         </div>
       )}
 
-      {!loading && !error && filings.length === 0 && (
+      {!loading && !error && !hasFetched && (
+        <EmptyState
+          title="Load Period Filing History"
+          description="Select a tax period above and click 'Fetch Filing History' to view official GST acknowledgements and ARNs."
+          actionLabel="Fetch Filing History"
+          onAction={() => fetchHistory(period)}
+        />
+      )}
+
+      {!loading && !error && hasFetched && filings.length === 0 && (
         <EmptyState
           title="No Filing Records for this Period"
           message="No return filing acknowledgments found for this tax period. Try another financial period or check back after filing."
@@ -202,26 +245,31 @@ export default function FilingHistoryPage() {
         </Card>
       )}
 
-      {/* ✅ FIX: Added gstin and username props required by NilReturnModal */}
-      <NilReturnModal
-        isOpen={nilModalOpen}
-        onClose={() => setNilModalOpen(false)}
-        initialPeriod={period}
-        initialType="GSTR1"
-        gstin={user?.gstin}
-        username={user?.portalUsername || user?.email?.split('@')[0]}
-        onSuccess={() => fetchHistory(period)}
-      />
+      <Suspense fallback={null}>
+        {nilModalOpen && (
+          <NilReturnModal
+            isOpen={nilModalOpen}
+            onClose={() => setNilModalOpen(false)}
+            initialPeriod={period}
+            initialType="GSTR1"
+            gstin={user?.gstin}
+            username={user?.portalUsername || user?.email?.split('@')[0]}
+            onSuccess={() => fetchHistory(period)}
+          />
+        )}
 
-      <FilingCertificateModal
-        isOpen={Boolean(selectedCertificate)}
-        onClose={() => setSelectedCertificate(null)}
-        filing={selectedCertificate}
-        workspace={{
-          name: user?.workspaceName || user?.currentWorkspace?.name,
-          gstin: user?.gstin
-        }}
-      />
+        {Boolean(selectedCertificate) && (
+          <FilingCertificateModal
+            isOpen={Boolean(selectedCertificate)}
+            onClose={() => setSelectedCertificate(null)}
+            filing={selectedCertificate}
+            workspace={{
+              name: user?.workspaceName || user?.currentWorkspace?.name,
+              gstin: user?.gstin
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

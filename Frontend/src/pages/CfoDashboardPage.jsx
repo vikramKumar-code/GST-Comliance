@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   TrendingUp,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getDashboard } from '../api/returns.api';
 import { getGstrComparison } from '../api/reports.api';
+import { useAuth } from '../context/AuthContext';
 import { getLastMonthPeriod } from '../hooks/useReturns';
 import PeriodSelector from '../components/PeriodSelector';
 import Loader from '../components/common/Loader';
@@ -28,13 +29,24 @@ import { formatCurrency } from '../utils/format';
 import DrcAuditSimulator from '../components/compliance/DrcAuditSimulator';
 
 export default function CfoDashboardPage() {
+  const { user } = useAuth();
   const [period, setPeriod] = useState(getLastMonthPeriod());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [dashboardData, setDashboardData] = useState(null);
   const [comparisonData, setComparisonData] = useState(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fetchCfoData = useCallback(async (p) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -43,16 +55,29 @@ export default function CfoDashboardPage() {
         getGstrComparison(p),
       ]);
 
+      if (!mountedRef.current || reqId !== requestIdRef.current) return;
+
       if (dashRes.status === 'fulfilled') {
         setDashboardData(dashRes.value);
       }
       if (compRes.status === 'fulfilled') {
         setComparisonData(compRes.value);
       }
+      if (dashRes.status === 'rejected' && compRes.status === 'rejected') {
+        setError(dashRes.reason || compRes.reason);
+      } else if (dashRes.status === 'rejected') {
+        setError(dashRes.reason);
+      } else if (compRes.status === 'rejected') {
+        setError(compRes.reason);
+      }
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -64,7 +89,7 @@ export default function CfoDashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [period, fetchCfoData]);
+  }, [period, user?.workspaceId, fetchCfoData]);
 
   // Derived financial & compliance metrics from real API data
   const outwardSales =
@@ -308,7 +333,7 @@ export default function CfoDashboardPage() {
                 <span className="text-slate-500">GST Portal Gateway: Active</span>
                 <Link
                   to={`/returns?period=${period}`}
-                  className="font-semibold text-indigo-600 hover:text-indigo-800 text-decoration-none flex items-center gap-1"
+                  className="font-semibold text-brand-700 hover:text-brand-900 no-underline flex items-center gap-1"
                 >
                   <span>File Returns</span>
                   <ArrowRight className="w-3.5 h-3.5" />

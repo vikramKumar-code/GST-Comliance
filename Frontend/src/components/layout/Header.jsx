@@ -26,8 +26,9 @@ export default function Header({ onOpenSidebar }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
-  // Close quick action & profile on click outside
+  // Attach listeners only while either header popover is open
   useEffect(() => {
+    if (!quickActionOpen && !profileOpen) return undefined;
     function handleClickOutside(event) {
       if (quickActionRef.current && !quickActionRef.current.contains(event.target)) {
         setQuickActionOpen(false);
@@ -36,9 +37,19 @@ export default function Header({ onOpenSidebar }) {
         setProfileOpen(false);
       }
     }
+    function handleEscape(event) {
+      if (event.key === 'Escape') {
+        setQuickActionOpen(false);
+        setProfileOpen(false);
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [quickActionOpen, profileOpen]);
 
   const handleLogout = async () => {
     await logout();
@@ -73,7 +84,10 @@ export default function Header({ onOpenSidebar }) {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => setQuickActionOpen(!quickActionOpen)}
+            onClick={() => setQuickActionOpen((prev) => !prev)}
+            aria-expanded={quickActionOpen}
+            aria-haspopup="menu"
+            className="!bg-indigo-600 hover:!bg-indigo-700 active:!bg-indigo-800 !border-indigo-700/20 focus-visible:!ring-indigo-500/20"
             leftIcon={<Plus className="w-3.5 h-3.5" />}
             rightIcon={<ChevronDown className="w-3 h-3 opacity-70" />}
             title="Create new business record"
@@ -91,7 +105,8 @@ export default function Header({ onOpenSidebar }) {
               </div>
               <Link
                 to="/sales/invoices"
-                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium text-decoration-none"
+                role="menuitem"
+                className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium no-underline"
                 onClick={() => setQuickActionOpen(false)}
               >
                 <FileText className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
@@ -99,7 +114,8 @@ export default function Header({ onOpenSidebar }) {
               </Link>
               <Link
                 to="/customers"
-                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium text-decoration-none"
+                role="menuitem"
+                className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium no-underline"
                 onClick={() => setQuickActionOpen(false)}
               >
                 <Users className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
@@ -107,7 +123,8 @@ export default function Header({ onOpenSidebar }) {
               </Link>
               <Link
                 to="/items"
-                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium text-decoration-none"
+                role="menuitem"
+                className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium no-underline"
                 onClick={() => setQuickActionOpen(false)}
               >
                 <Package className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
@@ -115,7 +132,8 @@ export default function Header({ onOpenSidebar }) {
               </Link>
               <Link
                 to="/purchases/bills"
-                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium text-decoration-none"
+                role="menuitem"
+                className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-700 hover:text-indigo-600 hover:bg-indigo-50/50 transition font-medium no-underline"
                 onClick={() => setQuickActionOpen(false)}
               >
                 <ShoppingCart className="w-4 h-4 text-slate-400 group-hover:text-indigo-600" />
@@ -130,7 +148,7 @@ export default function Header({ onOpenSidebar }) {
         {user?.isSuperAdmin && (
           <Link
             to="/admin"
-            className="flex items-center gap-1.5 py-1 px-2.5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/20 to-orange-500/10 text-amber-900 border border-amber-300 font-extrabold text-[11px] shadow-2xs hover:bg-amber-100 transition"
+            className="flex items-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 font-bold text-xs shadow-2xs hover:bg-amber-100 transition no-underline"
             title="Open Software Owner / Super Admin Control Deck"
           >
             <Crown className="w-3.5 h-3.5 text-amber-600" />
@@ -143,10 +161,13 @@ export default function Header({ onOpenSidebar }) {
           <button
             type="button"
             onClick={() => setProfileOpen(!profileOpen)}
+            aria-expanded={profileOpen}
+            aria-haspopup="menu"
+            aria-label="Account and workspace profile"
             className="flex items-center gap-2 py-1 px-2 rounded-xl hover:bg-slate-100 transition cursor-pointer border border-transparent hover:border-slate-200"
-            title="View CA Profile & Managed Clients"
+            title="View Profile & Managed Clients"
           >
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-700 via-indigo-600 to-indigo-500 text-white font-bold text-xs flex items-center justify-center shadow-xs border-2 border-white ring-1 ring-indigo-200 shrink-0">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-brand-900 via-brand-800 to-brand-600 text-white font-bold text-xs flex items-center justify-center shadow-xs border-2 border-white ring-1 ring-brand-200 shrink-0">
               {userInitial}
             </div>
             <div className="hidden md:flex flex-col text-left leading-tight">
@@ -155,29 +176,31 @@ export default function Header({ onOpenSidebar }) {
                   {userName}
                 </span>
                 <span
-                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${
-                    user?.isSuperAdmin
+                  className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md border leading-none ${user?.isSuperAdmin
                       ? 'bg-amber-50 text-amber-800 border-amber-300'
                       : user?.workspaceRole === 'ACCOUNTANT'
-                      ? 'bg-blue-50 text-blue-700 border-blue-200'
-                      : 'bg-indigo-50 text-indigo-700 border-indigo-200/80'
-                  }`}
+                        ? 'bg-sky-50 text-sky-800 border-sky-200'
+                        : 'bg-brand-50 text-brand-800 border-brand-200/80'
+                    }`}
                 >
                   {user?.isSuperAdmin ? 'Owner' : user?.workspaceRole === 'ACCOUNTANT' ? 'Accountant' : 'CA / Pro'}
                 </span>
               </div>
-              <span className="text-[10px] text-slate-400 truncate max-w-[140px]">
+              <span className="text-[11px] text-slate-500 truncate max-w-[140px]">
                 {user?.email || 'Authenticated User'}
               </span>
             </div>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block shrink-0" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
           </button>
 
           {profileOpen && (
-            <div className="ct-profile-menu absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-popover border border-slate-200/90 p-2 z-50 animate-in fade-in text-xs divide-y divide-slate-100">
+            <div
+              role="menu"
+              className="ct-profile-menu absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-popover border border-slate-200/90 p-2 z-50 animate-in text-xs divide-y divide-slate-100"
+            >
               <div className="p-3">
                 <div className="flex items-center gap-2.5 mb-2">
-                  <div className="w-9 h-9 rounded-full bg-indigo-600 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-brand-800 text-white font-bold text-sm flex items-center justify-center shrink-0">
                     {userInitial}
                   </div>
                   <div className="min-w-0">
@@ -189,11 +212,11 @@ export default function Header({ onOpenSidebar }) {
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                    ✓ Verified Account
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
+                    Verified Account
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
                     {user?.workspaceRole || 'OWNER'}
                   </span>
                 </div>
@@ -204,7 +227,8 @@ export default function Header({ onOpenSidebar }) {
                 <div className="p-1">
                   <Link
                     to="/admin"
-                    className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-amber-900 bg-amber-50/80 hover:bg-amber-100 transition font-bold"
+                    role="menuitem"
+                    className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-amber-900 bg-amber-50/80 hover:bg-amber-100 transition font-bold no-underline"
                     onClick={() => setProfileOpen(false)}
                   >
                     <Crown className="w-4 h-4 text-amber-600" />
@@ -214,14 +238,14 @@ export default function Header({ onOpenSidebar }) {
               )}
 
               <div className="p-2 space-y-1">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Active Client Managed:
+                <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Active Workspace
                 </div>
-                <div className="px-2.5 py-2 bg-indigo-50/60 rounded-xl border border-indigo-100/90">
+                <div className="px-2.5 py-2 bg-brand-50/60 rounded-lg border border-brand-100">
                   <span className="font-semibold text-slate-900 block truncate text-xs">
                     {user?.workspaceName || user?.currentWorkspace?.name || 'Active Client'}
                   </span>
-                  <span className="font-mono text-[10px] text-indigo-700 font-semibold block mt-0.5">
+                  <span className="font-mono text-[11px] text-brand-800 font-semibold block mt-0.5">
                     {user?.gstin ? `GSTIN: ${user.gstin}` : 'No GSTIN Linked'}
                   </span>
                 </div>
@@ -230,18 +254,20 @@ export default function Header({ onOpenSidebar }) {
               <div className="p-1 space-y-0.5">
                 <Link
                   to="/settings"
-                  className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 hover:text-indigo-600 transition font-medium"
+                  role="menuitem"
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-50 hover:text-brand-800 transition font-medium no-underline"
                   onClick={() => setProfileOpen(false)}
                 >
                   <Settings className="w-4 h-4 text-slate-400" />
-                  <span>Account & Client Settings</span>
+                  <span>Account &amp; Client Settings</span>
                 </Link>
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={handleLogout}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-600 hover:bg-rose-50 transition cursor-pointer font-medium text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-700 hover:bg-rose-50 transition cursor-pointer font-medium text-left"
                 >
-                  <LogOut className="w-4 h-4 text-rose-500" />
+                  <LogOut className="w-4 h-4 text-rose-600" />
                   <span>Sign Out</span>
                 </button>
               </div>

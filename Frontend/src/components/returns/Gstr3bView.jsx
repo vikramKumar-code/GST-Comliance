@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Scale,
   RefreshCw,
@@ -17,13 +17,15 @@ import {
   X
 } from 'lucide-react';
 import Button from '../ui/Button';
+import { ActionMenu } from '../ui/ActionMenu';
 import MetricCard from '../ui/MetricCard';
-import { formatCurrency, formatPeriod } from '../../utils/format';
+import { formatCurrency, formatDate, formatPeriod } from '../../utils/format';
 import { computeGstr3bHubPreview } from '../../utils/returnHelpers';
 import { getCashLedgerBalance, saveGstr3b } from '../../api/returns.api';
-import ChallanModal from './ChallanModal';
-import OpeningBalanceModal from './OpeningBalanceModal';
-import Gstr3bPortalToolsModal from './Gstr3bPortalToolsModal';
+
+const ChallanModal = lazy(() => import('./ChallanModal'));
+const OpeningBalanceModal = lazy(() => import('./OpeningBalanceModal'));
+const Gstr3bPortalToolsModal = lazy(() => import('./Gstr3bPortalToolsModal'));
 
 /**
  * GSTR-3B summary view with In-App Challan (PMT-06) and Live Cash/ITC Ledger reconciliation
@@ -68,7 +70,9 @@ export function Gstr3bView({
   outwardLiability,
   rcmLiability,
   g3bItcAvailable,
-  onFetchGstr3b
+  gstr3bFiling = null,
+  gstr3bReadyFiling = null,
+  onFetchGstr3b,
 }) {
   const [isChallanModalOpen, setIsChallanModalOpen] = useState(false);
   const [isOpeningBalanceModalOpen, setIsOpeningBalanceModalOpen] = useState(false);
@@ -76,17 +80,24 @@ export function Gstr3bView({
   const [savingDraft, setSavingDraft] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState(null);
   const [saveErrorMsg, setSaveErrorMsg] = useState(null);
+  const savingDraftLockRef = useRef(false);
+
+  const is3bFiled = Boolean(gstr3bFiling && (gstr3bFiling.arn || String(gstr3bFiling.status || '').toUpperCase() === 'FILED'));
+  const is3bDraftSaved = Boolean(!is3bFiled && gstr3bReadyFiling);
 
   const handleSaveDraft = async () => {
+    if (savingDraftLockRef.current || is3bFiled) return;
+    savingDraftLockRef.current = true;
     setSavingDraft(true);
     setSaveSuccessMsg(null);
     setSaveErrorMsg(null);
     try {
       const res = await saveGstr3b(period);
-      setSaveSuccessMsg(res?.message || 'GSTR-3B draft saved to GST portal successfully (RETSAVE)!');
+      setSaveSuccessMsg(res?.message || 'GSTR-3B draft saved to GST portal successfully.');
     } catch (err) {
-      setSaveErrorMsg(err?.response?.data?.message || err?.message || 'Failed to save GSTR-3B draft to portal.');
+      setSaveErrorMsg(err?.message || 'Unable to save GSTR-3B draft to the GST portal right now.');
     } finally {
+      savingDraftLockRef.current = false;
       setSavingDraft(false);
     }
   };
@@ -247,110 +258,168 @@ export function Gstr3bView({
   return (
     <div className="space-y-4 pt-1">
       {/* Top Banner with Action Buttons */}
-      <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3 text-xs">
-          <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-            <Scale className="w-5 h-5" />
+      <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-200 text-purple-950 flex flex-col gap-3 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs">
+            <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <strong className="text-sm text-slate-900">GSTR-3B Summary Return &amp; Tax Offsetting</strong>
+                {is3bFiled && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Filed {gstr3bFiling?.arn ? `(${gstr3bFiling.arn})` : ''}
+                  </span>
+                )}
+                {is3bDraftSaved && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                    Draft Saved on Portal
+                  </span>
+                )}
+              </div>
+              <p className="text-slate-600 mt-0.5 mb-0">
+                Live Cash &amp; ITC reconciliation, Form GST PMT-06 Challan generation, and EVC return filing.
+                {gstr3bData?.fetchedAt && (
+                  <span className="ml-2 font-mono text-[11px] text-purple-800 font-semibold">
+                    • Synced: {formatDate(gstr3bData.fetchedAt)}
+                  </span>
+                )}
+              </p>
+            </div>
           </div>
-          <div>
-            <strong className="text-sm">GSTR-3B Summary Return & Tax Offsetting</strong>
-            <p className="opacity-80 mt-0.5">
-              Live Cash & ITC reconciliation, Form GST PMT-06 Challan generation, and 1-click filing with EVC.
-            </p>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {is3bFiled ? (
+              <>
+                <ActionMenu
+                  align="right"
+                  ariaLabel="GSTR-3B actions"
+                  items={[
+                    {
+                      id: 'refresh-3b',
+                      label: gstr3bData ? 'Refresh 3B from Portal' : 'Fetch 3B from Portal',
+                      icon: RefreshCw,
+                      onClick: handleRefresh,
+                      disabled: otherReturnsLoading || loadingCashLedger,
+                    },
+                    {
+                      id: 'cash-ledger',
+                      label: loadingCashLedger ? 'Checking Cash Ledger...' : 'Check Cash & ITC Ledger',
+                      icon: Wallet,
+                      onClick: () => fetchCashLedger(true),
+                      disabled: loadingCashLedger,
+                    },
+                    {
+                      id: 'saveob',
+                      label: 'Opening Balance (SAVEOB)',
+                      icon: BookOpen,
+                      onClick: () => setIsOpeningBalanceModalOpen(true),
+                    },
+                    {
+                      id: 'portal-tools',
+                      label: 'Auto-Calc & Portal Tools',
+                      icon: Sparkles,
+                      onClick: () => setIsPortalToolsOpen(true),
+                    },
+                  ]}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled
+                  className="shrink-0 h-9 border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold opacity-95 cursor-not-allowed"
+                  title={`GSTR-3B officially filed${gstr3bFiling?.arn ? ` (ARN: ${gstr3bFiling.arn})` : ''}`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
+                  <span>Already Filed</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                {/* Secondary & Draft/Challan Actions inside Three-Dots Menu */}
+                <ActionMenu
+                  align="right"
+                  ariaLabel="GSTR-3B actions"
+                  items={[
+                    {
+                      id: 'save-3b',
+                      label: savingDraft ? 'Saving 3B...' : 'Save 3B (RETSAVE)',
+                      icon: UploadCloud,
+                      onClick: handleSaveDraft,
+                      disabled: savingDraft || otherReturnsLoading,
+                    },
+                    {
+                      id: 'pay-challan',
+                      label: totalShortage > 0 ? `Pay Shortfall (${formatCurrency(totalShortage)})` : 'Pay Tax (Challan)',
+                      icon: CreditCard,
+                      onClick: () => setIsChallanModalOpen(true),
+                    },
+                    {
+                      id: 'divider-portal',
+                      divider: true,
+                    },
+                    {
+                      id: 'refresh-3b',
+                      label: gstr3bData ? 'Refresh 3B from Portal' : 'Fetch 3B from Portal',
+                      icon: RefreshCw,
+                      onClick: handleRefresh,
+                      disabled: otherReturnsLoading || loadingCashLedger,
+                    },
+                    {
+                      id: 'cash-ledger',
+                      label: loadingCashLedger ? 'Checking Cash Ledger...' : 'Check Cash & ITC Ledger',
+                      icon: Wallet,
+                      onClick: () => fetchCashLedger(true),
+                      disabled: loadingCashLedger,
+                    },
+                    {
+                      id: 'saveob',
+                      label: 'Opening Balance (SAVEOB)',
+                      icon: BookOpen,
+                      onClick: () => setIsOpeningBalanceModalOpen(true),
+                    },
+                    {
+                      id: 'portal-tools',
+                      label: 'Auto-Calc & Portal Tools',
+                      icon: Sparkles,
+                      onClick: () => setIsPortalToolsOpen(true),
+                    },
+                  ]}
+                />
+
+                {/* Nil Return Button (same size as regular filing button) */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleNil}
+                  disabled={hasNonNil3bActivity}
+                  leftIcon={<Zap className="w-3.5 h-3.5 text-amber-600" />}
+                  className="shrink-0 h-9 min-w-[144px] justify-center text-xs font-semibold bg-white text-slate-700 shadow-2xs"
+                  title={
+                    hasNonNil3bActivity
+                      ? 'Unavailable with active liability/ITC'
+                      : 'File Nil GSTR-3B (Rule 67A)'
+                  }
+                >
+                  File Nil Return
+                </Button>
+
+                {/* Regular Return Filing Button (same size as Nil Return button) */}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleEvc}
+                  leftIcon={<ShieldCheck className="w-3.5 h-3.5" />}
+                  className="shrink-0 h-9 min-w-[144px] justify-center text-xs font-semibold bg-purple-700 hover:bg-purple-800 border-purple-800"
+                  title="File GSTR-3B with EVC"
+                >
+                  File GSTR-3B
+                </Button>
+              </>
+            )}
           </div>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRefresh}
-            disabled={otherReturnsLoading || loadingCashLedger}
-            className="shrink-0 border-purple-300 text-purple-800 bg-white hover:bg-purple-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1 ${otherReturnsLoading || loadingCashLedger ? 'animate-spin' : ''}`} />
-            <span>{gstr3bData ? 'Refresh 3B' : 'Fetch 3B'}</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => fetchCashLedger(true)}
-            disabled={loadingCashLedger}
-            className="shrink-0 border-indigo-300 text-indigo-800 bg-white hover:bg-indigo-50"
-          >
-            <Wallet className={`w-3.5 h-3.5 mr-1 ${loadingCashLedger ? 'animate-spin' : ''}`} />
-            <span>Check Cash Ledger</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsChallanModalOpen(true)}
-            className="shrink-0 border-purple-400 text-purple-900 bg-purple-100 hover:bg-purple-200 font-semibold"
-          >
-            <CreditCard className="w-3.5 h-3.5 mr-1 text-purple-700" />
-            <span>Pay Tax (Challan)</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSaveDraft}
-            disabled={savingDraft || otherReturnsLoading}
-            className="shrink-0 border-purple-400 text-purple-900 bg-white hover:bg-purple-50 font-semibold"
-            title="Upload and save monthly GSTR-3B draft to GST Portal (RETSAVE)"
-          >
-            <UploadCloud className={`w-3.5 h-3.5 mr-1 ${savingDraft ? 'animate-spin' : ''}`} />
-            <span>{savingDraft ? 'Saving 3B...' : 'Save 3B (RETSAVE)'}</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsOpeningBalanceModalOpen(true)}
-            className="shrink-0 border-slate-300 text-slate-800 bg-white hover:bg-slate-50 font-medium"
-            title="Manage Electronic Credit Reversal Opening Balance (SAVEOB)"
-          >
-            <BookOpen className="w-3.5 h-3.5 mr-1 text-purple-600" />
-            <span>Opening Bal (SAVEOB)</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsPortalToolsOpen(true)}
-            className="shrink-0 border-indigo-300 text-indigo-900 bg-indigo-50/70 hover:bg-indigo-100 font-semibold"
-            title="GSTN Auto-Calculation, System Interest, RCM & Portal Tools"
-          >
-            <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-600" />
-            <span>Auto-Calc & Tools</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleNil}
-            disabled={hasNonNil3bActivity}
-            title={
-              hasNonNil3bActivity
-                ? `Cannot file Nil return: Non-zero Table 3.1/3.1(d) liability or Table 4 ITC exists. Please use 'File GSTR-3B with EVC'.`
-                : 'File statutory Nil GSTR-3B under Rule 67A'
-            }
-            className="shrink-0 border-purple-300 text-purple-800 bg-white hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Zap className="w-3.5 h-3.5 mr-1" />
-            <span>File Nil GSTR-3B</span>
-          </Button>
-
-          <Button
-            variant="fintech"
-            size="sm"
-            onClick={handleEvc}
-            className="bg-purple-600 hover:bg-purple-700 text-white font-semibold shadow-xs shrink-0"
-          >
-            <ShieldCheck className="w-4 h-4 mr-1.5" />
-            <span>File GSTR-3B with EVC</span>
-          </Button>
         </div>
       </div>
 
@@ -520,7 +589,7 @@ export function Gstr3bView({
       </div>
 
       {/* 4 Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <MetricCard
           title="Table 3.1 Tax Liability"
           value={formatCurrency(totalLiability)}
@@ -532,7 +601,7 @@ export function Gstr3bView({
           title="Table 4 ITC Reported / Available"
           value={g3bItcAvailable != null ? formatCurrency(g3bItcAvailable) : (totalItcBal > 0 ? formatCurrency(totalItcBal) : '₹0')}
           subtitle="Available for offsetting liability"
-          variant="fintech"
+          variant="accent"
           icon={CheckCircle2}
         />
         <MetricCard
@@ -787,54 +856,60 @@ export function Gstr3bView({
       </>
       )}
 
-      {/* Challan Modal */}
-      <ChallanModal
-        isOpen={isChallanModalOpen}
-        onClose={() => setIsChallanModalOpen(false)}
-        gstin={gstin}
-        period={period}
-        outwardLiability={totalLiability}
-        cashShortage={totalShortage}
-        taxBreakdown={{
-          cgst: cashLedger ? cgstShortage : netCgstNeeded,
-          sgst: cashLedger ? sgstShortage : netSgstNeeded,
-          igst: cashLedger ? igstShortage : netIgstNeeded,
-          cess: cashLedger ? cessShortage : netCessNeeded,
-          total: cashLedger ? totalShortage : totalNetCashNeeded,
-          shortfallHeads: cashLedger ? shortfallHeads : requiredMinorHeads
-        }}
-        onBalanceUpdated={(fresh) => {
-          const data = fresh?.data || fresh;
-          setCashLedger(data);
-          if (typeof window !== 'undefined' && window.sessionStorage && period && data) {
-            try {
-              sessionStorage.setItem(getCashLedgerKey(gstin, period), JSON.stringify(data));
-            } catch {
-              // Non-critical session cache sync
-            }
-          }
-        }}
-        onProceedToFile={() => {
-          setIsChallanModalOpen(false);
-          handleEvc();
-        }}
-      />
+      {/* Lazy-Loaded & Conditionally Mounted Sub-Modals */}
+      <Suspense fallback={null}>
+        {isChallanModalOpen && (
+          <ChallanModal
+            isOpen={isChallanModalOpen}
+            onClose={() => setIsChallanModalOpen(false)}
+            gstin={gstin}
+            period={period}
+            outwardLiability={totalLiability}
+            cashShortage={totalShortage}
+            taxBreakdown={{
+              cgst: cashLedger ? cgstShortage : netCgstNeeded,
+              sgst: cashLedger ? sgstShortage : netSgstNeeded,
+              igst: cashLedger ? igstShortage : netIgstNeeded,
+              cess: cashLedger ? cessShortage : netCessNeeded,
+              total: cashLedger ? totalShortage : totalNetCashNeeded,
+              shortfallHeads: cashLedger ? shortfallHeads : requiredMinorHeads
+            }}
+            onBalanceUpdated={(fresh) => {
+              const data = fresh?.data || fresh;
+              setCashLedger(data);
+              if (typeof window !== 'undefined' && window.sessionStorage && period && data) {
+                try {
+                  sessionStorage.setItem(getCashLedgerKey(gstin, period), JSON.stringify(data));
+                } catch {
+                  // Non-critical session cache sync
+                }
+              }
+            }}
+            onProceedToFile={() => {
+              setIsChallanModalOpen(false);
+              handleEvc();
+            }}
+          />
+        )}
 
-      {/* Opening Balance Modal (SAVEOB) */}
-      <OpeningBalanceModal
-        isOpen={isOpeningBalanceModalOpen}
-        onClose={() => setIsOpeningBalanceModalOpen(false)}
-        gstin={gstin}
-        period={period}
-      />
+        {isOpeningBalanceModalOpen && (
+          <OpeningBalanceModal
+            isOpen={isOpeningBalanceModalOpen}
+            onClose={() => setIsOpeningBalanceModalOpen(false)}
+            gstin={gstin}
+            period={period}
+          />
+        )}
 
-      {/* GSTN Auto-Calculation & Portal Tools Modal */}
-      <Gstr3bPortalToolsModal
-        isOpen={isPortalToolsOpen}
-        onClose={() => setIsPortalToolsOpen(false)}
-        gstin={gstin}
-        period={period}
-      />
+        {isPortalToolsOpen && (
+          <Gstr3bPortalToolsModal
+            isOpen={isPortalToolsOpen}
+            onClose={() => setIsPortalToolsOpen(false)}
+            gstin={gstin}
+            period={period}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

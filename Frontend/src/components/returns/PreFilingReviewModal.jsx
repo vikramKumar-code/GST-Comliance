@@ -266,7 +266,7 @@ export default function PreFilingReviewModal({
           </div>
 
           {/* Metric Highlights */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3.5 rounded-xl bg-purple-50/50 border border-purple-100">
               <span className="text-[11px] font-semibold text-slate-500 block uppercase tracking-wider">
                 {isGstr1 ? 'Total Invoices' : 'Taxable Turnover'}
@@ -303,7 +303,7 @@ export default function PreFilingReviewModal({
                 <FileText className="w-3.5 h-3.5 text-purple-600" />
                 GSTR-1 Table-wise Breakdown
               </h4>
-              <div className="rounded-xl border border-slate-200 overflow-hidden text-xs">
+              <div className="rounded-xl border border-slate-200 overflow-x-auto text-xs">
                 <table className="w-full text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
                     <tr>
@@ -364,7 +364,7 @@ export default function PreFilingReviewModal({
                 <Scale className="w-3.5 h-3.5 text-purple-600" />
                 GSTR-3B Table-wise Breakdown
               </h4>
-              <div className="rounded-xl border border-slate-200 overflow-hidden text-xs">
+              <div className="rounded-xl border border-slate-200 overflow-x-auto text-xs">
                 <table className="w-full text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
                     <tr>
@@ -495,7 +495,7 @@ export default function PreFilingReviewModal({
                 <p className="text-slate-700 leading-relaxed">
                   {activeLedger ? (
                     <>
-                      Table 6.1 requires <strong className="text-amber-900">{formatCurrency(netCashPayable)}</strong> in cash, while your PMT-05 Electronic Cash Ledger holds {formatCurrency(totalCashBal)}. Deposit <strong className="text-amber-900">{formatCurrency(cashShortage)}</strong> via PMT-06 Challan first to avoid <code className="bg-white px-1 rounded">RT-3BGC-9017</code>.
+                      Table 6.1 requires <strong className="text-amber-900">{formatCurrency(netCashPayable)}</strong> in cash, while your PMT-05 Electronic Cash Ledger holds {formatCurrency(totalCashBal)}. Deposit <strong className="text-amber-900">{formatCurrency(cashShortage)}</strong> via PMT-06 Challan first to complete tax offset cleanly.
                     </>
                   ) : (
                     <>

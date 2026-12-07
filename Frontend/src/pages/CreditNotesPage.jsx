@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import { listInvoices, createInvoice, deleteInvoice } from '../api/invoices.api';
 import { searchGstin } from '../api/auth.api';
 import { formatCurrency, formatDate } from '../utils/format';
@@ -8,18 +10,21 @@ import Card from '../components/ui/Card';
 import MetricCard from '../components/ui/MetricCard';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
-import Loader from '../components/Loader';
+import { Modal } from '../components/ui/Modal';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { SearchInput } from '../components/ui/SearchInput';
+import { TablePagination } from '../components/ui/TablePagination';
+import Loader from '../components/common/Loader';
 import ErrorMessage from '../components/ErrorMessage';
-import EmptyState from '../components/EmptyState';
+import EmptyState from '../components/common/EmptyState';
+import ConfirmDialog from '../components/common/ConfirmDialog';
 import {
   Plus,
-  Search,
   RefreshCw,
   FileMinus,
   FilePlus,
   Trash2,
   AlertCircle,
-  X,
   TrendingDown,
   ShieldCheck
 } from 'lucide-react';
@@ -30,7 +35,17 @@ export default function CreditNotesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
   const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'CREDIT_NOTE' | 'DEBIT_NOTE'
+  const mountedRef = useRef(true);
+  const fetchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -38,28 +53,34 @@ export default function CreditNotesPage() {
   const [modalError, setModalError] = useState(null);
   const [verifyingGstin, setVerifyingGstin] = useState(false);
   const [gstinVerifiedName, setGstinVerifiedName] = useState(null);
+  const [deleteTargetId, setDeleteTargetId] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  // Form State (lazy initializer prevents impure random/Date calls on every render)
-  const [formData, setFormData] = useState(() => ({
+  const workspaceStateCode = user?.currentWorkspace?.stateCode;
+  const createEmptyForm = useCallback(() => ({
     documentType: 'CREDIT_NOTE',
     invoiceNumber: `CN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
     invoiceDate: new Date().toISOString().split('T')[0],
-    originalInvoiceNumber: 'INV-2026-001',
-    originalInvoiceDate: new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0],
-    customerName: 'Tata Consultancy Services Ltd',
-    customerGstin: '27AAACT2727Q1ZW',
-    placeOfSupply: '27-Maharashtra',
+    originalInvoiceNumber: '',
+    originalInvoiceDate: '',
+    customerName: '',
+    customerGstin: '',
+    placeOfSupply: workspaceStateCode ? `${workspaceStateCode}-State` : '',
     noteReason: 'Sales Return',
-    itemName: 'Enterprise Cloud License Credit Reversal',
-    taxableAmount: 50000,
+    itemName: '',
+    taxableAmount: '',
     gstRate: 18
-  }));
+  }), [workspaceStateCode]);
+
+  const [formData, setFormData] = useState(createEmptyForm);
 
   const fetchNotes = useCallback(async () => {
+    const reqId = ++fetchReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await listInvoices({ limit: 100 });
+      const res = await listInvoices({ limit: 1000 });
+      if (!mountedRef.current || reqId !== fetchReqIdRef.current) return;
       const allDocs = res?.invoices || res?.data || (Array.isArray(res) ? res : []);
       const creditAndDebitNotes = allDocs.filter(
         (doc) => doc.documentType === 'CREDIT_NOTE' || doc.documentType === 'DEBIT_NOTE'
@@ -67,9 +88,13 @@ export default function CreditNotesPage() {
 
       setNotes(creditAndDebitNotes);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -84,17 +109,22 @@ export default function CreditNotesPage() {
   }, [fetchNotes, user?.workspaceId]);
 
   // Tax calculations for modal
+  const supplierStateCode =
+    user?.currentWorkspace?.stateCode ||
+    (user?.gstin && user.gstin.length >= 2 ? user.gstin.slice(0, 2) : '06');
+
   const modalCalculations = useMemo(() => {
     const taxable = Number(formData.taxableAmount || 0);
     const rate = Number(formData.gstRate || 0);
-    const isInterState = !(formData.placeOfSupply || '').startsWith('06'); // 06 is Haryana supplier state
+    const pos = String(formData.placeOfSupply || '').trim();
+    const isInterState = pos ? !pos.startsWith(supplierStateCode) : false;
     const tax = Number(((taxable * rate) / 100).toFixed(2));
     const igst = isInterState ? tax : 0;
     const cgst = isInterState ? 0 : Number((tax / 2).toFixed(2));
     const sgst = isInterState ? 0 : Number((tax / 2).toFixed(2));
     const total = Number((taxable + tax).toFixed(2));
     return { taxable, igst, cgst, sgst, totalTax: tax, grandTotal: total };
-  }, [formData.taxableAmount, formData.gstRate, formData.placeOfSupply]);
+  }, [formData.taxableAmount, formData.gstRate, formData.placeOfSupply, supplierStateCode]);
 
   // Auto-verify GSTIN
   const handleVerifyCustomerGstin = async () => {
@@ -163,69 +193,59 @@ export default function CreditNotesPage() {
 
       await createInvoice(payload);
       setIsModalOpen(false);
-      // Reset form
-      setFormData({
-        documentType: 'CREDIT_NOTE',
-        invoiceNumber: `CN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        invoiceDate: new Date().toISOString().split('T')[0],
-        originalInvoiceNumber: '',
-        originalInvoiceDate: '',
-        customerName: '',
-        customerGstin: '',
-        placeOfSupply: '27-Maharashtra',
-        noteReason: 'Sales Return',
-        itemName: 'Credit Note Item Adjustment',
-        taxableAmount: 10000,
-        gstRate: 18
-      });
+      setFormData(createEmptyForm());
+      setGstinVerifiedName(null);
       fetchNotes();
-    } catch {
-      // If sample note, just add to local state
-      const newNote = {
-        _id: `local-note-${Date.now()}`,
-        invoiceNumber: formData.invoiceNumber,
-        documentType: formData.documentType,
-        invoiceDate: formData.invoiceDate,
-        originalInvoiceNumber: formData.originalInvoiceNumber,
-        customerName: formData.customerName,
-        customerGstin: formData.customerGstin,
-        placeOfSupply: formData.placeOfSupply,
-        noteReason: formData.noteReason,
-        subTotal: modalCalculations.taxable,
-        totalTax: modalCalculations.totalTax,
-        grandTotal: modalCalculations.grandTotal,
-        status: 'Sent'
-      };
-      setNotes((prev) => [newNote, ...prev]);
-      setIsModalOpen(false);
+    } catch (err) {
+      setModalError(err?.message || 'Unable to issue the credit/debit note. Please check your entries and try again.');
     } finally {
       setModalLoading(false);
     }
   };
 
-  // Delete Note
-  const handleDeleteNote = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this Note?')) return;
+  // Delete Note with ConfirmDialog
+  const handleConfirmDeleteNote = async () => {
+    if (!deleteTargetId) return;
+    setIsDeleting(true);
     try {
-      await deleteInvoice(id);
-    } catch {
-      // Ignored if local
+      await deleteInvoice(deleteTargetId);
+      setNotes((prev) => prev.filter((n) => n._id !== deleteTargetId));
+      setDeleteTargetId(null);
+    } catch (err) {
+      setError(err);
+      setDeleteTargetId(null);
+    } finally {
+      setIsDeleting(false);
     }
-    setNotes((prev) => prev.filter((n) => n._id !== id));
   };
 
   // Filtering
   const filteredNotes = useMemo(() => {
+    const q = debouncedSearchQuery.toLowerCase();
     return notes.filter((n) => {
       const matchesSearch =
-        (n.invoiceNumber || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (n.customerName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (n.customerGstin || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (n.originalInvoiceNumber || '').toLowerCase().includes(searchQuery.toLowerCase());
+        !q ||
+        (n.invoiceNumber || '').toLowerCase().includes(q) ||
+        (n.customerName || '').toLowerCase().includes(q) ||
+        (n.customerGstin || '').toLowerCase().includes(q) ||
+        (n.originalInvoiceNumber || '').toLowerCase().includes(q);
       const matchesType = typeFilter === 'ALL' || n.documentType === typeFilter;
       return matchesSearch && matchesType;
     });
-  }, [notes, searchQuery, typeFilter]);
+  }, [notes, debouncedSearchQuery, typeFilter]);
+
+  const {
+    currentPage,
+    totalPages,
+    totalItems: totalFilteredNotes,
+    pageSize,
+    paginatedItems: paginatedNotes,
+    nextPage,
+    prevPage,
+    hasNextPage,
+    hasPrevPage,
+    resetPage,
+  } = usePagination(filteredNotes, 25);
 
   // Metrics
   const metrics = useMemo(() => {
@@ -255,21 +275,23 @@ export default function CreditNotesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Credit & Debit Notes (Table 9B)"
-        description="Issue GST-compliant Credit & Debit Notes against sales invoices to adjust outward tax liability in GSTR-1."
+        subtitle="Issue GST-compliant Credit & Debit Notes against sales invoices to adjust outward tax liability in GSTR-1."
         actions={
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <Button variant="outline" size="sm" onClick={fetchNotes}>
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
               <span>Refresh</span>
             </Button>
             <Button
-              variant="fintech"
+              variant="primary"
               size="sm"
-              onClick={() => setIsModalOpen(true)}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+              onClick={() => {
+                setModalError(null);
+                setIsModalOpen(true);
+              }}
+              leftIcon={<Plus className="w-3.5 h-3.5" />}
             >
-              <Plus className="w-3.5 h-3.5 mr-1.5" />
-              <span>Issue Credit Note</span>
+              Issue Credit / Debit Note
             </Button>
           </div>
         }
@@ -282,77 +304,61 @@ export default function CreditNotesPage() {
         <MetricCard
           title="Total Credit Notes"
           value={metrics.countCredit}
-          subtitle={`Value: ${formatCurrency(metrics.creditTotal)}`}
+          subvalue={`Value: ${formatCurrency(metrics.creditTotal)}`}
           icon={FileMinus}
         />
         <MetricCard
           title="Tax Liability Reversal"
           value={formatCurrency(metrics.creditTax)}
-          subtitle="Reduces GSTR-1 liability"
+          subvalue="Reduces GSTR-1 liability"
           icon={TrendingDown}
         />
         <MetricCard
           title="Debit Notes Issued"
           value={metrics.countDebit}
-          subtitle={`Value: ${formatCurrency(metrics.debitTotal)}`}
+          subvalue={`Value: ${formatCurrency(metrics.debitTotal)}`}
           icon={FilePlus}
         />
         <MetricCard
           title="Statutory Schedule"
           value="Table 9B CDNR"
-          subtitle="Rule 53 of CGST Rules"
+          subvalue="Rule 53 of CGST Rules"
           icon={ShieldCheck}
         />
       </div>
 
       {/* SEARCH AND FILTERS */}
-      <div className="p-4 bg-white rounded-2xl border border-surface-border shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by Note #, Party, GSTIN..."
-            className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-surface-border focus:outline-hidden focus:border-indigo-600 bg-slate-50/50"
-          />
-        </div>
+      <div className="p-4 bg-white rounded-xl border border-surface-border shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <SearchInput
+          size="sm"
+          ariaLabel="Search credit and debit notes"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            resetPage();
+          }}
+          onClear={() => {
+            setSearchQuery('');
+            resetPage();
+          }}
+          placeholder="Search by Note #, Party, GSTIN..."
+          className="w-full sm:w-80"
+        />
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setTypeFilter('ALL')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-              typeFilter === 'ALL'
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            All Notes ({notes.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTypeFilter('CREDIT_NOTE')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-              typeFilter === 'CREDIT_NOTE'
-                ? 'bg-purple-600 text-white'
-                : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-            }`}
-          >
-            Credit Notes ({metrics.countCredit})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTypeFilter('DEBIT_NOTE')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-              typeFilter === 'DEBIT_NOTE'
-                ? 'bg-blue-600 text-white'
-                : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-            }`}
-          >
-            Debit Notes ({metrics.countDebit})
-          </button>
-        </div>
+        <SegmentedControl
+          ariaLabel="Filter notes by type"
+          size="sm"
+          value={typeFilter}
+          onChange={(val) => {
+            setTypeFilter(val);
+            resetPage();
+          }}
+          options={[
+            { value: 'ALL', label: 'All Notes', badge: notes.length },
+            { value: 'CREDIT_NOTE', label: 'Credit Notes', badge: metrics.countCredit },
+            { value: 'DEBIT_NOTE', label: 'Debit Notes', badge: metrics.countDebit },
+          ]}
+        />
       </div>
 
       {/* TABLE */}
@@ -363,13 +369,12 @@ export default function CreditNotesPage() {
       ) : filteredNotes.length === 0 ? (
         <EmptyState
           title="No Credit or Debit Notes Found"
-          message="No note records match your active search or filter criteria. Issue a new Credit Note to adjust tax liability."
-          action={
-            <Button variant="fintech" size="sm" onClick={() => setIsModalOpen(true)}>
-              <Plus className="w-3.5 h-3.5 mr-1" />
-              <span>Issue Credit Note</span>
-            </Button>
-          }
+          description="No note records match your active search or filter criteria. Issue a new Credit or Debit Note to adjust tax liability."
+          actionLabel="Issue Credit / Debit Note"
+          onAction={() => {
+            setModalError(null);
+            setIsModalOpen(true);
+          }}
         />
       ) : (
         <Card className="overflow-hidden">
@@ -390,7 +395,7 @@ export default function CreditNotesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredNotes.map((note) => {
+                {paginatedNotes.map((note) => {
                   const isCredit = note.documentType === 'CREDIT_NOTE';
                   return (
                     <tr key={note._id} className="hover:bg-slate-50/60 transition-colors">
@@ -436,8 +441,9 @@ export default function CreditNotesPage() {
                       <td className="py-3 px-4 text-center">
                         <button
                           type="button"
-                          onClick={() => handleDeleteNote(note._id)}
-                          className="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                          onClick={() => setDeleteTargetId(note._id)}
+                          aria-label={`Delete note ${note.invoiceNumber}`}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                           title="Delete Note"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -449,274 +455,299 @@ export default function CreditNotesPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalFilteredNotes}
+            pageSize={pageSize}
+            onPrev={prevPage}
+            onNext={nextPage}
+            hasPrevPage={hasPrevPage}
+            hasNextPage={hasNextPage}
+            itemLabel="notes"
+          />
         </Card>
       )}
 
       {/* CREATE NOTE MODAL */}
-      {isModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="relative w-full max-w-xl bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150 my-6">
-            <div className="px-6 py-4 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileMinus className="w-5 h-5 text-indigo-400" />
-                <h3 className="text-sm font-bold tracking-wide">
-                  Issue GST Credit / Debit Note (Table 9B)
-                </h3>
-              </div>
-              <button
+      <Modal
+        isOpen={isModalOpen}
+        onClose={() => !modalLoading && setIsModalOpen(false)}
+        title="Issue GST Credit / Debit Note (Table 9B)"
+        subtitle="Creates a GST-compliant Credit or Debit Note linked to an original invoice."
+        size="lg"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsModalOpen(false)}
+              disabled={modalLoading}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="credit-debit-note-form"
+              variant="primary"
+              size="sm"
+              isLoading={modalLoading}
+            >
+              Issue Note Now
+            </Button>
+          </>
+        }
+      >
+        <form id="credit-debit-note-form" onSubmit={handleCreateNote} className="space-y-4 text-xs">
+          {modalError && (
+            <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{modalError}</span>
+            </div>
+          )}
+
+          {/* Document Type Radio Group */}
+          <div>
+            <span className="block font-semibold text-slate-700 mb-1.5">
+              Note Nature <span className="text-rose-600" aria-hidden="true">*</span>
+            </span>
+            <SegmentedControl
+              variant="cards"
+              ariaLabel="Select note type"
+              value={formData.documentType}
+              onChange={(val) =>
+                setFormData((p) => ({
+                  ...p,
+                  documentType: val,
+                  invoiceNumber: `${val === 'CREDIT_NOTE' ? 'CN' : 'DN'}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+                }))
+              }
+              options={[
+                {
+                  value: 'CREDIT_NOTE',
+                  label: 'Credit Note (C)',
+                  description: 'Sales return, rate reduction, or excess bill',
+                },
+                {
+                  value: 'DEBIT_NOTE',
+                  label: 'Debit Note (D)',
+                  description: 'Additional charge or upward price revision',
+                  activeTone: 'teal',
+                },
+              ]}
+            />
+          </div>
+
+          {/* Note Details Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cn-note-number" className="block font-semibold text-slate-700 mb-1">
+                Note Number <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="cn-note-number"
+                type="text"
+                required
+                value={formData.invoiceNumber}
+                onChange={(e) => setFormData({ ...formData, invoiceNumber: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="cn-note-date" className="block font-semibold text-slate-700 mb-1">
+                Note Date <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="cn-note-date"
+                type="date"
+                required
+                value={formData.invoiceDate}
+                onChange={(e) => setFormData({ ...formData, invoiceDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+          </div>
+
+          {/* Original Invoice Reference */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cn-orig-inv" className="block font-semibold text-slate-700 mb-1">
+                Original Invoice # <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="cn-orig-inv"
+                type="text"
+                required
+                placeholder="e.g. INV-2026-001"
+                value={formData.originalInvoiceNumber}
+                onChange={(e) =>
+                  setFormData({ ...formData, originalInvoiceNumber: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="cn-orig-date" className="block font-semibold text-slate-700 mb-1">
+                Original Invoice Date
+              </label>
+              <input
+                id="cn-orig-date"
+                type="date"
+                value={formData.originalInvoiceDate}
+                onChange={(e) =>
+                  setFormData({ ...formData, originalInvoiceDate: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+          </div>
+
+          {/* Customer GSTIN with Live Verification */}
+          <div>
+            <label htmlFor="cn-customer-gstin" className="block font-semibold text-slate-700 mb-1">
+              Recipient GSTIN &amp; Name <span className="text-rose-600" aria-hidden="true">*</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="cn-customer-gstin"
+                type="text"
+                maxLength={15}
+                placeholder="e.g. 27AAACT2727Q1ZW (leave blank for B2C)"
+                value={formData.customerGstin}
+                onChange={(e) =>
+                  setFormData({ ...formData, customerGstin: e.target.value.toUpperCase() })
+                }
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 font-mono uppercase focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+              <Button
                 type="button"
-                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer"
-                onClick={() => setIsModalOpen(false)}
-                aria-label="Close"
+                variant="outline"
+                size="sm"
+                onClick={handleVerifyCustomerGstin}
+                disabled={verifyingGstin || !formData.customerGstin}
               >
-                <X className="w-4 h-4" />
-              </button>
+                {verifyingGstin ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Verify'}
+              </Button>
+            </div>
+            {gstinVerifiedName && (
+              <p className="text-[11px] text-emerald-700 font-semibold mt-1 mb-0">
+                Verified Legal Name: {gstinVerifiedName}
+              </p>
+            )}
+            <label htmlFor="cn-customer-name" className="sr-only">
+              Customer Legal Business Name
+            </label>
+            <input
+              id="cn-customer-name"
+              type="text"
+              required
+              placeholder="Customer Legal Business Name *"
+              value={formData.customerName}
+              onChange={(e) => setFormData({ ...formData, customerName: e.target.value })}
+              className="w-full mt-2 px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+            />
+          </div>
+
+          {/* Reason & Supply */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cn-note-reason" className="block font-semibold text-slate-700 mb-1">
+                Note Reason <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <select
+                id="cn-note-reason"
+                value={formData.noteReason}
+                onChange={(e) => setFormData({ ...formData, noteReason: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              >
+                <option value="Sales Return">01 - Sales Return</option>
+                <option value="Post Sale Discount">02 - Post Sale Discount</option>
+                <option value="Deficiency in Service">03 - Deficiency in Service</option>
+                <option value="Correction in Invoice">04 - Correction in Invoice</option>
+                <option value="Other">05 - Other Adjustment</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cn-pos" className="block font-semibold text-slate-700 mb-1">
+                Place of Supply <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="cn-pos"
+                type="text"
+                required
+                value={formData.placeOfSupply}
+                onChange={(e) => setFormData({ ...formData, placeOfSupply: e.target.value })}
+                placeholder="e.g. 27-Maharashtra"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+          </div>
+
+          {/* Taxable Amount and GST Rate */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cn-taxable" className="block font-semibold text-slate-700 mb-1">
+                Taxable Amount (₹) <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="cn-taxable"
+                type="number"
+                min="1"
+                step="0.01"
+                required
+                placeholder="e.g. 10000"
+                value={formData.taxableAmount}
+                onChange={(e) =>
+                  setFormData({ ...formData, taxableAmount: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold bg-white focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="cn-gst-rate" className="block font-semibold text-slate-700 mb-1">
+                GST Rate <span className="text-rose-600" aria-hidden="true">*</span>
+              </label>
+              <select
+                id="cn-gst-rate"
+                value={formData.gstRate}
+                onChange={(e) => setFormData({ ...formData, gstRate: Number(e.target.value) })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
+              >
+                <option value={5}>5% GST</option>
+                <option value={12}>12% GST</option>
+                <option value={18}>18% GST (Standard)</option>
+                <option value={28}>28% GST</option>
+              </select>
             </div>
 
-            <form onSubmit={handleCreateNote} className="p-6 space-y-4 text-xs">
-              {modalError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{modalError}</span>
-                </div>
-              )}
-
-              {/* Document Type Selector */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1.5">Note Nature:</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormData((p) => ({
-                        ...p,
-                        documentType: 'CREDIT_NOTE',
-                        invoiceNumber: `CN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
-                      }))
-                    }
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition ${
-                      formData.documentType === 'CREDIT_NOTE'
-                        ? 'border-purple-600 bg-purple-50/50 text-purple-950 ring-2 ring-purple-600/20'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <strong className="block font-bold text-xs">Credit Note (C)</strong>
-                    <span className="text-[11px] text-slate-500">Sales return, rate reduction, or excess bill</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormData((p) => ({
-                        ...p,
-                        documentType: 'DEBIT_NOTE',
-                        invoiceNumber: `DN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
-                      }))
-                    }
-                    className={`p-3 rounded-xl border text-left cursor-pointer transition ${
-                      formData.documentType === 'DEBIT_NOTE'
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-950 ring-2 ring-blue-600/20'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <strong className="block font-bold text-xs">Debit Note (D)</strong>
-                    <span className="text-[11px] text-slate-500">Additional charge or upward revision</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Note Details Row */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Note Number *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.invoiceNumber}
-                    onChange={(e) => setFormData({ ...formData, invoiceNumber: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Note Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.invoiceDate}
-                    onChange={(e) => setFormData({ ...formData, invoiceDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border"
-                  />
-                </div>
-              </div>
-
-              {/* Original Invoice Reference */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Original Invoice # *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. INV-2026-001"
-                    value={formData.originalInvoiceNumber}
-                    onChange={(e) =>
-                      setFormData({ ...formData, originalInvoiceNumber: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Original Inv Date</label>
-                  <input
-                    type="date"
-                    value={formData.originalInvoiceDate}
-                    onChange={(e) =>
-                      setFormData({ ...formData, originalInvoiceDate: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border"
-                  />
-                </div>
-              </div>
-
-              {/* Customer GSTIN with Live Verification */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Recipient GSTIN & Name *
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={15}
-                    placeholder="e.g. 27AAACT2727Q1ZW"
-                    value={formData.customerGstin}
-                    onChange={(e) =>
-                      setFormData({ ...formData, customerGstin: e.target.value.toUpperCase() })
-                    }
-                    className="flex-1 px-3 py-2 rounded-xl border border-surface-border font-mono uppercase"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleVerifyCustomerGstin}
-                    disabled={verifyingGstin || !formData.customerGstin}
-                  >
-                    {verifyingGstin ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Verify'}
-                  </Button>
-                </div>
-                {gstinVerifiedName && (
-                  <p className="text-[11px] text-emerald-700 font-semibold mt-1">
-                    ✓ Verified Legal Name: {gstinVerifiedName}
-                  </p>
-                )}
-                <input
-                  type="text"
-                  required
-                  placeholder="Customer Legal Business Name"
-                  value={formData.customerName}
-                  onChange={(e) => setFormData({ ...formData, customerName: e.target.value })}
-                  className="w-full mt-2 px-3 py-2 rounded-xl border border-surface-border"
-                />
-              </div>
-
-              {/* Reason & Supply */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Note Reason *</label>
-                  <select
-                    value={formData.noteReason}
-                    onChange={(e) => setFormData({ ...formData, noteReason: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border bg-white"
-                  >
-                    <option value="Sales Return">01 - Sales Return</option>
-                    <option value="Post Sale Discount">02 - Post Sale Discount</option>
-                    <option value="Deficiency in Service">03 - Deficiency in Service</option>
-                    <option value="Correction in Invoice">04 - Correction in Invoice</option>
-                    <option value="Other">05 - Other Adjustment</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Place of Supply *</label>
-                  <input
-                    type="text"
-                    value={formData.placeOfSupply}
-                    onChange={(e) => setFormData({ ...formData, placeOfSupply: e.target.value })}
-                    placeholder="e.g. 27-Maharashtra"
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border"
-                  />
-                </div>
-              </div>
-
-              {/* Taxable Amount and GST Rate */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Taxable Amount (₹) *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    required
-                    value={formData.taxableAmount}
-                    onChange={(e) =>
-                      setFormData({ ...formData, taxableAmount: Number(e.target.value) })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border font-mono font-bold bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">GST Rate *</label>
-                  <select
-                    value={formData.gstRate}
-                    onChange={(e) => setFormData({ ...formData, gstRate: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl border border-surface-border bg-white"
-                  >
-                    <option value={5}>5% GST</option>
-                    <option value={12}>12% GST</option>
-                    <option value={18}>18% GST (Standard)</option>
-                    <option value={28}>28% GST</option>
-                  </select>
-                </div>
-
-                <div className="col-span-2 pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-medium">Calculated Tax Reversal:</span>
-                  <span className="font-mono font-bold text-rose-600">
-                    {formatCurrency(modalCalculations.totalTax)}
-                  </span>
-                </div>
-                <div className="col-span-2 flex items-center justify-between text-xs">
-                  <span className="text-slate-800 font-bold">Total Note Amount:</span>
-                  <span className="font-mono font-black text-slate-900 text-sm">
-                    {formatCurrency(modalCalculations.grandTotal)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-200">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsModalOpen(false)}
-                  disabled={modalLoading}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="fintech"
-                  disabled={modalLoading}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
-                >
-                  {modalLoading ? 'Creating Note...' : 'Issue Note Now'}
-                </Button>
-              </div>
-            </form>
+            <div className="sm:col-span-2 pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+              <span className="text-slate-600 font-medium">Calculated Tax Adjustment:</span>
+              <span className="font-mono font-bold text-rose-700 tabular-nums">
+                {formatCurrency(modalCalculations.totalTax)}
+              </span>
+            </div>
+            <div className="sm:col-span-2 flex items-center justify-between text-xs">
+              <span className="text-slate-900 font-bold">Total Note Amount:</span>
+              <span className="font-mono font-bold text-slate-900 text-sm tabular-nums">
+                {formatCurrency(modalCalculations.grandTotal)}
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTargetId)}
+        title="Delete Credit / Debit Note"
+        message="Are you sure you want to delete this note? It will be permanently removed from Table 9B adjustment calculations."
+        confirmLabel="Delete Note"
+        cancelLabel="Cancel"
+        isDestructive={true}
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDeleteNote}
+        onCancel={() => setDeleteTargetId(null)}
+      />
     </div>
   );
 }

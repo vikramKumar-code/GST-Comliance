@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ChevronDown,
@@ -12,7 +12,8 @@ import {
   Briefcase,
   Search,
   Edit3,
-  MapPin
+  MapPin,
+  Loader2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -24,6 +25,7 @@ import {
 import { getStateName } from '../utils/format';
 import Button from './ui/Button';
 import { Modal } from './ui/Modal';
+import { useToast } from './ui/toastContext';
 
 const GST_STATES = [
   { code: '01', name: '01 - Jammu & Kashmir' },
@@ -94,10 +96,12 @@ function getClientAvatarGradient(name) {
 }
 
 export default function WorkspaceDropdown() {
-  const { user, switchActiveWorkspace, checkAuth } = useAuth();
+  const { user, switchActiveWorkspace, switchingWorkspace, checkAuth } = useAuth();
+  const toast = useToast();
   const [workspaces, setWorkspaces] = useState([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [switchingId, setSwitchingId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [newOrgName, setNewOrgName] = useState('');
@@ -201,13 +205,25 @@ export default function WorkspaceDropdown() {
       ? activeWsRecord.name
       : null);
 
-  const cachedTaxpayerName = activeGstin
-    ? sessionStorage.getItem(`taxpayer_name_${activeGstin}`)
-    : null;
+  const cachedTaxpayerName = useMemo(() => {
+    if (!activeGstin || typeof window === 'undefined') return null;
+    try {
+      return sessionStorage.getItem(`taxpayer_name_${activeGstin}`);
+    } catch {
+      return null;
+    }
+  }, [activeGstin]);
   const liveTaxpayerName = cachedTaxpayerName || resolvedWsName;
 
-  const fetchWorkspaces = useCallback(() => {
-    if (user?.id) {
+  const lastWorkspacesFetchRef = useRef(0);
+  const fetchWorkspaces = useCallback(
+    ({ force = false } = {}) => {
+      if (!user?.id) return;
+      const now = Date.now();
+      if (!force && now - lastWorkspacesFetchRef.current < 10000) {
+        return;
+      }
+      lastWorkspacesFetchRef.current = now;
       getWorkspaces()
         .then((res) => {
           if (res?.workspaces) {
@@ -215,15 +231,17 @@ export default function WorkspaceDropdown() {
           }
         })
         .catch(() => {});
-    }
-  }, [user?.id]);
+    },
+    [user?.id]
+  );
 
   useEffect(() => {
-    fetchWorkspaces();
+    fetchWorkspaces({ force: true });
   }, [fetchWorkspaces, user?.gstin]);
 
-  // Click outside to close
+  // Attach click outside / Escape listener only while dropdown is open
   useEffect(() => {
+    if (!open) return undefined;
     function handleClickOutside(event) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setOpen(false);
@@ -231,22 +249,34 @@ export default function WorkspaceDropdown() {
         setSearchQuery('');
       }
     }
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        setShowCreate(false);
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
 
   const handleSwitch = async (workspaceId) => {
+    if (loading || switchingWorkspace) return;
     setLoading(true);
+    setSwitchingId(workspaceId);
     try {
       await switchActiveWorkspace(workspaceId);
-      await checkAuth(true).catch(() => {});
-      fetchWorkspaces();
       setOpen(false);
       setSearchQuery('');
+      fetchWorkspaces({ force: true });
     } catch (err) {
-      console.error('Workspace switch error:', err);
+      toast.error(err?.message || 'Unable to switch client workspace right now.', 'Switch Failed');
     } finally {
       setLoading(false);
+      setSwitchingId(null);
     }
   };
 
@@ -280,8 +310,7 @@ export default function WorkspaceDropdown() {
         setVerifiedLegalName(null);
         setShowCreate(false);
         await switchActiveWorkspace(res.workspace.id);
-        await checkAuth(true).catch(() => {});
-        fetchWorkspaces();
+        fetchWorkspaces({ force: true });
         setOpen(false);
         setSearchQuery('');
       }
@@ -325,8 +354,8 @@ export default function WorkspaceDropdown() {
         pincode: editOrgPincode.trim(),
       });
       setShowEdit(null);
-      await checkAuth(true).catch(() => {});
-      fetchWorkspaces();
+      await checkAuth({ silent: true }).catch(() => {});
+      fetchWorkspaces({ force: true });
     } catch (err) {
       setEditError(err.message || 'Failed to update client workspace details.');
     } finally {
@@ -351,6 +380,7 @@ export default function WorkspaceDropdown() {
     'Client Workspace';
 
   const avatarGradient = getClientAvatarGradient(displayName);
+  const isSwitching = loading || switchingWorkspace;
 
   // Filter workspaces based on search query
   const filteredWorkspaces = workspaces.filter((w) => {
@@ -372,39 +402,49 @@ export default function WorkspaceDropdown() {
             fetchWorkspaces();
           }
         }}
+        aria-expanded={open}
+        aria-haspopup="listbox"
         className={`flex items-center gap-2.5 py-1.5 px-3 rounded-xl border transition-all duration-200 cursor-pointer text-left shadow-2xs group ${
           open
-            ? 'bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-500/10'
+            ? 'bg-brand-50/80 border-brand-300 ring-2 ring-brand-600/15'
             : 'bg-white hover:bg-slate-50/90 border-slate-200 hover:border-slate-300'
-        }`}
-        disabled={loading}
+        } ${isSwitching ? 'opacity-80 cursor-wait' : ''}`}
+        disabled={isSwitching}
         title="Click to view and switch between client workspaces"
       >
         <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${avatarGradient} flex items-center justify-center text-white shadow-2xs shrink-0 font-bold text-[11px]`}>
-          {getClientInitials(displayName)}
+          {isSwitching ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            getClientInitials(displayName)
+          )}
         </div>
         <div className="flex flex-col leading-tight max-w-[150px] sm:max-w-[210px]">
-          <span className="text-xs font-bold text-slate-800 truncate group-hover:text-indigo-600 transition" title={displayName}>
-            {displayName}
+          <span className="text-xs font-bold text-slate-900 truncate group-hover:text-brand-800 transition" title={displayName}>
+            {isSwitching ? 'Switching taxpayer...' : displayName}
           </span>
-          <span className="text-[10px] font-mono text-slate-400 truncate tracking-wide">
+          <span className="text-[11px] font-mono text-slate-500 truncate tracking-wide">
             {hasGstin ? activeGstin : 'Unlinked GSTIN'}
           </span>
         </div>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 shrink-0 ml-0.5 transition-transform duration-200 ${
-            open ? 'rotate-180 text-indigo-600' : ''
-          }`}
-        />
+        {isSwitching ? (
+          <Loader2 className="w-3.5 h-3.5 text-brand-700 animate-spin shrink-0 ml-0.5" />
+        ) : (
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-slate-500 group-hover:text-slate-700 shrink-0 ml-0.5 transition-transform duration-200 ${
+              open ? 'rotate-180 text-brand-700' : ''
+            }`}
+          />
+        )}
       </button>
 
       {/* Dropdown Menu */}
       {open && (
         <div
-          className="ct-workspace-menu absolute left-0 mt-2.5 w-[380px] sm:w-[410px] max-w-[95vw] max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in slide-in-from-top-1.5 duration-150 text-xs"
+          className="ct-workspace-menu absolute left-0 mt-2.5 w-[380px] sm:w-[410px] max-w-[95vw] max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-popover border border-slate-200/90 z-50 overflow-hidden animate-in text-xs"
         >
           {/* Executive Header Banner */}
-          <div className="px-4 py-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-950/40">
+          <div className="px-4 py-3 bg-gradient-to-r from-navy-950 via-brand-900 to-navy-900 text-white flex items-center justify-between border-b border-brand-900/40">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
                 <Briefcase className="w-3.5 h-3.5" />
@@ -476,22 +516,29 @@ export default function WorkspaceDropdown() {
                   const avatarGradient = getClientAvatarGradient(clientName);
 
                   return (
-                    <button
+                    <div
                       key={w.id}
-                      type="button"
-                      onClick={() => handleSwitch(w.id)}
-                      className={`w-full group text-left p-2.5 rounded-xl transition-all duration-150 flex items-center justify-between gap-3 cursor-pointer ${
+                      className={`w-full group rounded-xl transition-all duration-150 flex items-center justify-between gap-2 p-1.5 ${
                         w.isCurrent
-                          ? 'bg-gradient-to-r from-indigo-50/90 via-indigo-50/60 to-blue-50/40 border border-indigo-200 shadow-2xs ring-1 ring-indigo-500/10'
-                          : 'hover:bg-slate-50/90 border border-transparent hover:border-slate-200/70'
+                          ? 'bg-brand-50/90 border border-brand-200 shadow-2xs ring-1 ring-brand-600/10'
+                          : 'hover:bg-slate-50 border border-transparent hover:border-slate-200/80'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitch(w.id)}
+                        disabled={isSwitching}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left p-1 cursor-pointer bg-transparent border-0 disabled:cursor-wait"
+                      >
                         {/* Company Avatar */}
                         <div
                           className={`w-8 h-8 rounded-lg bg-gradient-to-br ${avatarGradient} flex items-center justify-center font-bold text-[11px] shadow-2xs shrink-0 tracking-wider`}
                         >
-                          {initials}
+                          {switchingId && String(switchingId) === String(w.id) ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            initials
+                          )}
                         </div>
 
                         {/* Client Details */}
@@ -499,7 +546,7 @@ export default function WorkspaceDropdown() {
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`text-xs font-bold truncate ${
-                                w.isCurrent ? 'text-indigo-950' : 'text-slate-800 group-hover:text-indigo-600 transition'
+                                w.isCurrent ? 'text-brand-950' : 'text-slate-900 group-hover:text-brand-800 transition'
                               }`}
                               title={clientName}
                             >
@@ -508,54 +555,60 @@ export default function WorkspaceDropdown() {
                           </div>
 
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                            <span className="text-[10px] font-mono text-slate-500 font-medium tracking-wide">
+                            <span className="text-[11px] font-mono text-slate-600 font-medium tracking-wide">
                               {w.gstin ? w.gstin : 'Unlinked GSTIN'}
                             </span>
 
                             {w.gstin ? (
-                              <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200/80">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-200/80">
                                 <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
                                 <span>Verified</span>
                               </span>
                             ) : (
-                              <span className="text-[9px] font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-200/80">
+                              <span className="text-[11px] font-medium text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-200/80">
                                 Unlinked
                               </span>
                             )}
                           </div>
 
                           {w.address ? (
-                            <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate max-w-[220px] mt-0.5" title={`${w.address} (${w.stateName || w.stateCode || ''})`}>
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500 truncate mt-0.5" title={`${w.address} (${w.stateName || w.stateCode || ''})`}>
                               <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
                               <span className="truncate">{w.address}</span>
                               {w.stateCode && <span className="font-semibold text-slate-600 shrink-0">({w.stateCode})</span>}
                             </div>
                           ) : null}
                         </div>
-                      </div>
+                      </button>
 
-                      {/* Right Actions & Status */}
-                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {/* Right Actions & Status (sibling button, not nested!) */}
+                      <div className="flex items-center gap-1.5 shrink-0 pr-1">
                         <button
                           type="button"
                           onClick={(e) => handleOpenEdit(w, e)}
                           title="Edit Client Address, State Code & Company Details"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-200 transition"
+                          aria-label={`Edit ${clientName}`}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-brand-800 hover:bg-brand-50 border border-transparent hover:border-brand-200 transition cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                        {w.isCurrent ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white shadow-xs">
+                        {switchingId && String(switchingId) === String(w.id) ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-100 text-brand-800 border border-brand-200">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Switching...</span>
+                          </span>
+                        ) : w.isCurrent ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-800 text-white shadow-xs">
                             <Check className="w-3 h-3 stroke-[2.5]" />
                             <span>Active</span>
                           </span>
                         ) : (
-                          <span className="text-[9px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 group-hover:bg-white group-hover:border-slate-300 transition">
+                          <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                             {w.role || 'MEMBER'}
                           </span>
                         )}
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}
@@ -765,7 +818,7 @@ export default function WorkspaceDropdown() {
               <Link
                 to="/settings"
                 onClick={() => setOpen(false)}
-                className="w-full py-1.5 px-3 rounded-xl text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 transition flex items-center justify-center gap-2 text-decoration-none group"
+                className="w-full py-1.5 px-3 rounded-xl text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/90 transition flex items-center justify-center gap-2 no-underline group"
               >
                 <Settings className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition" />
                 <span>Client & Organization Settings</span>

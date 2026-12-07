@@ -196,90 +196,92 @@ export default function PeriodSelector({
   const isCurrentPeriodSelected = activePeriod === currentPeriod;
 
   return (
-    <div className="d-flex align-items-center gap-2 flex-wrap">
-      <span className="text-secondary small fw-semibold">Period:</span>
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-slate-600">Period:</span>
 
-      {/* Month Dropdown */}
-      <div className="d-inline-flex align-items-center">
-        <label htmlFor="period-month-select" className="visually-hidden">
-          Return Month
-        </label>
+        {/* Month Dropdown */}
+        <div className="inline-flex items-center">
+          <label htmlFor="period-month-select" className="sr-only">
+            Return Month
+          </label>
 
-        <select
-          id="period-month-select"
-          className="form-select form-select-sm"
-          value={selectedMonth}
-          onChange={handleMonthChange}
-          style={{ width: 'auto', minWidth: '150px' }}
-          aria-describedby="period-selector-help"
-        >
-          {MONTHS.map((m) => {
-            const periodForMonth = `${m.value}${selectedYear}`;
-            const future = isFuturePeriod(periodForMonth);
-            const isCurrent =
-              m.value === currentMonth && selectedYear === String(currentYear);
+          <select
+            id="period-month-select"
+            className="text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-lg px-2.5 py-1.5 min-w-[140px] shadow-2xs transition-colors cursor-pointer"
+            value={selectedMonth}
+            onChange={handleMonthChange}
+            aria-describedby="period-selector-help"
+          >
+            {MONTHS.map((m) => {
+              const periodForMonth = `${m.value}${selectedYear}`;
+              const future = isFuturePeriod(periodForMonth);
+              const isCurrent =
+                m.value === currentMonth && selectedYear === String(currentYear);
 
-            const disabled = future || (!allowCurrentPeriod && isCurrent);
+              const disabled = future || (!allowCurrentPeriod && isCurrent);
 
-            const suffix = future
-              ? ' (Future)'
-              : isCurrent
-                ? ' (Current)'
-                : '';
+              const suffix = future
+                ? ' (Future)'
+                : isCurrent
+                  ? ' (Current)'
+                  : '';
 
-            return (
-              <option
-                key={m.value}
-                value={m.value}
-                disabled={disabled}
-              >
-                {m.label}
-                {suffix}
+              return (
+                <option
+                  key={m.value}
+                  value={m.value}
+                  disabled={disabled}
+                >
+                  {m.label}
+                  {suffix}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {/* Year Dropdown */}
+        <div className="inline-flex items-center">
+          <label htmlFor="period-year-select" className="sr-only">
+            Return Year
+          </label>
+
+          <select
+            id="period-year-select"
+            className="text-xs font-mono font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-lg px-2.5 py-1.5 min-w-[100px] shadow-2xs transition-colors cursor-pointer"
+            value={selectedYear}
+            onChange={handleYearChange}
+            aria-describedby="period-selector-help"
+          >
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+                {y === String(currentYear) ? ' (Current)' : ''}
               </option>
-            );
-          })}
-        </select>
-      </div>
+            ))}
+          </select>
+        </div>
 
-      {/* Year Dropdown */}
-      <div className="d-inline-flex align-items-center">
-        <label htmlFor="period-year-select" className="visually-hidden">
-          Return Year
-        </label>
-
-        <select
-          id="period-year-select"
-          className="form-select form-select-sm font-monospace"
-          value={selectedYear}
-          onChange={handleYearChange}
-          style={{ width: 'auto', minWidth: '110px' }}
-          aria-describedby="period-selector-help"
-        >
-          {years.map((y) => (
-            <option key={y} value={y}>
-              {y}
-              {y === String(currentYear) ? ' (Current)' : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Help / Warning */}
-      <div
-        id="period-selector-help"
-        className="w-100 small text-secondary"
-      >
-        {isCurrentPeriodSelected ? (
-          <span className="text-warning fw-semibold">
-            Current tax period is not closed. Filing may be premature if
-            transactions can still occur in this period.
-          </span>
-        ) : (
-          <span>
-            Selected: <strong className="font-monospace">{activePeriod}</strong>
+        {!isCurrentPeriodSelected && (
+          <span
+            id="period-selector-help"
+            className="text-[11px] text-slate-500 hidden md:inline"
+          >
+            Tax Period: <strong className="font-mono text-slate-700">{activePeriod}</strong>
           </span>
         )}
       </div>
+
+      {/* Warning for open period */}
+      {isCurrentPeriodSelected && (
+        <p
+          id="period-selector-help"
+          className="text-[11px] font-medium text-amber-700 mb-0 leading-snug"
+        >
+          Current month is still open; filing before month-end may omit upcoming invoices.
+        </p>
+      )}
     </div>
   );
 }

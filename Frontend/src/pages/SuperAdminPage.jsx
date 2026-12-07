@@ -42,9 +42,12 @@ import {
   createAdminBankWithdrawal
 } from '../api/admin.api';
 import Button from '../components/ui/Button';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import ConfirmDialog from '../components/common/ConfirmDialog';
 
 export default function SuperAdminPage() {
-  const { switchActiveWorkspace, checkAuth } = useAuth();
+  const { user, switchActiveWorkspace } = useAuth();
+  const isPlatformOwner = Boolean(user?.isSuperAdmin || user?.systemRole === 'SUPER_ADMIN');
   const [activeTab, setActiveTab] = useState('financials'); // 'financials' | 'workspaces' | 'users' | 'plans' | 'activities'
   const [metrics, setMetrics] = useState(null);
   const [loadingMetrics, setLoadingMetrics] = useState(true);
@@ -87,17 +90,36 @@ export default function SuperAdminPage() {
   const [extendDays, setExtendDays] = useState(30);
   const [updatingPlan, setUpdatingPlan] = useState(false);
 
-  // Status toggle action loading
+  // Status toggle & confirmation state
   const [actionLoadingId, setActionLoadingId] = useState(null);
+  const [confirmState, setConfirmState] = useState(null);
   const [notification, setNotification] = useState(null);
   const [apiError, setApiError] = useState(null);
 
+  const mountedRef = useRef(true);
+  const notificationTimerRef = useRef(null);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const showNotification = (msg, type = 'success') => {
     setNotification({ msg, type });
-    setTimeout(() => setNotification(null), 4000);
+    if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
+    notificationTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setNotification(null);
+    }, 4000);
   };
 
   const usersLoadedRef = useRef(false);
+  const financialsLoadedRef = useRef(false);
+  const activitiesLoadedRef = useRef(false);
 
   const loadMetrics = useCallback(async () => {
     setLoadingMetrics(true);
@@ -108,8 +130,7 @@ export default function SuperAdminPage() {
         setMetrics(res.metrics);
       }
     } catch (err) {
-      console.error('Failed to load admin metrics:', err);
-      setApiError(err.message || 'Failed to load platform metrics.');
+      setApiError(err?.message || 'Failed to load platform metrics.');
     } finally {
       setLoadingMetrics(false);
     }
@@ -123,18 +144,20 @@ export default function SuperAdminPage() {
         setWorkspaces(res.workspaces);
       }
     } catch (err) {
-      console.error('Failed to load workspaces:', err);
-      setApiError(err.message || 'Failed to load client workspaces.');
+      setApiError(err?.message || 'Failed to load client workspaces.');
     } finally {
       setLoadingWorkspaces(false);
     }
   }, []);
 
-  const loadWorkspaces = () => {
+  const loadWorkspaces = (overrides = {}) => {
+    const nextStatus = overrides.status !== undefined ? overrides.status : filterStatus;
+    const nextPlan = overrides.plan !== undefined ? overrides.plan : filterPlan;
+    const nextSearch = overrides.search !== undefined ? overrides.search : searchWorkspace;
     const params = {};
-    if (filterStatus !== 'ALL') params.status = filterStatus;
-    if (filterPlan !== 'ALL') params.plan = filterPlan;
-    if (searchWorkspace.trim()) params.search = searchWorkspace.trim();
+    if (nextStatus !== 'ALL') params.status = nextStatus;
+    if (nextPlan !== 'ALL') params.plan = nextPlan;
+    if (String(nextSearch || '').trim()) params.search = String(nextSearch).trim();
     return fetchWorkspacesWithParams(params);
   };
 
@@ -147,15 +170,16 @@ export default function SuperAdminPage() {
         setUsersList(res.users);
       }
     } catch (err) {
-      console.error('Failed to load users:', err);
+      setApiError(err?.message || 'Failed to load registered users.');
     } finally {
       setLoadingUsers(false);
     }
   }, []);
 
-  const loadUsers = () => {
+  const loadUsers = (overrides = {}) => {
+    const nextSearch = overrides.search !== undefined ? overrides.search : searchUser;
     const params = {};
-    if (searchUser.trim()) params.search = searchUser.trim();
+    if (String(nextSearch || '').trim()) params.search = String(nextSearch).trim();
     return fetchUsersWithParams(params);
   };
 
@@ -165,18 +189,21 @@ export default function SuperAdminPage() {
       const res = await getAdminActivities(params);
       if (res?.activities) {
         setActivities(res.activities);
+        activitiesLoadedRef.current = true;
       }
     } catch (err) {
-      console.error('Failed to load activities:', err);
+      setApiError(err?.message || 'Failed to load live activity stream.');
     } finally {
       setLoadingActivities(false);
     }
   }, []);
 
-  const loadActivities = () => {
+  const loadActivities = (overrides = {}) => {
+    const nextSearch = overrides.search !== undefined ? overrides.search : searchActivity;
+    const nextAction = overrides.action !== undefined ? overrides.action : filterActivityAction;
     const params = {};
-    if (searchActivity.trim()) params.search = searchActivity.trim();
-    if (filterActivityAction !== 'ALL') params.action = filterActivityAction;
+    if (String(nextSearch || '').trim()) params.search = String(nextSearch).trim();
+    if (nextAction !== 'ALL') params.action = nextAction;
     return fetchActivitiesWithParams(params);
   };
 
@@ -186,35 +213,42 @@ export default function SuperAdminPage() {
       const res = await getAdminFinancials(params);
       if (res?.success) {
         setFinancials(res);
+        financialsLoadedRef.current = true;
       }
     } catch (err) {
-      console.error('Failed to load financials:', err);
+      setApiError(err?.message || 'Failed to load financial ledger.');
     } finally {
       setLoadingFinancials(false);
     }
   }, []);
 
-  const loadFinancials = () => {
+  const loadFinancials = (overrides = {}) => {
+    const nextSearch = overrides.search !== undefined ? overrides.search : searchPayment;
+    const nextPlan = overrides.plan !== undefined ? overrides.plan : filterPaymentPlan;
+    const nextStatus = overrides.status !== undefined ? overrides.status : filterPaymentStatus;
     const params = {};
-    if (searchPayment.trim()) params.search = searchPayment.trim();
-    if (filterPaymentPlan !== 'ALL') params.plan = filterPaymentPlan;
-    if (filterPaymentStatus !== 'ALL') params.status = filterPaymentStatus;
+    if (String(nextSearch || '').trim()) params.search = String(nextSearch).trim();
+    if (nextPlan !== 'ALL') params.plan = nextPlan;
+    if (nextStatus !== 'ALL') params.status = nextStatus;
     return fetchFinancialsWithParams(params);
   };
 
-  const handleCopy = (text, label) => {
-    navigator.clipboard.writeText(text);
-    setCopiedText(label || text);
-    setTimeout(() => setCopiedText(null), 2500);
+  const handleCopy = async (text, label) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedText(text);
+      showNotification(label || 'Copied to clipboard');
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedText(null);
+      }, 2500);
+    } catch {
+      showNotification('Unable to copy to clipboard', 'error');
+    }
   };
 
-  const handleBankWithdrawal = async (e) => {
-    e.preventDefault();
-    const amountNum = parseFloat(withdrawAmount);
-    if (!amountNum || amountNum <= 0) {
-      showNotification('Please enter a valid amount to withdraw.', 'error');
-      return;
-    }
+  const executeBankWithdrawal = async (amountNum) => {
     setProcessingWithdrawal(true);
     try {
       const res = await createAdminBankWithdrawal({
@@ -236,7 +270,32 @@ export default function SuperAdminPage() {
     }
   };
 
+  const handleBankWithdrawal = (e) => {
+    e.preventDefault();
+    const amountNum = parseFloat(withdrawAmount);
+    if (!amountNum || amountNum <= 0) {
+      showNotification('Please enter a valid amount greater than ₹0.', 'error');
+      return;
+    }
+    const available = Number(financials?.summary?.pendingRazorpayBalance || 0);
+    if (available > 0 && amountNum > available) {
+      showNotification(`Withdrawal exceeds available Razorpay balance (₹${available.toLocaleString('en-IN')}).`, 'error');
+      return;
+    }
+    setConfirmState({
+      title: 'Confirm Bank Settlement Payout',
+      message: `Initiate a payout of ₹${amountNum.toLocaleString('en-IN')} to HDFC Bank Ltd (**8492)?`,
+      confirmLabel: 'Confirm Withdrawal',
+      isDestructive: false,
+      onConfirm: async () => {
+        setConfirmState(null);
+        await executeBankWithdrawal(amountNum);
+      },
+    });
+  };
+
   useEffect(() => {
+    if (!isPlatformOwner) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (cancelled) return;
@@ -246,26 +305,27 @@ export default function SuperAdminPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadMetrics, fetchWorkspacesWithParams]);
+  }, [isPlatformOwner, loadMetrics, fetchWorkspacesWithParams]);
 
   useEffect(() => {
+    if (!isPlatformOwner) return;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (cancelled) return;
-      if (activeTab === 'financials') {
+      if (activeTab === 'financials' && !financialsLoadedRef.current) {
         fetchFinancialsWithParams({});
       } else if (activeTab === 'users' && !usersLoadedRef.current) {
         fetchUsersWithParams({});
-      } else if (activeTab === 'activities') {
+      } else if (activeTab === 'activities' && !activitiesLoadedRef.current) {
         fetchActivitiesWithParams({});
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, fetchFinancialsWithParams, fetchUsersWithParams, fetchActivitiesWithParams]);
+  }, [isPlatformOwner, activeTab, fetchFinancialsWithParams, fetchUsersWithParams, fetchActivitiesWithParams]);
 
-  const handleToggleWorkspaceStatus = async (ws) => {
+  const executeToggleWorkspaceStatus = async (ws) => {
     const newStatus = ws.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
     setActionLoadingId(ws._id);
     try {
@@ -282,6 +342,22 @@ export default function SuperAdminPage() {
     } finally {
       setActionLoadingId(null);
     }
+  };
+
+  const handleToggleWorkspaceStatus = (ws) => {
+    const willBlock = ws.status === 'ACTIVE';
+    setConfirmState({
+      title: willBlock ? 'Suspend Client Workspace' : 'Reactivate Client Workspace',
+      message: willBlock
+        ? `Are you sure you want to suspend "${ws.name}"? Users in this workspace will lose access until reactivated.`
+        : `Reactivate "${ws.name}" and restore user access?`,
+      confirmLabel: willBlock ? 'Suspend Workspace' : 'Reactivate',
+      isDestructive: willBlock,
+      onConfirm: async () => {
+        setConfirmState(null);
+        await executeToggleWorkspaceStatus(ws);
+      },
+    });
   };
 
   const handleSaveSubscription = async (e) => {
@@ -305,12 +381,11 @@ export default function SuperAdminPage() {
     }
   };
 
-  const handleImpersonate = async (ws) => {
+  const executeImpersonate = async (ws) => {
     setActionLoadingId(ws._id);
     try {
       await impersonateWorkspace(ws._id);
       await switchActiveWorkspace(ws._id);
-      await checkAuth();
       showNotification(`Switched session to ${ws.name}!`);
     } catch (err) {
       showNotification(err.message || 'Failed to switch workspace', 'error');
@@ -319,7 +394,20 @@ export default function SuperAdminPage() {
     }
   };
 
-  const handleToggleUserStatus = async (u) => {
+  const handleImpersonate = (ws) => {
+    setConfirmState({
+      title: 'Switch Into Client Workspace',
+      message: `Switch your active session context into "${ws.name}" (${ws.gstin || 'No GSTIN'})?`,
+      confirmLabel: 'Switch Session',
+      isDestructive: false,
+      onConfirm: async () => {
+        setConfirmState(null);
+        await executeImpersonate(ws);
+      },
+    });
+  };
+
+  const executeToggleUserStatus = async (u) => {
     const newStatus = u.status === 'ACTIVE' ? 'BLOCKED' : 'ACTIVE';
     setActionLoadingId(u._id);
     try {
@@ -333,6 +421,44 @@ export default function SuperAdminPage() {
       setActionLoadingId(null);
     }
   };
+
+  const handleToggleUserStatus = (u) => {
+    const selfId = user?.id || user?._id;
+    if (selfId && String(u._id) === String(selfId)) {
+      showNotification('You cannot block your own active Platform Owner account.', 'error');
+      return;
+    }
+    const willBlock = u.status === 'ACTIVE';
+    setConfirmState({
+      title: willBlock ? 'Block User Account' : 'Unblock User Account',
+      message: willBlock
+        ? `Block "${u.name || u.email}" from signing in across the platform?`
+        : `Restore sign-in access for "${u.name || u.email}"?`,
+      confirmLabel: willBlock ? 'Block Account' : 'Unblock Account',
+      isDestructive: willBlock,
+      onConfirm: async () => {
+        setConfirmState(null);
+        await executeToggleUserStatus(u);
+      },
+    });
+  };
+
+  if (user && !isPlatformOwner) {
+    return (
+      <div className="max-w-lg mx-auto my-12 p-8 bg-white rounded-2xl border border-slate-200 shadow-card text-center space-y-4">
+        <div className="w-12 h-12 mx-auto rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h1 className="text-lg font-bold text-slate-900 mb-0">Platform Owner Access Required</h1>
+        <p className="text-xs text-slate-600 leading-relaxed mb-0">
+          This control deck is restricted to platform administrators. Your current workspace access remains unaffected.
+        </p>
+        <Button variant="primary" size="sm" onClick={() => (window.location.href = '/dashboard')}>
+          Return to Dashboard
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
@@ -502,69 +628,94 @@ export default function SuperAdminPage() {
       </div>
 
       {/* Tabs Navigation */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-1 overflow-x-auto">
+      <div
+        role="tablist"
+        aria-label="Platform control deck sections"
+        className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'financials'}
           onClick={() => setActiveTab('financials')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shrink-0 ${
             activeTab === 'financials'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              ? 'bg-brand-800 text-white shadow-xs'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
           }`}
         >
-          <CreditCard className="w-4 h-4 text-amber-300" />
-          <span>Payments & Bank Settlements (Razorpay)</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-300 font-extrabold border border-emerald-400/30">
+          <CreditCard className={`w-4 h-4 ${activeTab === 'financials' ? 'text-amber-300' : 'text-brand-700'}`} />
+          <span>Payments &amp; Bank Settlements (Razorpay)</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+              activeTab === 'financials'
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            }`}
+          >
             {financials?.summary?.formattedGrossRevenue || 'Live'}
           </span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'workspaces'}
           onClick={() => setActiveTab('workspaces')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shrink-0 ${
             activeTab === 'workspaces'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              ? 'bg-brand-800 text-white shadow-xs'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
           }`}
         >
           <Building2 className="w-4 h-4" />
-          <span>Client & CA Workspaces ({workspaces.length})</span>
+          <span>Client &amp; CA Workspaces ({workspaces.length})</span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'users'}
           onClick={() => setActiveTab('users')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shrink-0 ${
             activeTab === 'users'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              ? 'bg-brand-800 text-white shadow-xs'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>Registered CAs & Users</span>
+          <span>Registered CAs &amp; Users</span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'plans'}
           onClick={() => setActiveTab('plans')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shrink-0 ${
             activeTab === 'plans'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              ? 'bg-brand-800 text-white shadow-xs'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
           }`}
         >
           <Layers className="w-4 h-4" />
-          <span>Subscription Tiers & Gating</span>
+          <span>Subscription Tiers &amp; Gating</span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'activities'}
           onClick={() => setActiveTab('activities')}
           className={`py-2 px-4 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shrink-0 ${
             activeTab === 'activities'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              ? 'bg-brand-800 text-white shadow-xs'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
           }`}
         >
-          <Activity className="w-4 h-4 text-emerald-400" />
+          <Activity className={`w-4 h-4 ${activeTab === 'activities' ? 'text-emerald-300' : 'text-emerald-700'}`} />
           <span>Live User Activities</span>
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
         </button>
       </div>
 
@@ -826,10 +977,12 @@ export default function SuperAdminPage() {
 
                   <div className="flex items-center gap-2">
                     <select
+                      aria-label="Filter transactions by plan"
                       value={filterPaymentPlan}
                       onChange={(e) => {
-                        setFilterPaymentPlan(e.target.value);
-                        setTimeout(loadFinancials, 0);
+                        const val = e.target.value;
+                        setFilterPaymentPlan(val);
+                        loadFinancials({ plan: val });
                       }}
                       className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
                     >
@@ -839,10 +992,12 @@ export default function SuperAdminPage() {
                     </select>
 
                     <select
+                      aria-label="Filter transactions by status"
                       value={filterPaymentStatus}
                       onChange={(e) => {
-                        setFilterPaymentStatus(e.target.value);
-                        setTimeout(loadFinancials, 0);
+                        const val = e.target.value;
+                        setFilterPaymentStatus(val);
+                        loadFinancials({ status: val });
                       }}
                       className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
                     >
@@ -1088,10 +1243,12 @@ export default function SuperAdminPage() {
 
             <div className="flex items-center gap-2">
               <select
+                aria-label="Filter workspaces by status"
                 value={filterStatus}
                 onChange={(e) => {
-                  setFilterStatus(e.target.value);
-                  setTimeout(loadWorkspaces, 0);
+                  const val = e.target.value;
+                  setFilterStatus(val);
+                  loadWorkspaces({ status: val });
                 }}
                 className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
               >
@@ -1101,10 +1258,12 @@ export default function SuperAdminPage() {
               </select>
 
               <select
+                aria-label="Filter workspaces by plan"
                 value={filterPlan}
                 onChange={(e) => {
-                  setFilterPlan(e.target.value);
-                  setTimeout(loadWorkspaces, 0);
+                  const val = e.target.value;
+                  setFilterPlan(val);
+                  loadWorkspaces({ plan: val });
                 }}
                 className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
               >
@@ -1121,9 +1280,10 @@ export default function SuperAdminPage() {
                   setSearchWorkspace('');
                   setFilterStatus('ALL');
                   setFilterPlan('ALL');
-                  loadWorkspaces();
+                  loadWorkspaces({ search: '', status: 'ALL', plan: 'ALL' });
                 }}
                 title="Refresh"
+                aria-label="Reset filters and refresh workspaces"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingWorkspaces ? 'animate-spin' : ''}`} />
               </Button>
@@ -1264,6 +1424,7 @@ export default function SuperAdminPage() {
                             onClick={() => {
                               setSelectedWorkspace(ws);
                               setNewPlan(ws.subscription?.plan || 'PRO');
+                              setExtendDays(30);
                             }}
                             className="text-[10px] px-2 py-1 font-semibold"
                             title="Manage Plan & Limits"
@@ -1296,21 +1457,27 @@ export default function SuperAdminPage() {
       {/* Tab 2: Users & CAs Governance */}
       {activeTab === 'users' && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-          <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between gap-3">
-            <div className="relative w-full max-w-md">
+          <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                aria-label="Search registered users"
                 value={searchUser}
                 onChange={(e) => setSearchUser(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadUsers()}
                 placeholder="Search user by name, email, or mobile..."
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-hidden focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/10"
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
               />
             </div>
-            <Button size="sm" variant="outline" onClick={loadUsers}>
-              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loadingUsers ? 'animate-spin' : ''}`} /> Refresh
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => loadUsers()}>
+                Filter
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => loadUsers()}>
+                <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loadingUsers ? 'animate-spin' : ''}`} /> Refresh
+              </Button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -1494,10 +1661,12 @@ export default function SuperAdminPage() {
 
             <div className="flex items-center gap-2">
               <select
+                aria-label="Filter activities by event type"
                 value={filterActivityAction}
                 onChange={(e) => {
-                  setFilterActivityAction(e.target.value);
-                  setTimeout(loadActivities, 0);
+                  const val = e.target.value;
+                  setFilterActivityAction(val);
+                  loadActivities({ action: val });
                 }}
                 className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-medium text-slate-700"
               >
@@ -1637,17 +1806,23 @@ export default function SuperAdminPage() {
 
       {/* Plan Update Modal */}
       {selectedWorkspace && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Adjust subscription tier"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 animate-in">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-indigo-600" />
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 mb-0">
+                <Sliders className="w-4 h-4 text-brand-700" />
                 <span>Adjust Subscription Tier</span>
               </h3>
               <button
                 type="button"
+                aria-label="Close subscription modal"
                 onClick={() => setSelectedWorkspace(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-500 hover:text-slate-800 p-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
@@ -1662,25 +1837,20 @@ export default function SuperAdminPage() {
 
             <form onSubmit={handleSaveSubscription} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Select Subscription Plan Tier:
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {['FREE', 'PRO', 'ENTERPRISE'].map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setNewPlan(p)}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                        newPlan === p
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-500/10'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
+                <span className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Select Subscription Plan Tier
+                </span>
+                <SegmentedControl
+                  ariaLabel="Select subscription plan tier"
+                  size="sm"
+                  value={newPlan}
+                  onChange={setNewPlan}
+                  options={[
+                    { value: 'FREE', label: 'FREE' },
+                    { value: 'PRO', label: 'PRO' },
+                    { value: 'ENTERPRISE', label: 'ENTERPRISE' },
+                  ]}
+                />
               </div>
 
               <div>
@@ -1727,7 +1897,12 @@ export default function SuperAdminPage() {
 
       {/* Modal: Bank Withdrawal & Payout */}
       {showWithdrawalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Withdraw revenue to bank"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in"
+        >
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <div className="flex items-center gap-2.5">
@@ -1735,18 +1910,19 @@ export default function SuperAdminPage() {
                   <Landmark className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm text-slate-900">
+                  <h3 className="font-extrabold text-sm text-slate-900 mb-0">
                     Withdraw Revenue to Bank
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-500 mb-0">
                     Direct Razorpay payout to linked current account
                   </p>
                 </div>
               </div>
               <button
                 type="button"
+                aria-label="Close bank withdrawal dialog"
                 onClick={() => setShowWithdrawalModal(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold cursor-pointer"
+                className="text-slate-500 hover:text-slate-800 text-sm font-bold cursor-pointer p-1 rounded-lg"
               >
                 ✕
               </button>
@@ -1824,21 +2000,26 @@ export default function SuperAdminPage() {
 
       {/* Modal: Selected User Payment Ledger Drawer */}
       {selectedUserLedger && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="User payment ledger"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in"
+        >
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4 gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center font-bold shrink-0">
                   <Receipt className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-sm text-slate-900">
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-sm text-slate-900 truncate mb-0">
                     Payment Ledger: {selectedUserLedger.userName || selectedUserLedger.userEmail}
                   </h3>
-                  <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                    <span>{selectedUserLedger.userEmail}</span>
+                  <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+                    <span className="truncate">{selectedUserLedger.userEmail}</span>
                     <span>•</span>
-                    <span className="font-bold text-indigo-700">
+                    <span className="font-bold text-brand-800">
                       Total {selectedUserLedger.timesPurchased} {selectedUserLedger.timesPurchased > 1 ? 'Purchases' : 'Purchase'}
                     </span>
                     <span>•</span>
@@ -1850,8 +2031,9 @@ export default function SuperAdminPage() {
               </div>
               <button
                 type="button"
+                aria-label="Close payment ledger"
                 onClick={() => setSelectedUserLedger(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold cursor-pointer"
+                className="text-slate-500 hover:text-slate-800 text-sm font-bold cursor-pointer p-1 rounded-lg shrink-0"
               >
                 ✕
               </button>
@@ -1859,35 +2041,35 @@ export default function SuperAdminPage() {
 
             <div className="overflow-y-auto flex-1 border rounded-xl divide-y divide-slate-100">
               {selectedUserLedger.txs?.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs">
+                <div className="p-8 text-center text-slate-500 text-xs">
                   No individual transactions found for this user.
                 </div>
               ) : (
                 selectedUserLedger.txs?.map((tx) => (
-                  <div key={tx._id} className="p-3.5 hover:bg-slate-50/70 transition flex items-center justify-between text-xs gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded text-[11px]">
+                  <div key={tx._id} className="p-3.5 hover:bg-slate-50/70 transition flex flex-wrap items-center justify-between text-xs gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-brand-800 bg-brand-50 px-2 py-0.5 rounded text-[11px]">
                           {tx.receiptNumber || 'INV-RECEIPT'}
                         </span>
                         <span className="font-bold text-slate-900">
                           {tx.planName || tx.planId} ({tx.billingCycle})
                         </span>
-                        <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
                           {tx.status}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 font-mono">
+                      <div className="text-[11px] text-slate-500 font-mono break-all">
                         Payment: {tx.razorpayPaymentId} • Mode: {tx.paymentMethod || 'UPI'} • {new Date(tx.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                       </div>
                       {tx.bankSettlement?.utr && (
-                        <div className="text-[10px] text-emerald-700 font-mono">
+                        <div className="text-[11px] text-emerald-700 font-mono">
                           Bank Settled: ₹{tx.bankSettlement.netWithdrawnToBank} • UTR: {tx.bankSettlement.utr}
                         </div>
                       )}
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-black text-base text-slate-900">
+                      <div className="font-black text-base text-slate-900 font-mono tabular-nums">
                         ₹{tx.amount?.toLocaleString('en-IN')}
                       </div>
                     </div>
@@ -1908,6 +2090,17 @@ export default function SuperAdminPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmState)}
+        title={confirmState?.title || 'Confirm Action'}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        cancelLabel="Cancel"
+        isDestructive={Boolean(confirmState?.isDestructive)}
+        onConfirm={() => confirmState?.onConfirm?.()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }

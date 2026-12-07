@@ -14,7 +14,8 @@ import {
   ShieldCheck,
   Building2,
   Sparkles,
-  AlertCircle
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
@@ -25,9 +26,11 @@ export default function SignupPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const { loginSuccess } = useAuth();
   const navigate = useNavigate();
@@ -35,30 +38,37 @@ export default function SignupPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const nextErrors = {};
 
-    if (!agreeTerms) {
-      setError('Please agree to the Terms of Service & Privacy Policy.');
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
+    if (!name.trim()) nextErrors.name = 'Please enter your full name.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      nextErrors.email = 'Please enter a valid work email address.';
     }
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+      nextErrors.password = 'Password must be at least 8 characters long.';
+    }
+    if (password !== confirmPassword) {
+      nextErrors.confirmPassword = 'Passwords do not match.';
+    }
+    if (!agreeTerms) {
+      nextErrors.agreeTerms = 'Please accept the Terms of Service & Privacy Policy to continue.';
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setError('Please review the highlighted fields before continuing.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await signup({ name, email, password });
+      const res = await signup({ name: name.trim(), email: email.trim(), password });
       if (res && res.success) {
         loginSuccess(res);
         navigate('/dashboard');
       }
     } catch (err) {
-      setError(err?.message || 'Registration failed. Please try again.');
+      setError(err?.message || 'Unable to create your account right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -69,7 +79,7 @@ export default function SignupPage() {
       {/* ====================================================================
           LEFT SHOWCASE PANEL (Enterprise Brand & Value Proposition)
           ==================================================================== */}
-      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-navy-950 via-brand-950 to-navy-900 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
         <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1px,transparent_1px)] [background-size:20px_20px] pointer-events-none opacity-60" />
         <div className="absolute bottom-1/4 -right-20 w-80 h-80 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -168,7 +178,7 @@ export default function SignupPage() {
           ==================================================================== */}
       <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
         {/* Top Utility Bar */}
-        <div className="flex items-center justify-between pb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-6">
           <Link
             to="/"
             className="text-slate-500 hover:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -207,108 +217,156 @@ export default function SignupPage() {
 
           {/* Registration Error Notification */}
           {error && (
-            <div className="p-3.5 rounded-xl bg-danger-50 border border-danger-200 text-danger-700 text-xs flex items-center gap-2.5 mb-4">
+            <div
+              role="alert"
+              aria-live="polite"
+              className="p-3.5 rounded-xl bg-danger-50 border border-danger-200 text-danger-700 text-xs flex items-center gap-2.5 mb-4"
+            >
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+              <span className="flex-1">{error}</span>
             </div>
           )}
 
           <div className="space-y-4">
             {/* Google OAuth Button */}
-            <GoogleLoginButton onError={(err) => setError(err?.message || 'Google signup failed')} />
+            <GoogleLoginButton onError={(err) => setError(err?.message || 'Google sign-up could not be completed. Please try again.')} />
 
             {/* Divider */}
             <div className="relative flex items-center justify-center my-3.5">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-surface-border" />
               </div>
-              <span className="relative bg-white px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="relative bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Or register with email
               </span>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3">
+            <form onSubmit={handleSubmit} className="space-y-3" noValidate>
               {/* Full Name */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Full Name
+                <label htmlFor="signup-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Full Name <span className="text-rose-600" aria-hidden="true">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
                   <input
+                    id="signup-name"
                     type="text"
                     required
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setFieldErrors((p) => ({ ...p, name: '' }));
+                    }}
                     placeholder="e.g. Vikram Kumar"
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-surface-border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors"
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    className={`w-full pl-9 pr-3 py-2 text-xs rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${fieldErrors.name
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                        : 'border-surface-border focus:border-brand-700 focus:ring-brand-600/15'
+                      }`}
                   />
                 </div>
+                {fieldErrors.name && <p className="mt-1 text-[11px] text-rose-600 mb-0">{fieldErrors.name}</p>}
               </div>
 
               {/* Work Email */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Work Email Address
+                <label htmlFor="signup-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Work Email Address <span className="text-rose-600" aria-hidden="true">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
                   <input
+                    id="signup-email"
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setFieldErrors((p) => ({ ...p, email: '' }));
+                    }}
                     placeholder="vikram@enterprise.com"
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-surface-border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors"
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    className={`w-full pl-9 pr-3 py-2 text-xs rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${fieldErrors.email
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                        : 'border-surface-border focus:border-brand-700 focus:ring-brand-600/15'
+                      }`}
                     autoComplete="email"
                   />
                 </div>
+                {fieldErrors.email && <p className="mt-1 text-[11px] text-rose-600 mb-0">{fieldErrors.email}</p>}
               </div>
 
               {/* Password */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Password
+                <label htmlFor="signup-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Password <span className="text-rose-600" aria-hidden="true">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
                   <input
+                    id="signup-password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setFieldErrors((p) => ({ ...p, password: '' }));
+                    }}
                     placeholder="At least 8 characters"
-                    className="w-full pl-9 pr-10 py-2 text-xs rounded-xl border border-surface-border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors"
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    className={`w-full pl-9 pr-10 py-2 text-xs rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${fieldErrors.password
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                        : 'border-surface-border focus:border-brand-700 focus:ring-brand-600/15'
+                      }`}
                     autoComplete="new-password"
                   />
                   <button
                     type="button"
-                    className="absolute right-3 p-0.5 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                    className="absolute right-3 p-0.5 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {fieldErrors.password && <p className="mt-1 text-[11px] text-rose-600 mb-0">{fieldErrors.password}</p>}
               </div>
 
               {/* Confirm Password */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Confirm Password
+                <label htmlFor="signup-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Confirm Password <span className="text-rose-600" aria-hidden="true">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
                   <input
-                    type={showPassword ? 'text' : 'password'}
+                    id="signup-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
                     required
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setFieldErrors((p) => ({ ...p, confirmPassword: '' }));
+                    }}
                     placeholder="Repeat your password"
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-surface-border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors"
+                    aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                    className={`w-full pl-9 pr-10 py-2 text-xs rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${fieldErrors.confirmPassword
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                        : 'border-surface-border focus:border-brand-700 focus:ring-brand-600/15'
+                      }`}
                     autoComplete="new-password"
                   />
+                  <button
+                    type="button"
+                    className="absolute right-3 p-0.5 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
+                {fieldErrors.confirmPassword && <p className="mt-1 text-[11px] text-rose-600 mb-0">{fieldErrors.confirmPassword}</p>}
               </div>
 
               {/* Terms Checkbox */}
@@ -317,16 +375,20 @@ export default function SignupPage() {
                   type="checkbox"
                   id="agreeTerms"
                   checked={agreeTerms}
-                  onChange={(e) => setAgreeTerms(e.target.checked)}
-                  className="mt-0.5 rounded border-surface-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+                  onChange={(e) => {
+                    setAgreeTerms(e.target.checked);
+                    setFieldErrors((p) => ({ ...p, agreeTerms: '' }));
+                  }}
+                  className="mt-0.5 rounded border-surface-border text-brand-700 focus:ring-brand-600 cursor-pointer"
                 />
                 <label htmlFor="agreeTerms" className="text-[11px] text-slate-600 leading-snug select-none cursor-pointer">
                   I agree to the{' '}
-                  <Link to="/terms" className="text-brand-600 hover:underline">Terms of Service</Link>{' '}
+                  <Link to="/terms" className="text-brand-700 font-semibold hover:underline">Terms of Service</Link>{' '}
                   and{' '}
-                  <Link to="/privacy" className="text-brand-600 hover:underline">Privacy Policy</Link>.
+                  <Link to="/privacy" className="text-brand-700 font-semibold hover:underline">Privacy Policy</Link>.
                 </label>
               </div>
+              {fieldErrors.agreeTerms && <p className="mt-0.5 text-[11px] text-rose-600 mb-0">{fieldErrors.agreeTerms}</p>}
 
               <Button
                 type="submit"
@@ -335,7 +397,10 @@ export default function SignupPage() {
                 disabled={loading}
               >
                 {loading ? (
-                  <span>Creating Workspace...</span>
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Creating Workspace...</span>
+                  </span>
                 ) : (
                   <>
                     <span>Create Free Workspace</span>

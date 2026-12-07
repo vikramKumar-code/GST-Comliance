@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import {
   Package,
   Plus,
-  Search,
   Edit2,
   Trash2,
 } from 'lucide-react';
@@ -25,6 +26,9 @@ import {
   Select,
   Modal,
   Badge,
+  SegmentedControl,
+  SearchInput,
+  TablePagination,
 } from '../components/ui';
 import { formatCurrency } from '../utils/format';
 
@@ -46,11 +50,35 @@ export default function ItemsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 300);
   const [typeFilter, setTypeFilter] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [formData, setFormData] = useState(INITIAL_ITEM);
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState(null);
+  const mountedRef = useRef(true);
+  const fetchReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const {
+    currentPage,
+    totalPages,
+    totalItems: totalItemsCount,
+    pageSize,
+    paginatedItems,
+    nextPage,
+    prevPage,
+    hasNextPage,
+    hasPrevPage,
+    resetPage,
+  } = usePagination(items, 25);
 
   // Delete dialog
   const [deleteTargetId, setDeleteTargetId] = useState(null);
@@ -58,20 +86,27 @@ export default function ItemsPage() {
 
   const handleOpenCreate = useCallback(() => {
     setEditingItem(null);
+    setModalError(null);
     setFormData(INITIAL_ITEM);
     setShowModal(true);
   }, []);
 
   const fetchItems = useCallback(async (q = '', type = '') => {
+    const reqId = ++fetchReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await listItems({ q, type });
+      if (!mountedRef.current || reqId !== fetchReqIdRef.current) return;
       setItems(res.data || []);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === fetchReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -79,13 +114,14 @@ export default function ItemsPage() {
     let isMounted = true;
     Promise.resolve().then(() => {
       if (isMounted) {
-        fetchItems(searchQuery, typeFilter);
+        resetPage();
+        fetchItems(debouncedSearchQuery, typeFilter);
       }
     });
     return () => {
       isMounted = false;
     };
-  }, [fetchItems, searchQuery, typeFilter, user?.workspaceId]);
+  }, [fetchItems, resetPage, debouncedSearchQuery, typeFilter, user?.workspaceId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -116,10 +152,13 @@ export default function ItemsPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (!formData.name.trim()) {
+      setModalError('Please enter the item or service name.');
+      return;
+    }
 
     setSaving(true);
-    setError(null);
+    setModalError(null);
 
     const payload = {
       name: formData.name.trim(),
@@ -141,7 +180,7 @@ export default function ItemsPage() {
       setShowModal(false);
       fetchItems(searchQuery, typeFilter);
     } catch (err) {
-      setError(err);
+      setModalError(err);
     } finally {
       setSaving(false);
     }
@@ -182,30 +221,29 @@ export default function ItemsPage() {
 
       {/* Filter & Search Bar */}
       <Card className="p-3.5 bg-slate-50/60">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-1 max-w-lg">
-            <div className="relative flex-1">
-              <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                <Search className="w-3.5 h-3.5" />
-              </span>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search items by name, HSN/SAC code..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-hidden focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/10 transition"
-              />
-            </div>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <SearchInput
+              size="sm"
+              ariaLabel="Search items and HSN codes"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onClear={() => setSearchQuery('')}
+              placeholder="Search items by name, HSN/SAC code..."
+              className="flex-1 min-w-[220px] max-w-sm"
+            />
 
-            <select
+            <SegmentedControl
+              ariaLabel="Filter items by type"
+              size="xs"
               value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-hidden focus:border-indigo-600"
-            >
-              <option value="">All Types</option>
-              <option value="goods">Goods (HSN)</option>
-              <option value="services">Services (SAC)</option>
-            </select>
+              onChange={setTypeFilter}
+              options={[
+                { value: '', label: 'All Types' },
+                { value: 'goods', label: 'Goods (HSN)' },
+                { value: 'services', label: 'Services (SAC)' },
+              ]}
+            />
           </div>
 
           <div className="text-xs text-slate-500 font-medium">
@@ -221,78 +259,79 @@ export default function ItemsPage() {
             <Loader message="Loading items catalog..." />
           </div>
         ) : items.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
-                <tr>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
-                    Item Name
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
-                    HSN / SAC
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
-                    Type
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
-                    Unit
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
-                    Selling Price
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
-                    Purchase Price
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-center">
-                    GST Rate
-                  </th>
-                  <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {items.map((it) => (
-                  <tr key={it._id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{it.name}</div>
-                      {it.description && (
-                        <div className="text-[11px] text-slate-400 truncate max-w-xs">
-                          {it.description}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      {it.hsnSac ? (
-                        <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
-                          {it.hsnSac}
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
+                      Item Name
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
+                      HSN / SAC
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
+                      Type
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider">
+                      Unit
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
+                      Selling Price
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
+                      Purchase Price
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-center">
+                      GST Rate
+                    </th>
+                    <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-right">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {paginatedItems.map((it) => (
+                    <tr key={it._id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{it.name}</div>
+                        {it.description && (
+                          <div className="text-[11px] text-slate-400 truncate max-w-xs">
+                            {it.description}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        {it.hsnSac ? (
+                          <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
+                            {it.hsnSac}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 text-[11px]">Unspecified</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <Badge
+                          variant={it.type === 'services' ? 'purple' : 'blue'}
+                          size="xs"
+                        >
+                          {it.type === 'services' ? 'Service' : 'Goods'}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-600">
+                        {it.unit || 'PCS'}
+                      </td>
+                      <td className="py-3 px-4 font-mono font-medium text-right tabular-nums text-slate-900">
+                        {it.sellingPrice ? formatCurrency(it.sellingPrice) : '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-500 text-right tabular-nums">
+                        {it.purchasePrice ? formatCurrency(it.purchasePrice) : '—'}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-mono">
+                          {it.gstRate || 0}%
                         </span>
-                      ) : (
-                        <span className="text-slate-400 text-[11px]">Unspecified</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <Badge
-                        variant={it.type === 'services' ? 'purple' : 'blue'}
-                        size="xs"
-                      >
-                        {it.type === 'services' ? 'Service' : 'Goods'}
-                      </Badge>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-600">
-                      {it.unit || 'PCS'}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-medium text-right tabular-nums text-slate-900">
-                      {it.sellingPrice ? formatCurrency(it.sellingPrice) : '—'}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-500 text-right tabular-nums">
-                      {it.purchasePrice ? formatCurrency(it.purchasePrice) : '—'}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-mono">
-                        {it.gstRate || 0}%
-                      </span>
-                    </td>
+                      </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -318,6 +357,18 @@ export default function ItemsPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalItemsCount}
+            pageSize={pageSize}
+            onPrev={prevPage}
+            onNext={nextPage}
+            hasPrevPage={hasPrevPage}
+            hasNextPage={hasNextPage}
+            itemLabel="items"
+          />
+          </>
         ) : (
           <div className="py-16 text-center text-slate-400">
             <Package className="w-10 h-10 mx-auto mb-2 text-slate-300" />
@@ -356,9 +407,10 @@ export default function ItemsPage() {
               Cancel
             </Button>
             <Button
+              type="submit"
+              form="item-form"
               variant="primary"
               size="sm"
-              onClick={handleSave}
               isLoading={saving}
             >
               {editingItem ? 'Save Changes' : 'Create Item'}
@@ -366,7 +418,8 @@ export default function ItemsPage() {
           </>
         }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="item-form" onSubmit={handleSave} className="space-y-4">
+          <ErrorMessage error={modalError} onRetry={() => setModalError(null)} />
           <Input
             label="Item / Service Name *"
             value={formData.name}
@@ -375,7 +428,7 @@ export default function ItemsPage() {
             required
           />
 
-          <div className="grid grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Select
               label="Item Classification"
               value={formData.type}
@@ -394,7 +447,7 @@ export default function ItemsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <Select
               label="GST Tax Rate (%)"
               value={formData.gstRate}
@@ -412,6 +465,7 @@ export default function ItemsPage() {
             <Input
               label="Selling Price (₹)"
               type="number"
+              min="0"
               step="0.01"
               value={formData.sellingPrice}
               onChange={(e) =>
@@ -439,6 +493,7 @@ export default function ItemsPage() {
           <Input
             label="Purchase Price (₹)"
             type="number"
+            min="0"
             step="0.01"
             value={formData.purchasePrice}
             onChange={(e) =>
@@ -449,11 +504,12 @@ export default function ItemsPage() {
           />
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            <label htmlFor="item-description" className="block text-xs font-semibold text-slate-700 mb-1.5">
               Description / Notes
             </label>
             <textarea
-              className="w-full text-xs font-normal text-slate-900 bg-white rounded-lg border border-slate-300 p-2.5 focus:outline-hidden focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/10"
+              id="item-description"
+              className="w-full text-xs font-normal text-slate-900 bg-white rounded-lg border border-slate-300 p-2.5 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
               rows={2}
               value={formData.description}
               onChange={(e) =>

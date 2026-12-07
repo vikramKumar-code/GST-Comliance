@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   CreditCard,
   Copy,
@@ -28,6 +28,16 @@ export default function ChallanModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const [cpinData, setCpinData] = useState(null);
   const [verifyingBalance, setVerifyingBalance] = useState(false);
   const [balanceStatus, setBalanceStatus] = useState(null);
@@ -117,7 +127,10 @@ export default function ChallanModal({
     if (cpin) {
       navigator.clipboard?.writeText(String(cpin));
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 2000);
     }
   };
 

@@ -36,7 +36,7 @@ export default function OtpPage() {
       {/* ====================================================================
           LEFT SHOWCASE PANEL (Taxpayer 2FA Context & Security Overview)
           ==================================================================== */}
-      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-5/12 xl:w-5/12 bg-gradient-to-br from-navy-950 via-brand-950 to-navy-900 text-white p-12 flex-col justify-between relative overflow-hidden border-r border-slate-800">
         <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1px,transparent_1px)] [background-size:20px_20px] pointer-events-none opacity-60" />
         <div className="absolute top-1/3 -left-20 w-80 h-80 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -70,7 +70,7 @@ export default function OtpPage() {
                   GSTIN Verified
                 </h4>
                 <p className="text-brand-300 font-mono text-[11px] font-bold">
-                  {gstin || '29AABCU9603R1Z2'}
+                  {gstin || 'Pending GSTIN verification'}
                 </p>
                 {legalName && (
                   <p className="text-slate-400 text-[10px] mt-0.5">{legalName}</p>
@@ -157,8 +157,14 @@ export default function OtpPage() {
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Verify Two-Factor OTP</h1>
             <p className="text-xs text-slate-500 mt-1">
-              GSTIN: <strong className="font-mono text-slate-800">{gstin || '29AABCU9603R1Z2'}</strong>
-              {username && <span> • User: <strong>{username}</strong></span>}
+              {gstin ? (
+                <>
+                  GSTIN: <strong className="font-mono text-slate-800">{gstin}</strong>
+                  {username && <span> • User: <strong>{username}</strong></span>}
+                </>
+              ) : (
+                <span>Please start OTP verification from GST Return Hub for your active GSTIN.</span>
+              )}
             </p>
           </div>
 

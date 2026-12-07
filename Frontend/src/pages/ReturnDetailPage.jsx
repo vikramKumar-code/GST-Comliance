@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext'; // ✅ Added useAuth import
 import { getReturnByType } from '../api/returns.api';
@@ -9,9 +9,6 @@ import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
 import { formatDate, formatPeriod } from '../utils/format';
-import Gstr1PrepareModal from '../components/Gstr1PrepareModal';
-import ItcReconciliationModal from '../components/ItcReconciliationModal';
-import NilReturnModal from '../components/NilReturnModal';
 import {
   FileText,
   Zap,
@@ -23,6 +20,10 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import Button from '../components/ui/Button';
+
+const Gstr1PrepareModal = lazy(() => import('../components/Gstr1PrepareModal'));
+const ItcReconciliationModal = lazy(() => import('../components/ItcReconciliationModal'));
+const NilReturnModal = lazy(() => import('../components/NilReturnModal'));
 import Badge from '../components/ui/Badge';
 import Card from '../components/ui/Card';
 import PageHeader from '../components/ui/PageHeader';
@@ -44,8 +45,16 @@ export default function ReturnDetailPage() {
   const [isReconcileOpen, setIsReconcileOpen] = useState(false);
   const [isNilModalOpen, setIsNilModalOpen] = useState(false);
 
-  // Counter to ignore stale responses on fast period changes
+  // Counter and mount flag to ignore stale responses on fast period/workspace changes
+  const mountedRef = useRef(true);
   const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const executeFetch = useCallback((selectedType, selectedPeriod) => {
     const currentRequestId = ++requestIdRef.current;
@@ -55,11 +64,11 @@ export default function ReturnDetailPage() {
 
     return getReturnByType(selectedType, selectedPeriod)
       .then((data) => {
-        if (currentRequestId !== requestIdRef.current) return;
+        if (!mountedRef.current || currentRequestId !== requestIdRef.current) return;
         setReturnData(data);
       })
       .catch((err) => {
-        if (currentRequestId !== requestIdRef.current) return;
+        if (!mountedRef.current || currentRequestId !== requestIdRef.current) return;
         if (err?.code === 'DATA_NOT_AVAILABLE' || err?.status === 404) {
           setIsDataNotAvailable(true);
           setReturnData(null);
@@ -70,50 +79,24 @@ export default function ReturnDetailPage() {
         }
       })
       .finally(() => {
-        if (currentRequestId === requestIdRef.current) {
+        if (mountedRef.current && currentRequestId === requestIdRef.current) {
           setLoading(false);
         }
       });
   }, []);
 
   useEffect(() => {
-    if (!type || !period) return;
+    if (!type || !period) return undefined;
     let ignore = false;
-    const currentRequestId = ++requestIdRef.current;
-
     Promise.resolve().then(() => {
-      if (ignore) return;
-      setLoading(true);
-      setError(null);
-      setIsDataNotAvailable(false);
-
-      getReturnByType(type, period)
-        .then((data) => {
-          if (ignore || currentRequestId !== requestIdRef.current) return;
-          setReturnData(data);
-        })
-        .catch((err) => {
-          if (ignore || currentRequestId !== requestIdRef.current) return;
-          if (err?.code === 'DATA_NOT_AVAILABLE' || err?.status === 404) {
-            setIsDataNotAvailable(true);
-            setReturnData(null);
-            setError(null);
-          } else {
-            setError(err);
-            setReturnData(null);
-          }
-        })
-        .finally(() => {
-          if (!ignore && currentRequestId === requestIdRef.current) {
-            setLoading(false);
-          }
-        });
+      if (!ignore) {
+        executeFetch(type, period);
+      }
     });
-
     return () => {
       ignore = true;
     };
-  }, [type, period]);
+  }, [type, period, user?.workspaceId, executeFetch]);
 
   const handlePeriodChange = (newPeriod) => {
     setPeriod(newPeriod);
@@ -320,33 +303,37 @@ export default function ReturnDetailPage() {
         </Card>
       )}
 
-      {formattedType === 'GSTR1' && (
-        <Gstr1PrepareModal
-          isOpen={isPrepareOpen}
-          onClose={() => setIsPrepareOpen(false)}
-          period={period}
-          onOpenNilModal={() => setIsNilModalOpen(true)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {formattedType === 'GSTR1' && isPrepareOpen && (
+          <Gstr1PrepareModal
+            isOpen={isPrepareOpen}
+            onClose={() => setIsPrepareOpen(false)}
+            period={period}
+            onOpenNilModal={() => setIsNilModalOpen(true)}
+          />
+        )}
 
-      {formattedType === 'GSTR2B' && (
-        <ItcReconciliationModal
-          isOpen={isReconcileOpen}
-          onClose={() => setIsReconcileOpen(false)}
-          initialPeriod={period}
-        />
-      )}
+        {formattedType === 'GSTR2B' && isReconcileOpen && (
+          <ItcReconciliationModal
+            isOpen={isReconcileOpen}
+            onClose={() => setIsReconcileOpen(false)}
+            period={period}
+            initialPeriod={period}
+          />
+        )}
 
-      {/* ✅ FIX: Added gstin and username props required by NilReturnModal */}
-      <NilReturnModal
-        isOpen={isNilModalOpen}
-        onClose={() => setIsNilModalOpen(false)}
-        initialPeriod={period}
-        initialType={formattedType}
-        onSuccess={() => executeFetch(type, period)}
-        gstin={user?.gstin}
-        username={user?.portalUsername}
-      />
+        {isNilModalOpen && (
+          <NilReturnModal
+            isOpen={isNilModalOpen}
+            onClose={() => setIsNilModalOpen(false)}
+            initialPeriod={period}
+            initialType={formattedType}
+            onSuccess={() => executeFetch(type, period)}
+            gstin={user?.gstin}
+            username={user?.portalUsername}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

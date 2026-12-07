@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowDownLeft, RefreshCw, Scale, CheckCircle2, Lock, FileText, Sparkles, Clock } from 'lucide-react';
 import Button from '../ui/Button';
 import MetricCard from '../ui/MetricCard';
-import { formatCurrency, formatPeriod } from '../../utils/format';
+import { formatCurrency, formatDate, formatPeriod } from '../../utils/format';
 import { generateGstr2bOnDemand, getGstr2bGenStatus } from '../../api/returns.api';
 
 /**
@@ -88,15 +88,20 @@ export function Gstr2bView({
   return (
     <div className="space-y-4 pt-1">
       {/* Info banner with refresh + reconcile buttons */}
-      <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="p-4 rounded-xl bg-accent-50/70 border border-accent-200 text-accent-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 text-xs">
-          <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-accent-100 text-accent-700 flex items-center justify-center shrink-0">
             <ArrowDownLeft className="w-5 h-5" />
           </div>
           <div>
-            <strong className="text-sm">GSTR-2B Auto-Drafted Input Tax Credit Statement</strong>
-            <p className="opacity-80 mt-0.5">
+            <strong className="text-sm text-slate-900">GSTR-2B Auto-Drafted Input Tax Credit Statement</strong>
+            <p className="text-slate-600 mt-0.5 mb-0">
               Reflects supplier-reported inward supplies. Reconcile these records and assess statutory eligibility separately before claiming ITC.
+              {gstr2bData?.fetchedAt && (
+                <span className="ml-2 font-mono text-[11px] text-accent-800 font-semibold">
+                  • Synced: {formatDate(gstr2bData.fetchedAt)}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -106,7 +111,7 @@ export function Gstr2bView({
             size="sm"
             onClick={handleGenerateOnDemand}
             disabled={otherReturnsLoading || genLoading}
-            className="shrink-0 bg-white hover:bg-slate-50 border-indigo-300 text-indigo-700"
+            className="shrink-0 bg-white hover:bg-slate-50 border-brand-300 text-brand-800"
             title="Request portal to generate GSTR-2B on demand (only click when needed)"
           >
             <Sparkles className={`w-3.5 h-3.5 mr-1.5 ${genLoading ? 'animate-spin' : ''}`} />
@@ -117,16 +122,16 @@ export function Gstr2bView({
             size="sm"
             onClick={handleRefresh}
             disabled={otherReturnsLoading}
-            className="shrink-0 bg-white hover:bg-slate-50 border-blue-300 text-blue-700"
+            className="shrink-0 bg-white hover:bg-slate-50 border-accent-300 text-accent-800"
           >
             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${otherReturnsLoading ? 'animate-spin' : ''}`} />
             <span>{gstr2bData ? 'Refresh 2B from Portal' : 'Fetch 2B from Portal'}</span>
           </Button>
           <Button
-            variant="primary"
+            variant="accent"
             size="sm"
             onClick={onOpenReconcileModal}
-            className="shrink-0 bg-blue-600 hover:bg-blue-700"
+            className="shrink-0"
           >
             <Scale className="w-3.5 h-3.5 mr-1.5" />
             <span>Reconcile with Purchase Bills</span>

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   ShieldCheck,
   Printer,
@@ -19,6 +19,16 @@ export default function FilingCertificateModal({
 }) {
   const [copied, setCopied] = useState(false);
   const printRef = useRef(null);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen || !filing?.arn) return null;
 
@@ -34,9 +44,13 @@ export default function FilingCertificateModal({
   const summary = filing.summary || {};
 
   const handleCopyArn = () => {
-    navigator.clipboard.writeText(arn);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard?.writeText(arn)?.then(() => {
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 2000);
+    })?.catch(() => {});
   };
 
   const handlePrint = () => {
@@ -80,7 +94,7 @@ export default function FilingCertificateModal({
         </div>
 
         {/* Printable workspace filing summary */}
-        <div ref={printRef} className="p-8 space-y-6 text-slate-900 bg-white">
+        <div ref={printRef} data-print-root="true" className="p-5 sm:p-8 space-y-6 text-slate-900 bg-white">
           <div className="text-center pb-6 border-b-2 border-slate-800 space-y-2 relative">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-slate-900 text-amber-400 mx-auto shadow-sm">
               <ShieldCheck className="w-7 h-7" />
@@ -137,7 +151,7 @@ export default function FilingCertificateModal({
           </div>
 
           {/* Taxpayer Information Grid */}
-          <div className="grid grid-cols-2 gap-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                 1. Workspace / Business Name
@@ -181,38 +195,44 @@ export default function FilingCertificateModal({
 
           {/* Tax Liability / Supplies Statement Table */}
           <div className="border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Declared Financial & Tax Summary
+                Declared Financial &amp; Tax Summary
               </span>
               <span className="text-[11px] font-mono text-slate-500">Amounts in Indian Rupees (₹)</span>
             </div>
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                <tr>
-                  <th className="py-2.5 px-3 text-left">Description / Tax Head</th>
-                  <th className="py-2.5 px-3 text-right">Taxable Turnover</th>
-                  <th className="py-2.5 px-3 text-right">IGST</th>
-                  <th className="py-2.5 px-3 text-right">CGST</th>
-                  <th className="py-2.5 px-3 text-right">SGST</th>
-                  <th className="py-2.5 px-3 text-right font-bold text-slate-900">Total Tax Liability</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                <tr>
-                  <td className="py-2.5 px-3 font-medium text-slate-900">
-                    {isNil ? 'Nil Outward Supplies (Under CGST Rule 67A)' : `Outward Supplies (${returnType})`}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono">{summary.taxable != null ? formatCurrency(summary.taxable) : '—'}</td>
-                  <td className="py-2.5 px-3 text-right font-mono">{summary.igst != null ? formatCurrency(summary.igst) : '—'}</td>
-                  <td className="py-2.5 px-3 text-right font-mono">{summary.cgst != null ? formatCurrency(summary.cgst) : '—'}</td>
-                  <td className="py-2.5 px-3 text-right font-mono">{summary.sgst != null ? formatCurrency(summary.sgst) : '—'}</td>
-                  <td className="py-2.5 px-3 text-right font-mono font-bold text-indigo-950">
-                    {summary.totalTax != null ? formatCurrency(summary.totalTax) : '—'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3 text-left">Description / Tax Head</th>
+                    <th className="py-2.5 px-3 text-right">Taxable Turnover</th>
+                    <th className="py-2.5 px-3 text-right">IGST</th>
+                    <th className="py-2.5 px-3 text-right">CGST</th>
+                    <th className="py-2.5 px-3 text-right">SGST</th>
+                    <th className="py-2.5 px-3 text-right font-bold text-slate-900">Total Tax Liability</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  <tr>
+                    <td className="py-2.5 px-3 font-medium text-slate-900">
+                      {isNil ? 'Nil Outward Supplies (Under CGST Rule 67A)' : `Outward Supplies (${returnType})`}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {(summary.taxable ?? summary.totalTaxable) != null
+                        ? formatCurrency(summary.taxable ?? summary.totalTaxable)
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{summary.igst != null ? formatCurrency(summary.igst) : '—'}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{summary.cgst != null ? formatCurrency(summary.cgst) : '—'}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{summary.sgst != null ? formatCurrency(summary.sgst) : '—'}</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-brand-900 tabular-nums">
+                      {summary.totalTax != null ? formatCurrency(summary.totalTax) : '—'}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Statutory Verification Declaration & Digital Stamp */}

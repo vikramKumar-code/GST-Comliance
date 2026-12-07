@@ -105,7 +105,8 @@ export default function GstinForm({ initialGstin = '', onOtpSent }) {
         setError({
           code: 'PROVIDER_ERROR',
           status: 502,
-          message: 'GSTN Gateway notice: Maximum active sessions exceeded for this taxpayer account. Please wait a few moments before trying again, or sign in using your verified Email / Google account.',
+          sessionScope: 'portal',
+          message: 'Maximum active GST portal sessions were reached for this taxpayer account. Wait a minute and try again, or sign in via Email / Google.',
         });
       } else {
         setError(err);
@@ -124,7 +125,7 @@ export default function GstinForm({ initialGstin = '', onOtpSent }) {
       {/* GSTIN Input Field */}
       <div>
         <label htmlFor="gstin-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
-          GSTIN (Goods & Services Tax Identification)
+          GSTIN (Goods &amp; Services Tax Identification) <span className="text-rose-600" aria-hidden="true">*</span>
         </label>
         <div className="relative flex items-center">
           <input
@@ -182,7 +183,7 @@ export default function GstinForm({ initialGstin = '', onOtpSent }) {
       {/* GST Portal Username Input Field */}
       <div>
         <label htmlFor="username-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
-          GST Portal Username
+          GST Portal Username <span className="text-rose-600" aria-hidden="true">*</span>
         </label>
         <input
           id="username-input"
@@ -207,7 +208,7 @@ export default function GstinForm({ initialGstin = '', onOtpSent }) {
         type="submit"
         variant="fintech"
         className="w-full justify-center py-2.5"
-        disabled={gstin.length < 15 || !consent || isFormBusy}
+        disabled={gstin.length < 15 || !username.trim() || !consent || isFormBusy}
       >
         {sendingOtp ? (
           <span>Requesting GSTN OTP...</span>

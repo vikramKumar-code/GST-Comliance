@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   FileText,
   Receipt,
@@ -18,6 +18,7 @@ import useReturns from '../hooks/useReturns';
 import { useAuth } from '../context/AuthContext';
 import PeriodSelector from '../components/PeriodSelector';
 import Loader from '../components/common/Loader';
+import EmptyState from '../components/common/EmptyState';
 import ErrorMessage from '../components/ErrorMessage';
 import StatusBadge from '../components/common/StatusBadge';
 import {
@@ -35,6 +36,7 @@ import { formatCurrency, formatDate } from '../utils/format';
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const {
     period,
     setPeriod,
@@ -209,13 +211,10 @@ export default function DashboardPage() {
               subvalue="Auto-drafted purchase tax credits"
               icon={Inbox}
               badge={<Badge status="VERIFIED">Period {period}</Badge>}
-              trend="View 2B"
-              trendType="neutral"
-              onClick={() => {}}
               description={
                 <Link
                   to={`/returns?period=${period}&return=gstr2b`}
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 text-decoration-none mt-1"
+                  className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline mt-1"
                 >
                   <span>Reconcile ITC</span>
                   <ArrowRight className="w-3 h-3" />
@@ -237,7 +236,7 @@ export default function DashboardPage() {
               description={
                 <Link
                   to={`/returns?period=${period}&return=gstr3b`}
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 text-decoration-none mt-1"
+                  className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline mt-1"
                 >
                   <span>View GSTR-3B Tax Offset</span>
                   <ArrowRight className="w-3 h-3" />
@@ -364,16 +363,14 @@ export default function DashboardPage() {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={5} className="py-12 text-center text-slate-400">
-                            <FileText className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                            <p className="text-xs font-medium text-slate-600 mb-2">
-                              No invoices created yet
-                            </p>
-                            <Link to="/sales/invoices">
-                              <Button variant="primary" size="xs">
-                                + Create your first invoice
-                              </Button>
-                            </Link>
+                          <td colSpan={5} className="p-0">
+                            <EmptyState
+                              icon={<FileText className="w-6 h-6 text-slate-400" />}
+                              title="No invoices created yet"
+                              description="Create your first GST sales invoice to start tracking tax liability and GSTR-1 readiness."
+                              actionLabel="Create First Invoice"
+                              onAction={() => navigate('/sales/invoices')}
+                            />
                           </td>
                         </tr>
                       )}
@@ -410,7 +407,7 @@ export default function DashboardPage() {
                       </div>
                       <Link
                         to={`/returns?period=${period}&return=gstr1`}
-                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 text-decoration-none"
+                        className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline"
                       >
                         <span>Inspect GSTR-1 Breakdown</span>
                         <ArrowRight className="w-3 h-3" />
@@ -430,7 +427,7 @@ export default function DashboardPage() {
                       </div>
                       <Link
                         to={`/returns?period=${period}&return=gstr2b`}
-                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 text-decoration-none"
+                        className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline"
                       >
                         <span>Inspect GSTR-2B ITC Match</span>
                         <ArrowRight className="w-3 h-3" />
@@ -450,7 +447,7 @@ export default function DashboardPage() {
                       </div>
                       <Link
                         to={`/returns?period=${period}&return=gstr3b`}
-                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 text-decoration-none"
+                        className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline"
                       >
                         <span>Inspect GSTR-3B Tax Offset</span>
                         <ArrowRight className="w-3 h-3" />
@@ -466,7 +463,7 @@ export default function DashboardPage() {
                   </span>
                   <Link
                     to="/returns"
-                    className="font-semibold text-indigo-600 hover:text-indigo-800 text-decoration-none"
+                    className="font-semibold text-brand-700 hover:text-brand-900 no-underline"
                   >
                     Launch Hub →
                   </Link>

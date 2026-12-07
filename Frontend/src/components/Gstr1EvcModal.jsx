@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import useFocusTrap from '../hooks/useFocusTrap';
 import { useAuth } from '../context/AuthContext';
@@ -33,8 +33,10 @@ import { formatCurrency, formatPeriod } from '../utils/format';
 import { isValidEvcOtp, isValidPan } from '../utils/validators';
 import Button from './ui/Button';
 import Badge from './ui/Badge';
+import ConfirmDialog from './common/ConfirmDialog';
 import { Link } from 'react-router-dom';
-import FilingCertificateModal from './FilingCertificateModal';
+
+const FilingCertificateModal = lazy(() => import('./FilingCertificateModal'));
 
 /* -------------------------------------------------------------------------- */
 /* Constants / helpers                                                        */
@@ -291,6 +293,8 @@ export default function Gstr1EvcModal({
     }
   }, []);
 
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+
   const resetInternalState = useCallback(() => {
     clearPollTimer();
 
@@ -298,6 +302,7 @@ export default function Gstr1EvcModal({
     setOtpInput('');
     setLoading(false);
     setError(null);
+    setShowCloseConfirm(false);
     setErrorCode(null);
     setErrorCd(null);
     setRateLimitRetryAfter(null);
@@ -327,11 +332,8 @@ export default function Gstr1EvcModal({
 
   const handleClose = useCallback(() => {
     if (step === STEPS.FILING || loading) {
-      const ok = window.confirm(
-        'Filing is in progress. Are you sure you want to close? This may not cancel the filing on the GST portal.'
-      );
-
-      if (!ok) return;
+      setShowCloseConfirm(true);
+      return;
     }
 
     resetInternalState();
@@ -494,7 +496,7 @@ export default function Gstr1EvcModal({
   }, []);
 
   const renderGstnErrorReport = () => {
-    if (!gstnErrorReport) return null;
+    if (!import.meta.env.DEV || !gstnErrorReport) return null;
 
     const reportText = typeof gstnErrorReport === 'string'
       ? gstnErrorReport
@@ -502,8 +504,8 @@ export default function Gstr1EvcModal({
     const maxReportLength = 8000;
 
     return (
-      <details open className="mt-2 rounded-lg border border-rose-200 bg-white/70 p-2">
-        <summary className="cursor-pointer font-semibold">GST portal error details</summary>
+      <details className="mt-2 rounded-lg border border-rose-200 bg-white/70 p-2">
+        <summary className="cursor-pointer font-semibold">Developer Portal Details</summary>
         <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-[10px]">
           {reportText.slice(0, maxReportLength)}
           {reportText.length > maxReportLength ? '\n…report truncated' : ''}
@@ -544,7 +546,7 @@ export default function Gstr1EvcModal({
     if (invalid.length > 0) {
       throw {
         code: 'VALIDATION_ERROR',
-        message: `Invalid excluded invoice id(s): ${invalid.slice(0, 3).join(', ')}. excludedInvoiceIds must be 24-character MongoDB ObjectIds.`
+        message: 'Some excluded invoice selections are invalid. Please refresh your invoice list and try again.'
       };
     }
 
@@ -1761,21 +1763,37 @@ export default function Gstr1EvcModal({
       </div>
 
       {showCert && filingResult && (
-        <FilingCertificateModal
-          isOpen={showCert}
-          onClose={() => setShowCert(false)}
-          filing={{
-            ...filingResult,
-            type: normalizedReturnType,
-            period,
-            summary
-          }}
-          workspace={{
-            name: workspaceName,
-            gstin
-          }}
-        />
+        <Suspense fallback={null}>
+          <FilingCertificateModal
+            isOpen={showCert}
+            onClose={() => setShowCert(false)}
+            filing={{
+              ...filingResult,
+              type: normalizedReturnType,
+              period,
+              summary
+            }}
+            workspace={{
+              name: workspaceName,
+              gstin
+            }}
+          />
+        </Suspense>
       )}
+
+      <ConfirmDialog
+        isOpen={showCloseConfirm}
+        title="Filing Currently in Progress"
+        message="Your GST return filing request is being processed. Closing this dialog will not cancel a submission already sent to the GST portal. Are you sure you want to close?"
+        confirmLabel="Close Window"
+        cancelLabel="Keep Waiting"
+        isDestructive={true}
+        onConfirm={() => {
+          resetInternalState();
+          onClose?.();
+        }}
+        onCancel={() => setShowCloseConfirm(false)}
+      />
     </div>
   );
 

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Building2, FileText, Sparkles, Plus, Zap, CheckCircle2 } from 'lucide-react';
+import { Building2, FileText, Plus, CheckCircle2 } from 'lucide-react';
 import Button from '../ui/Button';
 import { formatPeriod } from '../../utils/format';
 
@@ -38,7 +38,7 @@ export function PortalGstr1EmptyState({ period, onSwitchToLocal }) {
 /**
  * Empty state when no local sales invoices exist for the selected period
  */
-export function LocalGstr1EmptyState({ period, seeding, onSeed, onOpenNilModal }) {
+export function LocalGstr1EmptyState({ period }) {
   return (
     <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
       <div className="flex items-center gap-3">
@@ -50,36 +50,9 @@ export function LocalGstr1EmptyState({ period, seeding, onSeed, onOpenNilModal }
             No Sales Invoices Recorded for {formatPeriod(period)}
           </strong>
           <p className="text-amber-800/90 mt-0.5">
-            GSTR-1 auto-compiles from your sales invoices. Create an invoice or switch to a period with invoices.
+            GSTR-1 auto-compiles from your sales invoices. Use the three-dots menu above to create an invoice or add sample data, or click File Nil Return.
           </p>
         </div>
-      </div>
-      <div className="flex items-center gap-2 shrink-0 flex-wrap">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onSeed}
-          disabled={seeding}
-          className="bg-white text-slate-700 hover:bg-slate-50"
-        >
-          <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-600" />
-          <span>{seeding ? 'Generating...' : 'Add Sample Data'}</span>
-        </Button>
-        <Link to="/sales/invoices">
-          <Button variant="primary" size="sm">
-            <Plus className="w-3.5 h-3.5 mr-1" />
-            <span>Create Invoice</span>
-          </Button>
-        </Link>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onOpenNilModal}
-          className="bg-white text-slate-700"
-        >
-          <Zap className="w-3.5 h-3.5 mr-1 text-amber-600" />
-          <span>File Nil Return</span>
-        </Button>
       </div>
     </div>
   );
@@ -170,7 +143,6 @@ export function EmptyStates({
   onAction,
   title = 'Invoices',
   tableSearch,
-  seeding = false,
   message,
   onDismiss
 }) {
@@ -183,14 +155,7 @@ export function EmptyStates({
         />
       );
     case 'no-invoices':
-      return (
-        <LocalGstr1EmptyState
-          period={period}
-          seeding={seeding}
-          onSeed={() => onAction && onAction('seed')}
-          onOpenNilModal={() => onAction && onAction('nil')}
-        />
-      );
+      return <LocalGstr1EmptyState period={period} />;
     case 'search-no-results':
       return (
         <TableEmptyState

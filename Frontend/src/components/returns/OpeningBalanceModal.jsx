@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   BookOpen,
   RefreshCw,
@@ -22,6 +22,7 @@ export default function OpeningBalanceModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const saveLockRef = useRef(false);
 
   const [balances, setBalances] = useState({
     igst: '0',
@@ -64,8 +65,7 @@ export default function OpeningBalanceModal({
         }
       } catch (err) {
         if (isMounted) {
-          // If 404/not set yet, keep defaults
-          if (err?.response?.status !== 404) {
+          if (err?.status !== 404 && err?.code !== 'DATA_NOT_AVAILABLE') {
             setError(err?.message || 'Could not fetch current opening balance from GST portal.');
           }
         }
@@ -91,6 +91,8 @@ export default function OpeningBalanceModal({
   };
 
   const handleSave = async () => {
+    if (saveLockRef.current) return;
+    saveLockRef.current = true;
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -125,8 +127,9 @@ export default function OpeningBalanceModal({
         refId: res?.data?.acknum || res?.data?.reference_id || res?.reference_id || 'SAVED'
       });
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to save opening balance on GST Portal.');
+      setError(err?.message || 'Failed to save opening balance on GST Portal.');
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
   };

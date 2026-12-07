@@ -5,6 +5,7 @@ import useFocusTrap from "../hooks/useFocusTrap";
 import { useAuth } from "../context/AuthContext";
 import {
   checkNilEligibility,
+  preflightNilGstr3b,
   fileNilReturn,
   getReturnsSummary,
   checkFilingStatus,
@@ -35,6 +36,8 @@ import {
 } from "lucide-react";
 import Button from "./ui/Button";
 import Badge from "./ui/Badge";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import ConfirmDialog from "./common/ConfirmDialog";
 import FilingCertificateModal from "./FilingCertificateModal";
 
 /* -------------------------------------------------------------------------- */
@@ -531,6 +534,8 @@ export default function NilReturnModal({
     }
   }, []);
 
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+
   const resetInternalState = useCallback(() => {
     clearPollTimer();
 
@@ -538,6 +543,7 @@ export default function NilReturnModal({
     setOtpInput("");
     setSendingOtp(false);
     setFiling(false);
+    setShowCloseConfirm(false);
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
@@ -559,11 +565,8 @@ export default function NilReturnModal({
 
   const handleClose = useCallback(() => {
     if (filing || sendingOtp) {
-      const ok = window.confirm(
-        "Nil filing is in progress. Are you sure you want to close? This may not cancel the filing on the GST portal."
-      );
-
-      if (!ok) return;
+      setShowCloseConfirm(true);
+      return;
     }
 
     resetInternalState();
@@ -940,6 +943,10 @@ export default function NilReturnModal({
 
     try {
       const formType = returnType === "GSTR3B" ? "R3B" : "R1";
+
+      if (returnType === "GSTR3B") {
+        await preflightNilGstr3b(period);
+      }
 
       const res = await requestEvcOtp({
         gstin: activeGstin,
@@ -1870,25 +1877,22 @@ export default function NilReturnModal({
           ) : (
             /* FORM CONTROLS (ELIGIBILITY & SELECTION) */
             <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                 <div>
-                  <label
-                    htmlFor="return-type"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
+                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Return Type
-                  </label>
-                  <select
-                    id="return-type"
-                    value={returnType}
-                    onChange={(e) => setReturnType(normalizeReturnType(e.target.value))}
-                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-surface-border bg-white text-slate-800 focus:outline-none focus:border-brand-500 disabled:opacity-50"
+                  </span>
+                  <SegmentedControl
+                    ariaLabel="Select Nil return type"
+                    size="sm"
                     disabled={checking || filing || sendingOtp}
-                    aria-label="Select return type"
-                  >
-                    <option value="GSTR1">GSTR-1 (Outward Supplies)</option>
-                    <option value="GSTR3B">GSTR-3B (Summary Return)</option>
-                  </select>
+                    value={returnType}
+                    onChange={(val) => setReturnType(normalizeReturnType(val))}
+                    options={[
+                      { value: "GSTR1", label: "GSTR-1" },
+                      { value: "GSTR3B", label: "GSTR-3B" },
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -2099,7 +2103,7 @@ export default function NilReturnModal({
                   </div>
 
                   <div className="pt-2 border-t border-surface-border space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <label
                           htmlFor="pan-input"
@@ -2151,13 +2155,13 @@ export default function NilReturnModal({
 
         {/* Modal Footer */}
         {(step === STEPS.FORM || step === STEPS.OTP) && (
-          <div className="px-6 py-3.5 border-t border-surface-border bg-slate-50 flex items-center justify-between shrink-0">
-            <span className="text-[11px] text-slate-400 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-brand-600" />
+          <div className="px-4 sm:px-6 py-3.5 border-t border-surface-border bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <span className="text-[11px] text-slate-500 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-brand-700" />
               <span>CGST Rule 67A Compliant</span>
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -2234,6 +2238,20 @@ export default function NilReturnModal({
           }}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={showCloseConfirm}
+        title="Nil Return Filing in Progress"
+        message="Your Nil return request is currently processing. Closing this window will not cancel a submission already sent to the GST portal. Do you still want to close?"
+        confirmLabel="Close Window"
+        cancelLabel="Keep Waiting"
+        isDestructive={true}
+        onConfirm={() => {
+          resetInternalState();
+          onClose?.();
+        }}
+        onCancel={() => setShowCloseConfirm(false)}
+      />
     </div>
   );
 

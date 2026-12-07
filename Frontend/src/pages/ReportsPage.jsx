@@ -1,11 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { getGstrComparison, getSalesRegister, getPurchaseRegister } from '../api/reports.api';
 import { getLastMonthPeriod } from '../hooks/useReturns';
+import useDebouncedValue from '../hooks/useDebounce';
+import usePagination from '../hooks/usePagination';
 import PeriodSelector from '../components/PeriodSelector';
 import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
+import { TablePagination } from '../components/ui/TablePagination';
 import { formatCurrency, formatPeriod } from '../utils/format';
 
 function downloadCsv(filename, headers, rows) {
@@ -42,6 +45,8 @@ export default function ReportsPage() {
   // Report 2: Sales Register state
   const [salesFrom, setSalesFrom] = useState('');
   const [salesTo, setSalesTo] = useState('');
+  const debouncedSalesFrom = useDebouncedValue(salesFrom, 300);
+  const debouncedSalesTo = useDebouncedValue(salesTo, 300);
   const [salesData, setSalesData] = useState(null);
   const [salesLoading, setSalesLoading] = useState(false);
   const [salesError, setSalesError] = useState(null);
@@ -49,49 +54,86 @@ export default function ReportsPage() {
   // Report 3: Purchase Register state
   const [purchaseFrom, setPurchaseFrom] = useState('');
   const [purchaseTo, setPurchaseTo] = useState('');
+  const debouncedPurchaseFrom = useDebouncedValue(purchaseFrom, 300);
+  const debouncedPurchaseTo = useDebouncedValue(purchaseTo, 300);
   const [purchaseData, setPurchaseData] = useState(null);
   const [purchaseLoading, setPurchaseLoading] = useState(false);
   const [purchaseError, setPurchaseError] = useState(null);
 
+  const mountedRef = useRef(true);
+  const compReqIdRef = useRef(0);
+  const salesReqIdRef = useRef(0);
+  const purchaseReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const salesPagination = usePagination(salesData?.rows || [], 25);
+  const purchasePagination = usePagination(purchaseData?.rows || [], 25);
+  const { resetPage: resetSalesPage } = salesPagination;
+  const { resetPage: resetPurchasePage } = purchasePagination;
+
   // Fetch GSTR Comparison
   const fetchComparison = useCallback(async (p) => {
+    const reqId = ++compReqIdRef.current;
     setComparisonLoading(true);
     setComparisonError(null);
     try {
       const data = await getGstrComparison(p);
+      if (!mountedRef.current || reqId !== compReqIdRef.current) return;
       setComparisonData(data);
     } catch (err) {
-      setComparisonError(err);
+      if (mountedRef.current && reqId === compReqIdRef.current) {
+        setComparisonError(err);
+      }
     } finally {
-      setComparisonLoading(false);
+      if (mountedRef.current && reqId === compReqIdRef.current) {
+        setComparisonLoading(false);
+      }
     }
   }, []);
 
   // Fetch Sales Register
   const fetchSalesRegister = useCallback(async (from, to) => {
+    const reqId = ++salesReqIdRef.current;
     setSalesLoading(true);
     setSalesError(null);
     try {
       const data = await getSalesRegister({ from, to });
+      if (!mountedRef.current || reqId !== salesReqIdRef.current) return;
       setSalesData(data);
     } catch (err) {
-      setSalesError(err);
+      if (mountedRef.current && reqId === salesReqIdRef.current) {
+        setSalesError(err);
+      }
     } finally {
-      setSalesLoading(false);
+      if (mountedRef.current && reqId === salesReqIdRef.current) {
+        setSalesLoading(false);
+      }
     }
   }, []);
 
   // Fetch Purchase Register
   const fetchPurchaseRegister = useCallback(async (from, to) => {
+    const reqId = ++purchaseReqIdRef.current;
     setPurchaseLoading(true);
     setPurchaseError(null);
     try {
       const data = await getPurchaseRegister({ from, to });
+      if (!mountedRef.current || reqId !== purchaseReqIdRef.current) return;
       setPurchaseData(data);
     } catch (err) {
-      setPurchaseError(err);
+      if (mountedRef.current && reqId === purchaseReqIdRef.current) {
+        setPurchaseError(err);
+      }
     } finally {
-      setPurchaseLoading(false);
+      if (mountedRef.current && reqId === purchaseReqIdRef.current) {
+        setPurchaseLoading(false);
+      }
     }
   }, []);
 
@@ -102,15 +144,29 @@ export default function ReportsPage() {
       if (activeReport === 'GSTR_COMPARISON') {
         fetchComparison(comparisonPeriod);
       } else if (activeReport === 'SALES_REGISTER') {
-        fetchSalesRegister(salesFrom, salesTo);
+        resetSalesPage();
+        fetchSalesRegister(debouncedSalesFrom, debouncedSalesTo);
       } else if (activeReport === 'PURCHASE_REGISTER') {
-        fetchPurchaseRegister(purchaseFrom, purchaseTo);
+        resetPurchasePage();
+        fetchPurchaseRegister(debouncedPurchaseFrom, debouncedPurchaseTo);
       }
     });
     return () => {
       ignore = true;
     };
-  }, [activeReport, comparisonPeriod, salesFrom, salesTo, purchaseFrom, purchaseTo, fetchComparison, fetchSalesRegister, fetchPurchaseRegister]);
+  }, [
+    activeReport,
+    comparisonPeriod,
+    debouncedSalesFrom,
+    debouncedSalesTo,
+    debouncedPurchaseFrom,
+    debouncedPurchaseTo,
+    fetchComparison,
+    fetchSalesRegister,
+    fetchPurchaseRegister,
+    resetSalesPage,
+    resetPurchasePage,
+  ]);
 
   // Export Sales Register CSV
   const handleExportSales = () => {
@@ -199,20 +255,20 @@ export default function ReportsPage() {
               {activeReport === 'GSTR_COMPARISON'
                 ? 'GSTR-1 vs GSTR-3B Tax Comparison'
                 : activeReport === 'SALES_REGISTER'
-                ? 'Outward Sales Register'
-                : activeReport === 'PURCHASE_REGISTER'
-                ? 'Inward Purchase Register'
-                : 'Financial & GST Reports'}
+                  ? 'Outward Sales Register'
+                  : activeReport === 'PURCHASE_REGISTER'
+                    ? 'Inward Purchase Register'
+                    : 'Financial & GST Reports'}
             </h1>
           </div>
           <p className="text-secondary small mb-0">
             {activeReport === 'GSTR_COMPARISON'
               ? 'Reconcile outward tax liability reported in GSTR-1 with tax declared in GSTR-3B.'
               : activeReport === 'SALES_REGISTER'
-              ? 'Complete list of sales invoices with tax breakdown and CSV export.'
-              : activeReport === 'PURCHASE_REGISTER'
-              ? 'Complete list of vendor purchase bills with ITC breakdown and CSV export.'
-              : 'Executive audit summaries, reconciliation reports, and tax liabilities.'}
+                ? 'Complete list of sales invoices with tax breakdown and CSV export.'
+                : activeReport === 'PURCHASE_REGISTER'
+                  ? 'Complete list of vendor purchase bills with ITC breakdown and CSV export.'
+                  : 'Executive audit summaries, reconciliation reports, and tax liabilities.'}
           </p>
         </div>
 
@@ -325,11 +381,10 @@ export default function ReportsPage() {
               <div>
                 {/* Risk Banner */}
                 <div
-                  className={`alert ${
-                    comparisonData.status === 'MATCHED'
+                  className={`alert ${comparisonData.status === 'MATCHED'
                       ? 'alert-success border-success'
                       : 'alert-warning border-warning'
-                  } d-flex align-items-center gap-3 p-3 mb-4 rounded-3 shadow-sm`}
+                    } d-flex align-items-center gap-3 p-3 mb-4 rounded-3 shadow-sm`}
                   role="status"
                 >
                   <span className="fs-4">{comparisonData.status === 'MATCHED' ? '✅' : '⚠️'}</span>
@@ -342,9 +397,8 @@ export default function ReportsPage() {
                     <div className="small">{comparisonData.explanation}</div>
                   </div>
                   <span
-                    className={`badge ${
-                      comparisonData.status === 'MATCHED' ? 'bg-success' : 'bg-warning text-dark'
-                    } px-2.5 py-1.5`}
+                    className={`badge ${comparisonData.status === 'MATCHED' ? 'bg-success' : 'bg-warning text-dark'
+                      } px-2.5 py-1.5`}
                   >
                     {formatPeriod(comparisonPeriod)}
                   </span>
@@ -356,50 +410,50 @@ export default function ReportsPage() {
                     <table className="table table-bordered align-middle mb-0 small">
                       <thead className="table-light">
                         <tr>
-                          <th className="ps-3.5">Tax Component</th>
+                          <th className="ps-3">Tax Component</th>
                           <th className="text-end">GSTR-1 Outward (₹)</th>
                           <th className="text-end">GSTR-3B Declared (₹)</th>
-                          <th className="text-end pe-3.5">Variance / Difference (₹)</th>
+                          <th className="text-end pe-3">Variance / Difference (₹)</th>
                         </tr>
                       </thead>
                       <tbody>
                         <tr>
-                          <td className="ps-3.5 fw-semibold text-dark">Taxable Value</td>
+                          <td className="ps-3 fw-semibold text-dark">Taxable Value</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr1?.taxable || 0)}</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr3b?.taxable || 0)}</td>
-                          <td className={`text-end font-monospace fw-bold pe-3.5 ${comparisonData.difference?.taxable !== 0 ? 'text-danger' : 'text-success'}`}>
+                          <td className={`text-end font-monospace fw-bold pe-3 ${comparisonData.difference?.taxable !== 0 ? 'text-danger' : 'text-success'}`}>
                             {formatCurrency(comparisonData.difference?.taxable || 0)}
                           </td>
                         </tr>
                         <tr>
-                          <td className="ps-3.5 fw-semibold text-dark">Central Tax (CGST)</td>
+                          <td className="ps-3 fw-semibold text-dark">Central Tax (CGST)</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr1?.cgst || 0)}</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr3b?.cgst || 0)}</td>
-                          <td className={`text-end font-monospace fw-bold pe-3.5 ${comparisonData.difference?.cgst !== 0 ? 'text-danger' : 'text-success'}`}>
+                          <td className={`text-end font-monospace fw-bold pe-3 ${comparisonData.difference?.cgst !== 0 ? 'text-danger' : 'text-success'}`}>
                             {formatCurrency(comparisonData.difference?.cgst || 0)}
                           </td>
                         </tr>
                         <tr>
-                          <td className="ps-3.5 fw-semibold text-dark">State Tax (SGST)</td>
+                          <td className="ps-3 fw-semibold text-dark">State Tax (SGST)</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr1?.sgst || 0)}</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr3b?.sgst || 0)}</td>
-                          <td className={`text-end font-monospace fw-bold pe-3.5 ${comparisonData.difference?.sgst !== 0 ? 'text-danger' : 'text-success'}`}>
+                          <td className={`text-end font-monospace fw-bold pe-3 ${comparisonData.difference?.sgst !== 0 ? 'text-danger' : 'text-success'}`}>
                             {formatCurrency(comparisonData.difference?.sgst || 0)}
                           </td>
                         </tr>
                         <tr>
-                          <td className="ps-3.5 fw-semibold text-dark">Integrated Tax (IGST)</td>
+                          <td className="ps-3 fw-semibold text-dark">Integrated Tax (IGST)</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr1?.igst || 0)}</td>
                           <td className="text-end font-monospace">{formatCurrency(comparisonData.gstr3b?.igst || 0)}</td>
-                          <td className={`text-end font-monospace fw-bold pe-3.5 ${comparisonData.difference?.igst !== 0 ? 'text-danger' : 'text-success'}`}>
+                          <td className={`text-end font-monospace fw-bold pe-3 ${comparisonData.difference?.igst !== 0 ? 'text-danger' : 'text-success'}`}>
                             {formatCurrency(comparisonData.difference?.igst || 0)}
                           </td>
                         </tr>
                         <tr className="table-light border-top border-2">
-                          <td className="ps-3.5 fw-bold text-dark">Total Tax Liability</td>
+                          <td className="ps-3 fw-bold text-dark">Total Tax Liability</td>
                           <td className="text-end font-monospace fw-bold">{formatCurrency(comparisonData.gstr1?.totalTax || 0)}</td>
                           <td className="text-end font-monospace fw-bold">{formatCurrency(comparisonData.gstr3b?.totalTax || 0)}</td>
-                          <td className={`text-end font-monospace fw-bold pe-3.5 ${comparisonData.difference?.totalTax !== 0 ? 'text-danger' : 'text-success'}`}>
+                          <td className={`text-end font-monospace fw-bold pe-3 ${comparisonData.difference?.totalTax !== 0 ? 'text-danger' : 'text-success'}`}>
                             {formatCurrency(comparisonData.difference?.totalTax || 0)}
                           </td>
                         </tr>
@@ -479,7 +533,7 @@ export default function ReportsPage() {
                   <table className="table table-hover align-middle mb-0 small">
                     <thead className="table-light">
                       <tr>
-                        <th className="ps-3.5">Invoice #</th>
+                        <th className="ps-3">Invoice #</th>
                         <th>Date</th>
                         <th>Customer</th>
                         <th>POS</th>
@@ -487,13 +541,13 @@ export default function ReportsPage() {
                         <th className="text-end">CGST (₹)</th>
                         <th className="text-end">SGST (₹)</th>
                         <th className="text-end">IGST (₹)</th>
-                        <th className="text-end pe-3.5">Total (₹)</th>
+                        <th className="text-end pe-3">Total (₹)</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {salesData.rows.map((row) => (
+                      {salesPagination.paginatedItems.map((row) => (
                         <tr key={row.id}>
-                          <td className="ps-3.5 font-monospace fw-semibold text-primary">{row.invoiceNumber}</td>
+                          <td className="ps-3 font-monospace fw-semibold text-primary">{row.invoiceNumber}</td>
                           <td className="text-muted">{row.invoiceDate}</td>
                           <td>
                             <div className="fw-semibold text-dark">{row.customerName}</div>
@@ -504,12 +558,23 @@ export default function ReportsPage() {
                           <td className="text-end font-monospace">{formatCurrency(row.cgst)}</td>
                           <td className="text-end font-monospace">{formatCurrency(row.sgst)}</td>
                           <td className="text-end font-monospace">{formatCurrency(row.igst)}</td>
-                          <td className="text-end font-monospace fw-bold text-dark pe-3.5">{formatCurrency(row.grandTotal)}</td>
+                          <td className="text-end font-monospace fw-bold text-dark pe-3">{formatCurrency(row.grandTotal)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  currentPage={salesPagination.currentPage}
+                  totalPages={salesPagination.totalPages}
+                  totalItems={salesPagination.totalItems}
+                  pageSize={salesPagination.pageSize}
+                  onPrev={salesPagination.prevPage}
+                  onNext={salesPagination.nextPage}
+                  hasPrevPage={salesPagination.hasPrevPage}
+                  hasNextPage={salesPagination.hasNextPage}
+                  itemLabel="sales invoices"
+                />
               </div>
             )}
           </div>
@@ -582,7 +647,7 @@ export default function ReportsPage() {
                   <table className="table table-hover align-middle mb-0 small">
                     <thead className="table-light">
                       <tr>
-                        <th className="ps-3.5">Bill #</th>
+                        <th className="ps-3">Bill #</th>
                         <th>Date</th>
                         <th>Vendor</th>
                         <th>Category</th>
@@ -590,13 +655,13 @@ export default function ReportsPage() {
                         <th className="text-end">CGST (₹)</th>
                         <th className="text-end">SGST (₹)</th>
                         <th className="text-end">IGST (₹)</th>
-                        <th className="text-end pe-3.5">Total (₹)</th>
+                        <th className="text-end pe-3">Total (₹)</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {purchaseData.rows.map((row) => (
+                      {purchasePagination.paginatedItems.map((row) => (
                         <tr key={row.id}>
-                          <td className="ps-3.5 font-monospace fw-semibold text-primary">{row.billNumber}</td>
+                          <td className="ps-3 font-monospace fw-semibold text-primary">{row.billNumber}</td>
                           <td className="text-muted">{row.billDate}</td>
                           <td>
                             <div className="fw-semibold text-dark">{row.vendorName}</div>
@@ -611,12 +676,23 @@ export default function ReportsPage() {
                           <td className="text-end font-monospace">{formatCurrency(row.cgst)}</td>
                           <td className="text-end font-monospace">{formatCurrency(row.sgst)}</td>
                           <td className="text-end font-monospace">{formatCurrency(row.igst)}</td>
-                          <td className="text-end font-monospace fw-bold text-dark pe-3.5">{formatCurrency(row.grandTotal)}</td>
+                          <td className="text-end font-monospace fw-bold text-dark pe-3">{formatCurrency(row.grandTotal)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  currentPage={purchasePagination.currentPage}
+                  totalPages={purchasePagination.totalPages}
+                  totalItems={purchasePagination.totalItems}
+                  pageSize={purchasePagination.pageSize}
+                  onPrev={purchasePagination.prevPage}
+                  onNext={purchasePagination.nextPage}
+                  hasPrevPage={purchasePagination.hasPrevPage}
+                  hasNextPage={purchasePagination.hasNextPage}
+                  itemLabel="purchase bills"
+                />
               </div>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../common/StatusBadge';
-import Tooltip from '../ui/Tooltip';
 
 export default function Sidebar({ isOpen, onClose }) {
   const { user } = useAuth();
@@ -31,10 +30,17 @@ export default function Sidebar({ isOpen, onClose }) {
   const [purchasesExpanded, setPurchasesExpanded] = useState(true);
   const [returnsExpanded, setReturnsExpanded] = useState(true);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const isOpenRef = useRef(isOpen);
 
-  // Close mobile sidebar on route change
   useEffect(() => {
-    onClose?.();
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Close mobile sidebar on route change when open
+  useEffect(() => {
+    if (isOpenRef.current) {
+      onClose?.();
+    }
   }, [location.pathname, onClose]);
 
   const role = user?.workspaceRole || 'MEMBER';
@@ -42,17 +48,16 @@ export default function Sidebar({ isOpen, onClose }) {
   const userInitial = userName.charAt(0).toUpperCase();
 
   const navLinkClasses = ({ isActive }) =>
-    `group relative flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-150 select-none ${
+    `group relative flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-150 select-none no-underline ${
       isActive
-        ? 'bg-indigo-600/15 text-white font-semibold shadow-2xs'
-        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+        ? 'bg-brand-600/25 text-white font-semibold border-l-2 border-accent-400 shadow-2xs'
+        : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
     } ${isCollapsed ? 'justify-center px-2' : ''}`;
 
   const subNavLinkClasses = ({ isActive }) =>
-    `block py-1.5 px-2.5 rounded-md text-xs transition-colors duration-150 select-none ${
-      isActive
-        ? 'bg-indigo-500/20 text-indigo-300 font-semibold'
-        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+    `block py-1.5 px-2.5 rounded-md text-xs transition-colors duration-150 select-none no-underline ${isActive
+      ? 'bg-brand-600/25 text-accent-300 font-semibold'
+      : 'text-slate-300 hover:text-white hover:bg-slate-800/50'
     }`;
 
   return (
@@ -60,7 +65,7 @@ export default function Sidebar({ isOpen, onClose }) {
       {/* Mobile Backdrop */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden transition-opacity"
           onClick={onClose}
           aria-hidden="true"
         />
@@ -68,26 +73,25 @@ export default function Sidebar({ isOpen, onClose }) {
 
       {/* Main Sidebar Shell */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-40 bg-slate-950 border-r border-slate-800/80 flex flex-col transition-all duration-200 select-none lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${
-          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        } ${isCollapsed ? 'w-18' : 'w-64'}`}
+        className={`fixed top-0 bottom-0 left-0 z-40 bg-slate-950 border-r border-slate-800/80 flex flex-col transition-all duration-200 select-none lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          } ${isCollapsed ? 'w-[72px]' : 'w-64'}`}
       >
         {/* Brand Header */}
         <div className="h-14 px-4 border-b border-slate-800/80 flex items-center justify-between shrink-0">
           <Link
             to="/dashboard"
-            className="flex items-center gap-2.5 text-decoration-none group overflow-hidden"
+            className="flex items-center gap-2.5 no-underline group overflow-hidden"
             title="Go to CandidTax Dashboard"
           >
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-600 to-indigo-500 flex items-center justify-center text-white font-bold text-xs shadow-xs border border-indigo-400/30 shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-brand-800 via-brand-700 to-accent-600 flex items-center justify-center text-white font-bold text-xs shadow-xs border border-brand-400/30 shrink-0">
               CT
             </div>
             {!isCollapsed && (
               <div className="flex flex-col leading-tight overflow-hidden">
-                <span className="font-bold text-white text-sm tracking-tight group-hover:text-indigo-300 transition-colors">
+                <span className="font-bold text-white text-sm tracking-tight group-hover:text-accent-300 transition-colors">
                   CandidTax
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium tracking-wide">
+                <span className="text-[11px] text-slate-400 font-medium tracking-wide">
                   Enterprise GST
                 </span>
               </div>
@@ -98,88 +102,103 @@ export default function Sidebar({ isOpen, onClose }) {
           <button
             type="button"
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className="hidden lg:flex p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition cursor-pointer"
+            className="hidden lg:flex min-h-8 min-w-8 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition cursor-pointer"
             title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label="Toggle sidebar width"
+            aria-label={isCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
           >
             <ChevronLeft
-              className={`w-4 h-4 transition-transform duration-200 ${
-                isCollapsed ? 'rotate-180' : ''
-              }`}
+              className={`w-4 h-4 transition-transform duration-200 ${isCollapsed ? 'rotate-180' : ''
+                }`}
             />
           </button>
 
           {/* Mobile Close Button */}
           <button
             type="button"
-            className="lg:hidden p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="lg:hidden min-h-9 min-w-9 flex items-center justify-center rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             onClick={onClose}
-            aria-label="Close menu"
+            aria-label="Close navigation menu"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable Navigation */}
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin scrollbar-thumb-slate-800">
+        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
           {/* SECTION: OVERVIEW */}
           <div>
             {!isCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-500">
+              <div className="px-2 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
                 Overview
               </div>
             )}
             <div className="space-y-1">
-              <Tooltip content={isCollapsed ? 'Dashboard' : null} position="right">
-                <NavLink to="/dashboard" className={navLinkClasses}>
-                  <LayoutDashboard className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Dashboard</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/dashboard"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Dashboard' : undefined}
+                aria-label="Dashboard"
+              >
+                <LayoutDashboard className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Dashboard</span>}
+              </NavLink>
 
-              <Tooltip content={isCollapsed ? 'CFO Executive Summary' : null} position="right">
-                <NavLink to="/cfo" className={navLinkClasses}>
-                  <Briefcase className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>CFO Summary</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/cfo"
+                className={navLinkClasses}
+                title={isCollapsed ? 'CFO Executive Summary' : undefined}
+                aria-label="CFO Summary"
+              >
+                <Briefcase className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>CFO Summary</span>}
+              </NavLink>
 
-              <Tooltip content={isCollapsed ? 'Taxpayer Search' : null} position="right">
-                <NavLink to="/taxpayer-search" className={navLinkClasses}>
-                  <Search className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Taxpayer Search</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/taxpayer-search"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Taxpayer Search' : undefined}
+                aria-label="Taxpayer Search"
+              >
+                <Search className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Taxpayer Search</span>}
+              </NavLink>
             </div>
           </div>
 
           {/* SECTION: BUSINESS */}
           <div>
             {!isCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-500">
+              <div className="px-2 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
                 Business
               </div>
             )}
             <div className="space-y-1">
-              <Tooltip content={isCollapsed ? 'Customers' : null} position="right">
-                <NavLink to="/customers" className={navLinkClasses}>
-                  <Users className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Customers</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/customers"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Customers' : undefined}
+                aria-label="Customers"
+              >
+                <Users className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Customers</span>}
+              </NavLink>
 
-              <Tooltip content={isCollapsed ? 'Items & HSN' : null} position="right">
-                <NavLink to="/items" className={navLinkClasses}>
-                  <Package className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Items & HSN</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/items"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Items & HSN' : undefined}
+                aria-label="Items & HSN"
+              >
+                <Package className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Items &amp; HSN</span>}
+              </NavLink>
 
               {/* Sales Sub-group */}
               {!isCollapsed ? (
                 <div>
                   <button
                     type="button"
+                    aria-expanded={salesExpanded}
                     onClick={() => setSalesExpanded(!salesExpanded)}
                     className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition cursor-pointer select-none"
                   >
@@ -206,11 +225,14 @@ export default function Sidebar({ isOpen, onClose }) {
                   )}
                 </div>
               ) : (
-                <Tooltip content="Sales Invoices" position="right">
-                  <NavLink to="/sales/invoices" className={navLinkClasses}>
-                    <Receipt className="w-4 h-4 shrink-0" />
-                  </NavLink>
-                </Tooltip>
+                <NavLink
+                  to="/sales/invoices"
+                  className={navLinkClasses}
+                  title="Sales Invoices"
+                  aria-label="Sales Invoices"
+                >
+                  <Receipt className="w-4 h-4 shrink-0" />
+                </NavLink>
               )}
 
               {/* Purchases Sub-group */}
@@ -218,6 +240,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 <div>
                   <button
                     type="button"
+                    aria-expanded={purchasesExpanded}
                     onClick={() => setPurchasesExpanded(!purchasesExpanded)}
                     className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition cursor-pointer select-none"
                   >
@@ -244,11 +267,14 @@ export default function Sidebar({ isOpen, onClose }) {
                   )}
                 </div>
               ) : (
-                <Tooltip content="Purchase Bills" position="right">
-                  <NavLink to="/purchases/bills" className={navLinkClasses}>
-                    <ShoppingCart className="w-4 h-4 shrink-0" />
-                  </NavLink>
-                </Tooltip>
+                <NavLink
+                  to="/purchases/bills"
+                  className={navLinkClasses}
+                  title="Purchase Bills"
+                  aria-label="Purchase Bills"
+                >
+                  <ShoppingCart className="w-4 h-4 shrink-0" />
+                </NavLink>
               )}
             </div>
           </div>
@@ -256,7 +282,7 @@ export default function Sidebar({ isOpen, onClose }) {
           {/* SECTION: GST COMPLIANCE */}
           <div>
             {!isCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-500">
+              <div className="px-2 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
                 GST Compliance
               </div>
             )}
@@ -265,17 +291,18 @@ export default function Sidebar({ isOpen, onClose }) {
                 <div>
                   <button
                     type="button"
+                    aria-expanded={returnsExpanded}
                     onClick={() => setReturnsExpanded(!returnsExpanded)}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition cursor-pointer select-none"
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition cursor-pointer select-none"
                   >
                     <div className="flex items-center gap-2.5">
                       <Landmark className="w-4 h-4 text-slate-400" />
                       <span>GST Returns</span>
                     </div>
                     {returnsExpanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                     )}
                   </button>
 
@@ -285,23 +312,26 @@ export default function Sidebar({ isOpen, onClose }) {
                         Return Hub
                       </NavLink>
                       <NavLink to="/returns/summary" className={subNavLinkClasses}>
-                        Annual Summary
+                        Return Summary
                       </NavLink>
                       <NavLink to="/returns/filing-history" className={subNavLinkClasses}>
                         Filing History
                       </NavLink>
                       <NavLink to="/notices" className={subNavLinkClasses}>
-                        Notices & Alerts
+                        Notices &amp; Alerts
                       </NavLink>
                     </div>
                   )}
                 </div>
               ) : (
-                <Tooltip content="GST Return Hub" position="right">
-                  <NavLink to="/returns" className={navLinkClasses}>
-                    <Landmark className="w-4 h-4 shrink-0" />
-                  </NavLink>
-                </Tooltip>
+                <NavLink
+                  to="/returns"
+                  className={navLinkClasses}
+                  title="GST Return Hub"
+                  aria-label="GST Return Hub"
+                >
+                  <Landmark className="w-4 h-4 shrink-0" />
+                </NavLink>
               )}
             </div>
           </div>
@@ -309,24 +339,30 @@ export default function Sidebar({ isOpen, onClose }) {
           {/* SECTION: DATA & TOOLS */}
           <div>
             {!isCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-500">
-                Data & Reports
+              <div className="px-2 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
+                Data &amp; Reports
               </div>
             )}
             <div className="space-y-1">
-              <Tooltip content={isCollapsed ? 'Excel Import' : null} position="right">
-                <NavLink to="/excel-import" className={navLinkClasses}>
-                  <UploadCloud className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Excel Import</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/excel-import"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Excel Import' : undefined}
+                aria-label="Excel Import"
+              >
+                <UploadCloud className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Excel Import</span>}
+              </NavLink>
 
-              <Tooltip content={isCollapsed ? 'Reports & Registers' : null} position="right">
-                <NavLink to="/reports" className={navLinkClasses}>
-                  <BarChart3 className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Reports & Registers</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/reports"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Reports & Registers' : undefined}
+                aria-label="Reports & Registers"
+              >
+                <BarChart3 className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Reports &amp; Registers</span>}
+              </NavLink>
             </div>
           </div>
 
@@ -340,21 +376,21 @@ export default function Sidebar({ isOpen, onClose }) {
                 </div>
               )}
               <div className="space-y-1">
-                <Tooltip content={isCollapsed ? 'SaaS Control Deck' : null} position="right">
-                  <NavLink
-                    to="/admin"
-                    className={({ isActive }) =>
-                      `group relative flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all duration-150 select-none ${
-                        isActive
-                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-xs'
-                          : 'text-amber-200/80 hover:text-amber-100 hover:bg-amber-500/10'
-                      } ${isCollapsed ? 'justify-center px-2' : ''}`
-                    }
-                  >
-                    <Crown className="w-4 h-4 shrink-0 text-amber-400" />
-                    {!isCollapsed && <span>SaaS Control Deck</span>}
-                  </NavLink>
-                </Tooltip>
+                <NavLink
+                  to="/admin"
+                  title={isCollapsed ? 'SaaS Control Deck' : undefined}
+                  aria-label="SaaS Control Deck"
+                  className={({ isActive }) =>
+                    `group relative flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all duration-150 select-none no-underline ${
+                      isActive
+                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-xs'
+                        : 'text-amber-200/80 hover:text-amber-100 hover:bg-amber-500/10'
+                    } ${isCollapsed ? 'justify-center px-2' : ''}`
+                  }
+                >
+                  <Crown className="w-4 h-4 shrink-0 text-amber-400" />
+                  {!isCollapsed && <span>SaaS Control Deck</span>}
+                </NavLink>
               </div>
             </div>
           )}
@@ -362,24 +398,30 @@ export default function Sidebar({ isOpen, onClose }) {
           {/* SECTION: WORKSPACE / SETTINGS */}
           <div>
             {!isCollapsed && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-500">
+              <div className="px-2 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
                 Workspace
               </div>
             )}
             <div className="space-y-1">
-              <Tooltip content={isCollapsed ? 'Plans & Billing' : null} position="right">
-                <NavLink to="/pricing" className={navLinkClasses}>
-                  <Sparkles className="w-4 h-4 shrink-0 text-amber-400" />
-                  {!isCollapsed && <span>Plans & Billing</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/pricing"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Plans & Billing' : undefined}
+                aria-label="Plans & Billing"
+              >
+                <Sparkles className="w-4 h-4 shrink-0 text-amber-400" />
+                {!isCollapsed && <span>Plans &amp; Billing</span>}
+              </NavLink>
 
-              <Tooltip content={isCollapsed ? 'Settings' : null} position="right">
-                <NavLink to="/settings" className={navLinkClasses}>
-                  <Settings className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
-                  {!isCollapsed && <span>Settings</span>}
-                </NavLink>
-              </Tooltip>
+              <NavLink
+                to="/settings"
+                className={navLinkClasses}
+                title={isCollapsed ? 'Settings' : undefined}
+                aria-label="Settings"
+              >
+                <Settings className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-white" />
+                {!isCollapsed && <span>Settings</span>}
+              </NavLink>
             </div>
           </div>
         </div>
@@ -387,11 +429,10 @@ export default function Sidebar({ isOpen, onClose }) {
         {/* Bottom Workspace & User Card */}
         <div className="p-3 border-t border-slate-800/80 bg-slate-950/80 shrink-0">
           <div
-            className={`flex items-center gap-2.5 p-2 rounded-lg bg-slate-900/60 border border-slate-800/80 ${
-              isCollapsed ? 'justify-center' : ''
-            }`}
+            className={`flex items-center gap-2.5 p-2 rounded-lg bg-slate-900/60 border border-slate-800/80 ${isCollapsed ? 'justify-center' : ''
+              }`}
           >
-            <div className="w-7 h-7 rounded-md bg-indigo-600 flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-xs">
+            <div className="w-7 h-7 rounded-md bg-brand-700 flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-xs">
               {userInitial}
             </div>
 
@@ -403,8 +444,8 @@ export default function Sidebar({ isOpen, onClose }) {
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <StatusBadge status={role} size="xs" />
                   {user?.gstin && (
-                    <span className="text-[10px] font-mono text-slate-400 truncate">
-                      {user.gstin.slice(0, 7)}...
+                    <span className="text-[11px] font-mono text-slate-300 truncate">
+                      {String(user.gstin).slice(0, 7)}...
                     </span>
                   )}
                 </div>

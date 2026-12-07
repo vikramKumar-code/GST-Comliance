@@ -1,14 +1,13 @@
-import { useState, useCallback } from 'react';
+import { lazy, Suspense, useState, useCallback, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getReturnsSummary } from '../api/returns.api';
 import { getLastMonthPeriod } from '../hooks/useReturns';
-import { useAuth } from '../context/AuthContext'; // ✅ Added useAuth import
+import { useAuth } from '../context/AuthContext';
 import PeriodSelector from '../components/PeriodSelector';
 import Loader from '../components/Loader';
 import ErrorMessage from '../components/ErrorMessage';
 import EmptyState from '../components/EmptyState';
 import { formatCurrency, formatPeriod } from '../utils/format';
-import NilReturnModal from '../components/NilReturnModal';
 import {
   Zap,
   ArrowRight,
@@ -29,24 +28,52 @@ import {
   TableCell
 } from '../components/ui/Table';
 
+const NilReturnModal = lazy(() => import('../components/NilReturnModal'));
+
 export default function ReturnSummaryPage() {
-  const { user } = useAuth(); // ✅ Extract user from Auth Context
+  const { user } = useAuth();
   const [period, setPeriod] = useState(getLastMonthPeriod());
   const [summaryData, setSummaryData] = useState(null);
+  const [hasFetched, setHasFetched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [nilModalOpen, setNilModalOpen] = useState(false);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const workspaceSyncKey = user?.workspaceId || '';
+  const [prevWorkspaceSyncKey, setPrevWorkspaceSyncKey] = useState(workspaceSyncKey);
+  if (workspaceSyncKey !== prevWorkspaceSyncKey) {
+    setPrevWorkspaceSyncKey(workspaceSyncKey);
+    setSummaryData(null);
+    setHasFetched(false);
+    setError(null);
+  }
 
   const fetchSummary = useCallback(async (p) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await getReturnsSummary(p, { fetchRetTrack: true });
+      if (!mountedRef.current || reqId !== requestIdRef.current) return;
       setSummaryData(data);
+      setHasFetched(true);
     } catch (err) {
-      setError(err);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setError(err);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -57,7 +84,8 @@ export default function ReturnSummaryPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Unified Return Summary"
+        title="GST Return Summary"
+        subtitle="Unified monthly tax liabilities, ITC status, and portal filing tracker."
         actions={
           <div className="flex items-center gap-2.5 flex-wrap">
             <PeriodSelector selectedPeriod={period} onPeriodChange={setPeriod} />
@@ -82,20 +110,29 @@ export default function ReturnSummaryPage() {
         </div>
       )}
 
-      {!loading && !error && returns.length === 0 && (
+      {!loading && !error && !hasFetched && (
+        <EmptyState
+          title="Load Period Return Summary"
+          description="Select a tax period above and click 'Fetch Return Status' to retrieve your GST return liabilities and filing tracker."
+          actionLabel="Fetch Return Status"
+          onAction={() => fetchSummary(period)}
+        />
+      )}
+
+      {!loading && !error && hasFetched && returns.length === 0 && (
         <EmptyState
           title="No Return Summary for this Period"
-          message="Return data for this month has not been fetched yet. Open the return breakdowns to fetch data from GST portal."
+          message="Return data for this month has not been fetched yet. Open the return breakdowns to fetch data from the GST portal."
           action={
             <div className="flex items-center justify-center gap-2.5 flex-wrap">
-              <Link to={`/returns/gstr1?period=${period}`}>
+              <Link to={`/returns?period=${period}&return=gstr1`}>
                 <Button variant="primary" size="sm">
-                  Fetch GSTR-1 →
+                  Open GSTR-1 →
                 </Button>
               </Link>
-              <Link to={`/returns/gstr2b?period=${period}`}>
+              <Link to={`/returns?period=${period}&return=gstr2b`}>
                 <Button variant="outline" size="sm">
-                  Fetch GSTR-2B →
+                  Open GSTR-2B →
                 </Button>
               </Link>
               <Button
@@ -181,32 +218,26 @@ export default function ReturnSummaryPage() {
                     <TableCell className="py-3 px-4 font-mono font-bold text-slate-900">{formatPeriod(p.period)}</TableCell>
                     <TableCell className="py-3 px-4 text-slate-500">{p.financialYear}</TableCell>
                     <TableCell className="py-3 px-4">
-                      <Badge
-                        variant={p.gstr1 === 'FILED' ? 'success' : 'neutral'}
-                        size="sm"
-                      >
-                        {p.gstr1}
+                      <Badge status={p.gstr1 || 'NOT FILED'} size="sm">
+                        {p.gstr1 || 'NOT FILED'}
                       </Badge>
                     </TableCell>
                     <TableCell className="py-3 px-4">
-                      <Badge variant="info" size="sm">
-                        {p.gstr2b}
+                      <Badge status={p.gstr2b || 'GENERATED'} variant="info" size="sm">
+                        {p.gstr2b || 'Not Fetched'}
                       </Badge>
                     </TableCell>
                     <TableCell className="py-3 px-4">
-                      <Badge
-                        variant={p.gstr3b === 'FILED' ? 'success' : 'neutral'}
-                        size="sm"
-                      >
-                        {p.gstr3b}
+                      <Badge status={p.gstr3b || 'NOT FILED'} size="sm">
+                        {p.gstr3b || 'NOT FILED'}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right py-3 px-4">
                       <Link
-                        to={`/returns/gstr1?period=${p.period}`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+                        to={`/returns?period=${p.period}&return=gstr1`}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900 hover:underline no-underline"
                       >
-                        <span>View Breakdown</span>
+                        <span>Open in Hub</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </Link>
                     </TableCell>
@@ -218,16 +249,19 @@ export default function ReturnSummaryPage() {
         </Card>
       )}
 
-      {/* ✅ FIX: Added gstin and username props required by NilReturnModal */}
-      <NilReturnModal
-        isOpen={nilModalOpen}
-        onClose={() => setNilModalOpen(false)}
-        initialPeriod={period}
-        initialType="GSTR1"
-        onSuccess={() => fetchSummary(period)}
-        gstin={user?.gstin}
-        username={user?.portalUsername}
-      />
+      {nilModalOpen && (
+        <Suspense fallback={null}>
+          <NilReturnModal
+            isOpen={nilModalOpen}
+            onClose={() => setNilModalOpen(false)}
+            initialPeriod={period}
+            initialType="GSTR1"
+            onSuccess={() => fetchSummary(period)}
+            gstin={user?.gstin}
+            username={user?.portalUsername}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

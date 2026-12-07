@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { googleAuth } from '../api/auth.api';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { Loader2, AlertCircle, ExternalLink } from 'lucide-react';
+import { Loader2, ExternalLink } from 'lucide-react';
+import { Modal } from './ui/Modal';
+import Button from './ui/Button';
 
 export default function GoogleLoginButton({ onSuccess, onError }) {
   const [loading, setLoading] = useState(false);
@@ -111,59 +113,49 @@ export default function GoogleLoginButton({ onSuccess, onError }) {
       </button>
 
       {/* Google Cloud Console Setup Guidance Modal */}
-      {showConfigNotice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-start gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
-                <AlertCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-sm text-slate-900">
-                  Google OAuth 2.0 Credentials Pending
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  The Google OAuth codebase is fully integrated. To enable live sign-in with your Google account, configure your Client ID:
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs mb-4">
-              <div className="flex items-start gap-2">
-                <span className="font-bold text-indigo-600">1.</span>
-                <span className="text-slate-700">Open <b>Google Cloud Console</b> &gt; APIs &amp; Services &gt; Credentials.</span>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="font-bold text-indigo-600">2.</span>
-                <span className="text-slate-700">Create <b>OAuth Client ID (Web Application)</b> with origin <code>http://localhost:5173</code>.</span>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="font-bold text-indigo-600">3.</span>
-                <span className="text-slate-700">Add to <code>Frontend/.env</code>: <br/><code className="text-[10px] bg-slate-200 px-1 py-0.5 rounded">VITE_GOOGLE_CLIENT_ID=your_id.apps.googleusercontent.com</code></span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <a
-                href="https://console.cloud.google.com/apis/credentials"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
-              >
-                <span>Google Cloud Console</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setShowConfigNotice(false)}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
+      <Modal
+        isOpen={showConfigNotice}
+        onClose={() => setShowConfigNotice(false)}
+        title="Google OAuth Setup Required"
+        subtitle="Configure your Google Client ID to enable single sign-on."
+        size="sm"
+        footer={
+          <div className="w-full flex items-center justify-between gap-2">
+            <a
+              href="https://console.cloud.google.com/apis/credentials"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-semibold text-brand-700 hover:text-brand-900 flex items-center gap-1 no-underline"
+            >
+              <span>Google Cloud Console</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <Button variant="primary" size="sm" onClick={() => setShowConfigNotice(false)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+          <div className="flex items-start gap-2">
+            <span className="font-bold text-brand-700">1.</span>
+            <span className="text-slate-700">Open <b>Google Cloud Console</b> &gt; APIs &amp; Services &gt; Credentials.</span>
+          </div>
+          <div className="flex items-start gap-2">
+            <span className="font-bold text-brand-700">2.</span>
+            <span className="text-slate-700">Create an <b>OAuth Client ID (Web Application)</b> matching this origin.</span>
+          </div>
+          <div className="flex items-start gap-2">
+            <span className="font-bold text-brand-700">3.</span>
+            <span className="text-slate-700">
+              Add to <code>Frontend/.env</code>:{' '}
+              <code className="text-[11px] bg-slate-200 px-1.5 py-0.5 rounded block mt-1">
+                VITE_GOOGLE_CLIENT_ID=your_id.apps.googleusercontent.com
+              </code>
+            </span>
           </div>
         </div>
-      )}
+      </Modal>
     </>
   );
 }

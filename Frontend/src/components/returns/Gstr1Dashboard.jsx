@@ -166,7 +166,7 @@ export function Gstr1Dashboard({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4 mr-1" />
-              <span>File with EVC OTP (Final)</span>
+              <span>File</span>
             </button>
           </div>
         </div>
@@ -191,11 +191,14 @@ export function Gstr1Dashboard({
         onOpenJsonModal={onOpenJsonModal}
         onOpenNilModal={onOpenNilModal}
         onOpenEvcModal={onOpenEvcModal}
+        onSeedSampleInvoices={handleSeedSampleInvoices}
+        seeding={seeding}
         canFileEvc={isPortalGstr1Active || summary?.includedInvoices > 0}
         onSaveDraft={onSaveDraft}
         savingDraft={savingDraft}
         isDraftSaved={Boolean(isDraftSaved || gstr1ReadyFiling)}
         draftRefId={draftRefId || gstr1ReadyFiling?.referenceId || null}
+        summary={summary}
       />
 
       {/* SaveResult banner (if exists) */}

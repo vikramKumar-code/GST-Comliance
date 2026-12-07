@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Search, Building2, Settings, ShieldCheck, ArrowRight } from 'lucide-react';
 import { searchGstin } from '../api/auth.api';
 import { isValidGstin } from '../utils/validators';
 import ErrorMessage from '../components/ErrorMessage';
+import { PageHeader, Card, CardHeader, CardTitle, CardContent, Button, Badge } from '../components/ui';
 
 export default function TaxpayerSearchPage() {
   const [gstin, setGstin] = useState('');
@@ -17,7 +19,7 @@ export default function TaxpayerSearchPage() {
     if (!isValidGstin(clean)) {
       setError({
         code: 'INVALID_GSTIN',
-        message: 'Please enter a valid 15-digit GSTIN.'
+        message: 'Please enter a valid 15-character alphanumeric GSTIN (for example, 29ABCDE1234F1Z5).',
       });
       return;
     }
@@ -37,35 +39,40 @@ export default function TaxpayerSearchPage() {
   };
 
   return (
-    <div>
-      <div className="zoho-page-header">
-        <h1 className="fw-bold fs-4 text-dark mb-1">Taxpayer Verification & Search</h1>
-        <p className="text-secondary small mb-0">
-          Verify registered taxpayer details and legal identities directly from the GST system.
-        </p>
-      </div>
+    <div className="space-y-6 max-w-4xl">
+      <PageHeader
+        title="Taxpayer Verification & Search"
+        subtitle="Verify registered taxpayer details, filing status, and legal identities directly from the GST system."
+      />
 
-      <div className="zoho-page-body" style={{ maxWidth: '900px' }}>
-        {/* Guidance banner for users wanting to link their own GSTIN */}
-        <div className="alert alert-info py-2.5 px-3 mb-4 rounded-3 d-flex align-items-center justify-content-between flex-wrap gap-2 shadow-xs">
-          <div className="small">
-            🏢 <strong>Need to link your organization GSTIN?</strong> Taxpayer Search is for looking up third-party clients and vendors. To link your own GSTIN to this workspace, please visit <strong>Organization Settings</strong>.
-          </div>
-          <Link to="/settings" className="btn btn-sm btn-primary py-1 px-3 text-nowrap shadow-xs">
-            Link in Settings ⚙️
-          </Link>
+      {/* Guidance banner for linking organization GSTIN */}
+      <Card className="p-4 bg-brand-50/60 border-brand-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 text-xs text-brand-950">
+          <Building2 className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
+          <p className="mb-0 leading-relaxed">
+            <strong>Linking your own business GSTIN?</strong> Use Taxpayer Search to inspect third-party customers and vendors. To link or update your workspace GSTIN, open <strong>Organization Settings</strong>.
+          </p>
         </div>
+        <Link to="/settings" className="no-underline shrink-0">
+          <Button variant="primary" size="xs" leftIcon={<Settings className="w-3.5 h-3.5" />}>
+            Link in Settings
+          </Button>
+        </Link>
+      </Card>
 
-        <div className="card border shadow-sm p-4 bg-white mb-4">
-          <form onSubmit={handleSearch}>
-            <label htmlFor="taxpayer-gstin-input" className="form-label text-secondary small fw-semibold">
-              Enter 15-Digit GSTIN
-            </label>
-            <div className="input-group mb-2">
+      {/* Search Card */}
+      <Card className="p-5">
+        <form onSubmit={handleSearch} className="space-y-3" noValidate>
+          <label htmlFor="taxpayer-gstin-input" className="block text-xs font-semibold text-slate-700">
+            15-Digit Taxpayer GSTIN <span className="text-rose-600" aria-hidden="true">*</span>
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="taxpayer-gstin-input"
                 type="text"
-                className="form-control form-control-lg font-monospace text-uppercase"
+                className="w-full pl-9 pr-3 py-2.5 text-sm font-mono font-semibold uppercase rounded-lg border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/15"
                 placeholder="e.g. 29ABCDE1234F1Z5"
                 maxLength={15}
                 value={gstin}
@@ -76,80 +83,103 @@ export default function TaxpayerSearchPage() {
                 disabled={searching}
                 required
               />
-              <button
-                type="submit"
-                className="btn btn-primary px-4 fw-semibold"
-                disabled={gstin.length < 15 || searching}
-              >
-                {searching ? (
-                  <>
-                    <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
-                    Searching...
-                  </>
-                ) : (
-                  'Search Taxpayer'
-                )}
-              </button>
             </div>
-            <div className="form-text small text-muted">
-              Enter any 15-character Goods and Services Tax Identification Number (GSTIN) to verify registration status.
-            </div>
-          </form>
-        </div>
-
-        <ErrorMessage error={error} onRetry={() => setError(null)} />
-
-        {taxpayer && (
-          <div className="card border shadow-sm bg-white overflow-hidden">
-            <div className="card-header bg-light py-3 px-4 d-flex justify-content-between align-items-center">
-              <div>
-                <span className="badge bg-success-subtle text-success border border-success-subtle me-2">
-                  Verified Taxpayer
-                </span>
-                <span className="font-monospace fw-bold text-dark">{taxpayer.gstin || gstin}</span>
-              </div>
-              <span className={`badge ${taxpayer.status === 'Active' ? 'bg-success' : 'bg-secondary'}`}>
-                {taxpayer.status || 'Active'}
-              </span>
-            </div>
-            <div className="card-body p-4">
-              <div className="row g-4">
-                <div className="col-12 col-md-6">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Legal Name of Business</div>
-                  <div className="fs-5 fw-bold text-dark">{taxpayer.legalName || 'N/A'}</div>
-                </div>
-
-                <div className="col-12 col-md-6">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Trade Name</div>
-                  <div className="fs-5 text-dark">{taxpayer.tradeName || taxpayer.legalName || 'N/A'}</div>
-                </div>
-
-                <div className="col-12 col-md-4">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Constitution of Business</div>
-                  <div className="text-dark fw-medium">{taxpayer.businessType || taxpayer.taxpayerType || 'Private Limited Company'}</div>
-                </div>
-
-                <div className="col-12 col-md-4">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Registration Date</div>
-                  <div className="text-dark fw-medium">{taxpayer.regDate || 'Registered'}</div>
-                </div>
-
-                <div className="col-12 col-md-4">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Taxpayer Type</div>
-                  <div className="text-dark fw-medium">{taxpayer.taxpayerType || 'Regular'}</div>
-                </div>
-
-                <div className="col-12">
-                  <div className="text-muted small text-uppercase fw-semibold mb-1">Principal Place of Business</div>
-                  <div className="text-dark p-3 bg-light rounded-2">
-                    {taxpayer.address || taxpayer.principalAddress || 'Registered business address on GST portal records.'}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              isLoading={searching}
+              disabled={gstin.trim().length < 15 || searching}
+              rightIcon={<ArrowRight className="w-4 h-4" />}
+              className="sm:w-auto w-full"
+            >
+              {searching ? 'Searching...' : 'Verify GSTIN'}
+            </Button>
           </div>
-        )}
-      </div>
+          <p className="text-[11px] text-slate-500 mb-0">
+            Enter a 15-character Goods and Services Tax Identification Number ({gstin.trim().length}/15 characters).
+          </p>
+        </form>
+      </Card>
+
+      <ErrorMessage error={error} onRetry={() => setError(null)} />
+
+      {!taxpayer && !error && !searching && (
+        <Card className="p-8 text-center bg-slate-50/50 border-dashed">
+          <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-white border border-slate-200 text-slate-500 flex items-center justify-center shadow-2xs">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <h3 className="text-sm font-semibold text-slate-800 mb-1">Ready for Live GSTIN Lookup</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto mb-0">
+            Verify vendor or customer registration status, constitution of business, and registered address before generating B2B invoices.
+          </p>
+        </Card>
+      )}
+
+      {taxpayer && (
+        <Card className="overflow-hidden animate-in">
+          <CardHeader className="bg-slate-50/80">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Badge variant="success" size="sm">Verified Taxpayer</Badge>
+              <CardTitle className="font-mono mb-0">{taxpayer.gstin || gstin}</CardTitle>
+            </div>
+            <Badge
+              variant={taxpayer.status === 'Active' ? 'success' : 'neutral'}
+              size="sm"
+            >
+              {taxpayer.status || 'Active'}
+            </Badge>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Legal Name of Business
+                </div>
+                <div className="text-sm font-bold text-slate-900">
+                  {taxpayer.legalName || 'N/A'}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Trade Name
+                </div>
+                <div className="text-sm font-semibold text-slate-800">
+                  {taxpayer.tradeName || taxpayer.legalName || 'N/A'}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Constitution of Business
+                </div>
+                <div className="font-medium text-slate-800">
+                  {taxpayer.businessType || taxpayer.taxpayerType || 'Private Limited Company'}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Registration Date &amp; Taxpayer Type
+                </div>
+                <div className="font-medium text-slate-800">
+                  {taxpayer.regDate || 'Registered'} • {taxpayer.taxpayerType || 'Regular'}
+                </div>
+              </div>
+
+              <div className="md:col-span-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Principal Place of Business
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-800 leading-relaxed">
+                  {taxpayer.address || taxpayer.principalAddress || 'Registered business address on GST portal records.'}
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

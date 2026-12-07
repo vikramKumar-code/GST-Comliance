@@ -1,6 +1,6 @@
 import ErrorBoundary from '../../components/common/ErrorBoundary';
-import QueryProvider from './QueryProvider';
 import { AuthProvider } from '../../context/AuthContext';
+import { ToastProvider } from '../../components/ui/Toast';
 
 /**
  * Clean composable AppProviders wrapper
@@ -8,11 +8,11 @@ import { AuthProvider } from '../../context/AuthContext';
 export default function AppProviders({ children }) {
   return (
     <ErrorBoundary>
-      <QueryProvider>
-        <AuthProvider>
+      <AuthProvider>
+        <ToastProvider>
           {children}
-        </AuthProvider>
-      </QueryProvider>
+        </ToastProvider>
+      </AuthProvider>
     </ErrorBoundary>
   );
 }
