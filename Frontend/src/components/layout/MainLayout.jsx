@@ -32,7 +32,7 @@ export default function MainLayout({ children }) {
           <Breadcrumbs />
           {children}
         </main>
-        <footer className="bg-white border-t border-slate-200/90 py-3.5 px-4 sm:px-6 text-slate-600 text-xs flex justify-between items-center flex-wrap gap-2">
+        <footer className="bg-white border-t border-slate-200/90 py-3 px-3 sm:px-6 text-slate-600 text-xs flex justify-between items-center flex-wrap gap-2">
           <span className="text-slate-500">
             © {new Date().getFullYear()} CandidTax • Enterprise GST Compliance &amp; Billing
           </span>
@@ -68,7 +68,7 @@ export default function MainLayout({ children }) {
           aria-live="polite"
           aria-label="Switching taxpayer workspace"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-popover px-6 py-4 min-w-[240px]">
+          <div className="bg-white rounded-lg border border-slate-200 shadow-popover px-5 py-3.5 min-w-[220px]">
             <Loader message="Switching taxpayer workspace..." size="md" className="p-2" />
           </div>
         </div>

@@ -365,7 +365,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
   }, [detailNotice]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Clean Light Fintech Page Header (matching workspace UI) */}
       <PageHeader
         title="GST Portal Orders & Notices"
@@ -451,7 +451,7 @@ function NoticesWorkspace({ activeGstin, hasPortalSession }) {
       )}
 
       {/* 4 Accent KPI Cards (myGSTRefund-inspired clean compliance summary) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
         <Card className="p-4 border-l-4 border-l-indigo-500">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">

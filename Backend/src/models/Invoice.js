@@ -185,6 +185,13 @@ const invoiceSchema = new mongoose.Schema(
       enum: ['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95'],
       default: ''
     },
+    ecomPlatform: {
+      type: String,
+      enum: ['', 'AMAZON', 'FLIPKART', 'MEESHO', 'ZOMATO', 'SWIGGY', 'OTHER'],
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
     ecomOperatorGstin: {
       type: String,
       trim: true,
@@ -315,4 +322,19 @@ invoiceSchema.index({ customerGstin: 1 });
 // ✅ Index for place of supply queries (inter-state vs intra-state)
 invoiceSchema.index({ placeOfSupply: 1 });
 
-module.exports = mongoose.model('Invoice', invoiceSchema);
+const VALID_ECOM_PLATFORMS = new Set(['', 'AMAZON', 'FLIPKART', 'MEESHO', 'ZOMATO', 'SWIGGY', 'OTHER']);
+
+function normalizeEcomPlatform(raw) {
+  const s = String(raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  if (!s) return '';
+  if (s.includes('AMAZON')) return 'AMAZON';
+  if (s.includes('FLIPKART')) return 'FLIPKART';
+  if (s.includes('MEESHO')) return 'MEESHO';
+  if (s.includes('ZOMATO')) return 'ZOMATO';
+  if (s.includes('SWIGGY')) return 'SWIGGY';
+  return VALID_ECOM_PLATFORMS.has(s) ? s : 'OTHER';
+}
+
+const InvoiceModel = mongoose.model('Invoice', invoiceSchema);
+InvoiceModel.normalizeEcomPlatform = normalizeEcomPlatform;
+module.exports = InvoiceModel;

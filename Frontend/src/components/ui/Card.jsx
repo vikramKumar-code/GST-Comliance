@@ -4,8 +4,8 @@
 export function Card({ children, className = '', hoverable = false, ...props }) {
   return (
     <div
-      className={`bg-white rounded-xl border border-slate-200/90 shadow-card ${
-        hoverable ? 'hover:border-slate-300 hover:shadow-card-hover transition-all duration-200' : ''
+      className={`bg-white rounded-lg border border-slate-200/90 shadow-2xs ${
+        hoverable ? 'hover:border-slate-300 hover:shadow-card transition-all duration-150' : ''
       } ${className}`}
       {...props}
     >
@@ -17,7 +17,7 @@ export function Card({ children, className = '', hoverable = false, ...props }) 
 export function CardHeader({ children, className = '', ...props }) {
   return (
     <div
-      className={`px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${className}`}
+      className={`px-4 py-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${className}`}
       {...props}
     >
       {children}
@@ -43,7 +43,7 @@ export function CardDescription({ children, className = '', ...props }) {
 
 export function CardContent({ children, className = '', ...props }) {
   return (
-    <div className={`p-5 ${className}`} {...props}>
+    <div className={`p-4 ${className}`} {...props}>
       {children}
     </div>
   );
@@ -52,7 +52,7 @@ export function CardContent({ children, className = '', ...props }) {
 export function CardFooter({ children, className = '', ...props }) {
   return (
     <div
-      className={`px-5 py-3.5 bg-slate-50/60 border-t border-slate-100 rounded-b-xl flex items-center justify-between gap-3 text-xs text-slate-600 ${className}`}
+      className={`px-4 py-2.5 bg-slate-50/60 border-t border-slate-100 rounded-b-lg flex items-center justify-between gap-3 text-xs text-slate-600 ${className}`}
       {...props}
     >
       {children}

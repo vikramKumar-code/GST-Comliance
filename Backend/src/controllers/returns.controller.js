@@ -8,6 +8,7 @@ const ApiError = require('../utils/apiError');
 const logger = require('../utils/logger');
 const { isValidGstin, isValidEvcOtp } = require('../utils/gstin');
 const { isLiveFilingEnabled } = require('../utils/filingMode');
+const { extractPortalErrorReportDetails } = require('../utils/portalErrorReport');
 
 /* -------------------------------------------------------------------------- */
 /* Config                                                                     */
@@ -478,23 +479,35 @@ async function waitForProcessed(provider, refId, ctx, label, { req } = {}) {
 
     if (st === 'PE' || st === 'ER') {
       const report = res?.error_report || res?.data?.error_report || null;
+      const parsedReport = extractPortalErrorReportDetails(report);
       const reportMsg =
         report?.error_msg ||
         report?.message ||
         res?.data?.error?.message ||
         res?.data?.message ||
+        parsedReport.summaryText ||
         (typeof report === 'string' ? report : null);
       const reportCd =
         res?.error_cd ||
         report?.error_cd ||
         res?.data?.error?.error_cd ||
+        parsedReport.firstCode ||
         (st === 'PE' ? 'PROCESSED_WITH_ERRORS' : 'PROCESSING_ERROR');
+
+      let serializedReport = null;
+      if (report && typeof report === 'object') {
+        try {
+          serializedReport = JSON.stringify(report);
+        } catch {
+          serializedReport = null;
+        }
+      }
 
       logger.error(`${label}: GST portal reported ${st}`, {
         status: st,
         error_cd: reportCd,
         error_msg: reportMsg,
-        error_report: report
+        error_report: serializedReport || report
       });
 
       const detailMsg = reportMsg
@@ -505,6 +518,12 @@ async function waitForProcessed(provider, refId, ctx, label, { req } = {}) {
 
       err.errorCd = reportCd;
       err.errorReport = report;
+      if (report) {
+        err.details = {
+          error_report: report,
+          ...(parsedReport.items.length > 0 ? { items: parsedReport.items } : {})
+        };
+      }
 
       throw err;
     }
@@ -703,7 +722,7 @@ function isSameGstr3bCoreData(portal, prepared) {
 
 function extractPortalNetTaxPay(summary) {
   const Gstr3bService = require('../services/gstr3b.service');
-  return Gstr3bService.normalizePortalNetTaxPay(summary);
+  return Gstr3bService.resolvePortalNetTaxPay(summary);
 }
 
 function hasPortalNetPayableOrFee(portalNetTaxPay) {
@@ -719,6 +738,51 @@ function hasPortalNetPayableOrFee(portalNetTaxPay) {
     Number(row?.sgst?.fee || 0) > 0 ||
     Number(row?.cess?.tx || 0) > 0 ||
     Number(row?.cess?.intr || 0) > 0
+  );
+}
+
+function hasPortalSavedItc(summary) {
+  const itcNet = summary?.data?.itc_elg?.itc_net || summary?.itc_elg?.itc_net;
+  if (!itcNet || typeof itcNet !== 'object') return false;
+  return ['iamt', 'camt', 'samt', 'csamt'].some((key) => Number(itcNet[key] || 0) > 0);
+}
+
+function requiresGstr3bOffset(prepared, portalNetTaxPay, portalSummary = null) {
+  if (!prepared || prepared.isNil) return false;
+
+  const summary = prepared.summary || {};
+  const totalLiability =
+    Number(summary.outwardTax ?? summary.totalTax ?? 0) +
+    Number(summary.rcmLiability ?? summary.rcmTax ?? 0) +
+    Number(summary.totalInterest ?? 0) +
+    Number(summary.totalLateFee ?? 0);
+
+  return (
+    totalLiability > 0 ||
+    Number(summary.netCashPayable ?? 0) > 0 ||
+    Number(summary.eligibleItc ?? 0) > 0 ||
+    hasPortalNetPayableOrFee(portalNetTaxPay) ||
+    hasPortalSavedItc(portalSummary)
+  );
+}
+
+function isZeroLiabilityItcOffsetCase(prepared) {
+  const summary = prepared?.summary || {};
+  const totalLiability =
+    Number(summary.outwardTax ?? summary.totalTax ?? 0) +
+    Number(summary.rcmLiability ?? summary.rcmTax ?? 0) +
+    Number(summary.totalInterest ?? 0) +
+    Number(summary.totalLateFee ?? 0);
+  const { cashPaid, itcUsed } = require('../services/gstr3b.service')
+    .summarizeOffsetAmounts(prepared?.offsetPayload);
+
+  return (
+    totalLiability <= 0 &&
+    Number(summary.netCashPayable ?? 0) <= 0 &&
+    Number(summary.eligibleItc ?? 0) > 0 &&
+    cashPaid <= 0 &&
+    itcUsed <= 0 &&
+    !hasPortalNetPayableOrFee(prepared?.offsetPayload?.nettaxpay)
   );
 }
 
@@ -800,10 +864,13 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
     return 'PORTAL-ALREADY-OFFSET';
   }
 
-  const runAdvisoryChecks = Boolean(
-    req?.body?.runAdvisoryChecks === true ||
-    String(process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS || 'false').toLowerCase() === 'true'
-  );
+  const runAdvisoryChecks =
+    req?.body?.runAdvisoryChecks === false
+      ? false
+      : Boolean(
+        req?.body?.runAdvisoryChecks === true ||
+        String(process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS || 'false').toLowerCase() === 'true'
+      );
 
   // --- Step 3: GET – AUTOLIAB (Optional advisory check; opt-in to conserve GSP quota) ---
   if (runAdvisoryChecks && typeof provider.getGstr3bAutoLiab === 'function') {
@@ -1009,17 +1076,14 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
   const totalLateFee = Number(prepared.summary?.totalLateFee ?? 0);
   const netCashPayable = Number(prepared.summary?.netCashPayable ?? 0);
   const totalLiab = totalOutwardTax + totalRcmTax + totalInterest + totalLateFee;
-  const eligibleItc = Number(prepared.summary?.eligibleItc ?? 0);
-  const requiresOffset =
-    !prepared.isNil &&
-    (totalLiab > 0 || netCashPayable > 0 || eligibleItc > 0 || hasPortalNetPayableOrFee(portalNetTaxPay));
+  const requiresOffset = requiresGstr3bOffset(prepared, portalNetTaxPay, latestPortalSum);
 
   // --- Step 11: PUT – RETOFFSET (Liability ko available cash/ITC se offset karo) ---
   if (!requiresOffset) {
     ctx.didRunOffset = false;
     ctx.effectiveOffsetPayload = null;
     ctx.offsetTotals = { cashPaid: 0, itcUsed: 0 };
-    logger.info('GSTR-3B has no tax liability, no cash payable, and no ITC; skipping RETOFFSET.', {
+    logger.info('GSTR-3B has no payable liability or ITC utilization; skipping RETOFFSET.', {
       gstin: ctx.gstin,
       period: ctx.period,
       totalLiab,
@@ -1067,10 +1131,56 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
       });
     } else {
       await pauseMs(2500);
-      const offsetPrepared = applyPortalNetTaxPayToPrepared(prepared, portalNetTaxPay, {
-        availableItc: prepared.availableItcPool || null,
-        blockedItc: prepared.blockedItc || null
+
+      // Payment of Tax stage: fetch fresh Cash & ITC Ledger balance (BAL v0.3) BEFORE
+      // building/aligning the RETOFFSET split so live PMT-02 + Table 4 ITC drives Rule 88A.
+      if (typeof provider.getCashItcBalance === 'function') {
+        const freshPreOffsetLedger = await resolveLiveGstr3bCashLedger(
+          provider,
+          ctx.gstin,
+          ctx.period,
+          { ...ctx, forceLedgerSync: true, strictLiveLedger: true },
+          req?.body,
+          'Payment of Tax pre-offset check'
+        );
+        if (freshPreOffsetLedger) {
+          ctx.cashLedger = freshPreOffsetLedger;
+        }
+      }
+
+      const Gstr3bService = require('../services/gstr3b.service');
+      const livePortalSummaryForItc = preOffsetSum || latestPortalSum;
+      const { availableItc: effectiveAvailableItc, blockedItc: effectiveBlockedItc } =
+        Gstr3bService.computePortalAvailableItcPool(
+          ctx.cashLedger || null,
+          livePortalSummaryForItc,
+          prepared.availableItcPool || null,
+          prepared.blockedItc || null
+        );
+      ctx.effectiveAvailableItc = effectiveAvailableItc;
+      ctx.effectiveBlockedItc = effectiveBlockedItc;
+
+      let offsetPrepared = applyPortalNetTaxPayToPrepared(prepared, portalNetTaxPay, {
+        availableItc: effectiveAvailableItc,
+        blockedItc: effectiveBlockedItc
       });
+
+      if (
+        portalNetTaxPay &&
+        hasPortalNetPayableOrFee(portalNetTaxPay) &&
+        (ctx.cashLedger || req?.body?.usePortalSummary)
+      ) {
+        const liveBuiltOffsetPayload = Gstr3bService.buildOffsetPayloadFromPortalNetTaxPay(portalNetTaxPay, {
+          availableItc: effectiveAvailableItc,
+          blockedItc: effectiveBlockedItc
+        });
+        if (liveBuiltOffsetPayload) {
+          offsetPrepared = {
+            ...offsetPrepared,
+            offsetPayload: liveBuiltOffsetPayload
+          };
+        }
+      }
 
       if (portalNetTaxPay) {
         logger.info('Using live RETSUM net_tax_pay rows in RETOFFSET request.', {
@@ -1085,12 +1195,11 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
         });
       }
 
-      const Gstr3bService = require('../services/gstr3b.service');
       Gstr3bService.validatePreOffsetSufficiency({
         offsetPayload: offsetPrepared.offsetPayload,
         cashLedger: ctx.cashLedger || null,
-        availableItc: prepared.availableItcPool || null,
-        blockedItc: prepared.blockedItc || null
+        availableItc: effectiveAvailableItc,
+        blockedItc: effectiveBlockedItc
       });
 
       await dispatchOffsetWithRetry(provider, ctx, offsetPrepared, req);
@@ -1120,6 +1229,20 @@ async function runGstr3bPrepareSteps(provider, prepared, ctx, req) {
         token: ctx.gstToken,
         gstToken: ctx.gstToken
       });
+      // Step 13: Final Data refresh (RETSUM final=Y) after RETBKP so saved breakup is verified before RETFILE
+      if (typeof provider.getGstr3bRetSum === 'function') {
+        try {
+          await provider.getGstr3bRetSum(ctx.gstin, ctx.period, {
+            username: ctx.username,
+            token: ctx.gstToken,
+            gstToken: ctx.gstToken,
+            final: 'Y',
+            raw: true
+          });
+        } catch (finalSumErr) {
+          logger.debug('TaxPro Step 13 post-RETBKP RETSUM final=Y check non-fatal error', { error: finalSumErr.message });
+        }
+      }
       logger.info('TaxPro Step 12: RETBKP past liability breakup saved successfully', {
         gstin: ctx.gstin,
         period: ctx.period
@@ -1364,12 +1487,103 @@ async function runWorkspaceRpaOffset({
 async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
   const maxAttempts = 3;
   const netCashPayable = Number(prepared.summary?.netCashPayable ?? 0);
+  // These indicate that GSTN's RETOFFSET path failed during execution or
+  // ledger processing. After API retries, the portal UI can perform the same
+  // Table 6.1 action for both cash and ITC liabilities. Do not use browser RPA
+  // for business validation errors such as LG9017 or ledger shortfalls.
+  const portalFallbackErrorCodes = new Set([
+    'LG9053',
+    'RT-3BGC-9017',
+    'GSTN-EXEC1003',
+    'EXEC1003'
+  ]);
   let activeOffsetPayload = prepared.offsetPayload;
+  let lastRpaOutcome = null;
+  let retriedLg9053PditcOnly = false;
+  let retriedRt3bas1070 = false;
   const Gstr3bService = require('../services/gstr3b.service');
   const recordCommittedOffset = (payloadForTotals) => {
     ctx.didRunOffset = true;
     ctx.effectiveOffsetPayload = payloadForTotals;
     ctx.offsetTotals = Gstr3bService.summarizeOffsetAmounts(payloadForTotals);
+  };
+  const runRpaAndConfirmOffset = async () => {
+    let rpaOutcome;
+    try {
+      rpaOutcome = await runWorkspaceRpaOffset({
+        req,
+        workspaceId: ctx.workspaceId || req?.workspaceId,
+        gstin: ctx.gstin,
+        period: ctx.period,
+        fallbackUsername: ctx.username,
+        fallbackCookies: ctx.portalCookies,
+        explicitHeadless: typeof req?.body?.headless === 'boolean' ? req.body.headless : undefined,
+        maxDurationMs: 75000
+      });
+      lastRpaOutcome = rpaOutcome || null;
+    } catch (rpaErr) {
+      lastRpaOutcome = {
+        attempted: true,
+        success: false,
+        errorCode: rpaErr?.code || null,
+        error: rpaErr.message
+      };
+      logger.warn('Gstr3bOffsetBot RPA fallback encountered error', {
+        code: rpaErr?.code || null,
+        error: rpaErr.message
+      });
+      return false;
+    }
+
+    if (!rpaOutcome?.success) {
+      logger.warn('Gstr3bOffsetBot did not confirm the Table 6.1 offset action.', {
+        gstin: ctx.gstin,
+        period: ctx.period,
+        attempted: rpaOutcome?.attempted ?? false,
+        available: rpaOutcome?.available ?? null,
+        hasAuthSource: rpaOutcome?.hasAuthSource ?? null,
+        status: rpaOutcome?.result?.status ?? null,
+        message: rpaOutcome?.result?.message ?? null
+      });
+      return false;
+    }
+
+    logger.info('Gstr3bOffsetBot completed Table 6.1 workflow; confirming OFFSET via live RETSUM...', {
+      gstin: ctx.gstin,
+      period: ctx.period
+    });
+    await pauseMs(2000);
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const verifySum = await provider.getGstr3bRetSum(ctx.gstin, ctx.period, {
+          username: ctx.username,
+          token: ctx.gstToken,
+          gstToken: ctx.gstToken
+        });
+        const verifyStatus = String(verifySum?.data?.ret_status || verifySum?.ret_status || '').toUpperCase();
+        const verifyPmt = verifySum?.data?.tx_pmt || verifySum?.tx_pmt;
+        if (verifyStatus === 'OFFSET' || verifyStatus === 'FILED' || hasActualPortalOffset(verifyPmt)) {
+          logger.info('GSTR-3B return is confirmed OFFSET on GST portal.', {
+            gstin: ctx.gstin,
+            period: ctx.period
+          });
+          recordCommittedOffset(hasActualPortalOffset(verifyPmt) ? verifyPmt : activeOffsetPayload);
+          return true;
+        }
+      } catch (verifyErr) {
+        logger.warn('Unable to verify GSTR-3B offset via RETSUM after RPA.', {
+          gstin: ctx.gstin,
+          period: ctx.period,
+          attempt,
+          error: verifyErr.message
+        });
+      }
+
+      if (attempt === 1) await pauseMs(2500);
+    }
+
+    return false;
   };
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -1399,7 +1613,7 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
       recordCommittedOffset(activeOffsetPayload);
       return true;
     } catch (offsetErr) {
-      const errCd = offsetErr?.errorCd || offsetErr?.error_cd;
+      const errCd = String(offsetErr?.errorCd || offsetErr?.error_cd || '').toUpperCase();
       const msg = String(offsetErr?.message || offsetErr?.provider_msg || '').toLowerCase();
 
       if (msg.includes('already') || msg.includes('no liability') || errCd === 'RT-3BAS1001') {
@@ -1415,6 +1629,155 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
       // Surface the provider's validation detail without repeating the request.
       if (errCd === 'LG9017') {
         throw offsetErr;
+      }
+
+      if (errCd === 'LG9053' && isZeroLiabilityItcOffsetCase(prepared)) {
+        if (await runRpaAndConfirmOffset()) return true;
+
+        const missingPortalAuth = Boolean(lastRpaOutcome && lastRpaOutcome.attempted === false && !lastRpaOutcome.hasAuthSource);
+        const rpaReason = lastRpaOutcome?.errorCode || (missingPortalAuth ? 'PORTAL_CREDENTIALS_MISSING' : 'CAPTCHA_REQUIRED');
+        const rpaOffsetErr = ApiError.validationError(
+          missingPortalAuth
+            ? 'GST portal rejected the zero-value RETOFFSET (LG9053). Complete Portal Login (CAPTCHA) in the modal (or save GST Portal credentials in Settings) and retry to complete Table 6.1 offset.'
+            : 'GST portal rejected the zero-value RETOFFSET (LG9053), and your GST Portal session requires fresh CAPTCHA login. Complete Portal Login (CAPTCHA) and retry to complete Table 6.1 offset.'
+        );
+        rpaOffsetErr.errorCd = 'LG9053';
+        rpaOffsetErr.details = {
+          zeroLiabilityItc: true,
+          portalAuthRequired: true,
+          reason: rpaReason,
+          rpaAvailable: lastRpaOutcome?.available ?? true
+        };
+        throw rpaOffsetErr;
+      }
+
+      // If full tax liability is settled by ITC (cashPaid === 0, itcUsed > 0) and GSTN rejects
+      // the zero-row pdcash payload with LG9053, retry once via API with pditcOnly (no zero pdcash / nettaxpay).
+      if (errCd === 'LG9053' && !retriedLg9053PditcOnly && attempt < maxAttempts) {
+        const currentTotals = Gstr3bService.summarizeOffsetAmounts(activeOffsetPayload);
+        if (currentTotals.cashPaid <= 0 && currentTotals.itcUsed > 0) {
+          retriedLg9053PditcOnly = true;
+          activeOffsetPayload = normalizeOffsetPayloadForPortalRetry(activeOffsetPayload, 'pditcOnly');
+          logger.warn('LG9053 on full-ITC zero-cash offset; retrying once via API with pditc-only payload (omitting zero pdcash)', {
+            gstin: ctx.gstin,
+            period: ctx.period,
+            attempt
+          });
+          await pauseMs(2000);
+          continue;
+        }
+      }
+
+      if (errCd === 'LG9053' && typeof provider.getCashItcBalance === 'function') {
+        try {
+          const latestLedger = await resolveLiveGstr3bCashLedger(
+            provider,
+            ctx.gstin,
+            ctx.period,
+            { ...ctx, forceLedgerSync: true },
+            req?.body,
+            'LG9053 cash validation check'
+          );
+          if (latestLedger) {
+            Gstr3bService.validatePreOffsetSufficiency({
+              offsetPayload: activeOffsetPayload,
+              cashLedger: latestLedger,
+              availableItc: ctx.effectiveAvailableItc ?? prepared.availableItcPool ?? null,
+              blockedItc: ctx.effectiveBlockedItc ?? prepared.blockedItc ?? null
+            });
+          }
+        } catch (diagErr) {
+          if (
+            diagErr?.errorCd === 'CASH_LEDGER_SHORTFALL' ||
+            diagErr?.errorCd === 'ITC_LEDGER_SHORTFALL' ||
+            diagErr?.errorCd === 'RULE_86A_BLOCKED_ITC' ||
+            diagErr?.errorCd === 'OFFSET_LIABILITY_MISMATCH'
+          ) {
+            throw diagErr;
+          }
+        }
+      }
+
+      if (errCd === 'RT-3BAS1070' && !retriedRt3bas1070 && attempt < maxAttempts) {
+        retriedRt3bas1070 = true;
+        logger.warn('RT-3BAS1070 received during GSTR-3B RETOFFSET; refreshing live RETSUM and BAL to reconcile.', {
+          gstin: ctx.gstin,
+          period: ctx.period,
+          attempt
+        });
+        await pauseMs(2500);
+
+        let checkSum = null;
+        try {
+          checkSum = await provider.getGstr3bRetSum(ctx.gstin, ctx.period, {
+            username: ctx.username,
+            token: ctx.gstToken,
+            gstToken: ctx.gstToken
+          });
+          const tPmt = checkSum?.data?.tx_pmt || checkSum?.tx_pmt;
+          const cStatus = String(checkSum?.data?.ret_status || checkSum?.ret_status || '').toUpperCase();
+          if (cStatus === 'OFFSET' || cStatus === 'FILED' || hasActualPortalOffset(tPmt)) {
+            logger.info('GSTR-3B liability verified offset on GST portal after RT-3BAS1070; proceeding.', {
+              gstin: ctx.gstin,
+              period: ctx.period
+            });
+            recordCommittedOffset(hasActualPortalOffset(tPmt) ? tPmt : activeOffsetPayload);
+            return true;
+          }
+        } catch {
+          // Non-fatal: fall through to surface original RT-3BAS1070 if RETSUM cannot be fetched
+        }
+
+        let latestLedger = ctx.cashLedger || null;
+        if (typeof provider.getCashItcBalance === 'function') {
+          try {
+            const refreshedLedger = await resolveLiveGstr3bCashLedger(
+              provider,
+              ctx.gstin,
+              ctx.period,
+              { ...ctx, forceLedgerSync: true },
+              req?.body,
+              'RT-3BAS1070 reconciliation'
+            );
+            if (refreshedLedger) {
+              latestLedger = refreshedLedger;
+              ctx.cashLedger = refreshedLedger;
+            }
+          } catch {
+            // Keep existing ledger snapshot if refresh fails
+          }
+        }
+
+        const freshNetTaxPay = checkSum ? extractPortalNetTaxPay(checkSum) : null;
+        if (freshNetTaxPay && hasPortalNetPayableOrFee(freshNetTaxPay)) {
+          const { availableItc: freshAvailableItc, blockedItc: freshBlockedItc } =
+            Gstr3bService.computePortalAvailableItcPool(
+              latestLedger,
+              checkSum,
+              ctx.effectiveAvailableItc ?? prepared.availableItcPool ?? null,
+              ctx.effectiveBlockedItc ?? prepared.blockedItc ?? null
+            );
+          ctx.effectiveAvailableItc = freshAvailableItc;
+          ctx.effectiveBlockedItc = freshBlockedItc;
+
+          const rebuiltPayload = Gstr3bService.buildOffsetPayloadFromPortalNetTaxPay(freshNetTaxPay, {
+            availableItc: freshAvailableItc,
+            blockedItc: freshBlockedItc
+          });
+
+          if (rebuiltPayload) {
+            if (latestLedger) {
+              Gstr3bService.validatePreOffsetSufficiency({
+                offsetPayload: rebuiltPayload,
+                cashLedger: latestLedger,
+                availableItc: freshAvailableItc,
+                blockedItc: freshBlockedItc
+              });
+            }
+            activeOffsetPayload = rebuiltPayload;
+            continue;
+          }
+        }
       }
 
       const isTransientOffsetError =
@@ -1479,8 +1842,8 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
                 Gstr3bService.validatePreOffsetSufficiency({
                   offsetPayload: alignedRetry,
                   cashLedger: latestLedger,
-                  availableItc: prepared.availableItcPool || null,
-                  blockedItc: prepared.blockedItc || null
+                  availableItc: ctx.effectiveAvailableItc ?? prepared.availableItcPool ?? null,
+                  blockedItc: ctx.effectiveBlockedItc ?? prepared.blockedItc ?? null
                 });
               }
               activeOffsetPayload = alignedRetry;
@@ -1531,56 +1894,8 @@ async function dispatchOffsetWithRetry(provider, ctx, prepared, req = null) {
           continue;
         }
 
-        if (netCashPayable === 0) {
-          let rpaSucceeded = false;
-          try {
-            const rpaOutcome = await runWorkspaceRpaOffset({
-              req,
-              workspaceId: ctx.workspaceId || req?.workspaceId,
-              gstin: ctx.gstin,
-              period: ctx.period,
-              fallbackUsername: ctx.username,
-              fallbackCookies: ctx?.portalCookies,
-              explicitHeadless: typeof req?.body?.headless === 'boolean' ? req.body.headless : undefined,
-              maxDurationMs: 75000
-            });
-            rpaSucceeded = Boolean(rpaOutcome?.success);
-            if (rpaSucceeded) {
-              logger.info('Gstr3bOffsetBot completed Table 6.1 workflow; confirming OFFSET via live RETSUM...', {
-                gstin: ctx.gstin,
-                period: ctx.period
-              });
-              await pauseMs(2000);
-            }
-          } catch (rpaErr) {
-            logger.warn('Gstr3bOffsetBot RPA fallback encountered error', { error: rpaErr.message });
-          }
-
-          // Always confirm via live RETSUM that portal status transitioned to OFFSET before proceeding
-          for (let vAttempt = 1; vAttempt <= (rpaSucceeded ? 2 : 1); vAttempt += 1) {
-            try {
-              const verifySum = await provider.getGstr3bRetSum(ctx.gstin, ctx.period, {
-                username: ctx.username,
-                token: ctx.gstToken,
-                gstToken: ctx.gstToken
-              });
-              const vStatus = String(verifySum?.data?.ret_status || verifySum?.ret_status || '').toUpperCase();
-              const vPmt = verifySum?.data?.tx_pmt || verifySum?.tx_pmt;
-              if (vStatus === 'OFFSET' || vStatus === 'FILED' || hasActualPortalOffset(vPmt)) {
-                logger.info('GSTR-3B return is confirmed OFFSET on GST portal.', {
-                  gstin: ctx.gstin,
-                  period: ctx.period
-                });
-                recordCommittedOffset(hasActualPortalOffset(vPmt) ? vPmt : activeOffsetPayload);
-                return true;
-              }
-            } catch {
-              // Non-fatal
-            }
-            if (rpaSucceeded && vAttempt === 1) {
-              await pauseMs(2500);
-            }
-          }
+        if (netCashPayable === 0 || portalFallbackErrorCodes.has(errCd)) {
+          if (await runRpaAndConfirmOffset()) return true;
 
           throw createOffsetFailureError(offsetErr, maxAttempts, netCashPayable);
         }
@@ -1821,9 +2136,11 @@ exports.prepareGstr1 = async (req, res, next) => {
     const excludedInvoiceIds = parseExcludedIds(
       req.body?.excludedInvoiceIds || req.query?.excludedInvoiceIds
     );
+    const ecomPlatform = req.body?.ecomPlatform || req.query?.ecomPlatform || undefined;
 
     const result = await Gstr1Service.preparePayload(workspaceId, gstin, period, {
-      excludedInvoiceIds
+      excludedInvoiceIds,
+      ecomPlatform
     });
 
     sendJson(res, 200, {
@@ -1846,12 +2163,14 @@ exports.saveGstr1 = async (req, res, next) => {
     const excludedInvoiceIds = parseExcludedIds(
       req.body?.excludedInvoiceIds || req.query?.excludedInvoiceIds
     );
+    const ecomPlatform = req.body?.ecomPlatform || req.query?.ecomPlatform || undefined;
 
     const result = await Gstr1Service.savePayload(workspaceId, gstin, period, {
       username: getUsername(req),
       gstToken: req.gstToken,
       token: req.gstToken,
       excludedInvoiceIds,
+      ecomPlatform,
       memberId: req.member?._id || req.user?._id || null,
       idempotencyKey: getIdempotencyKey(req)
     });
@@ -2368,10 +2687,12 @@ exports.prepareGstr1Filing = async (req, res, next) => {
     assertGstr1ProviderForStep(provider, step);
 
     const excludedInvoiceIds = parseExcludedIds(req.body?.excludedInvoiceIds);
+    const ecomPlatform = req.body?.ecomPlatform || undefined;
     const idempotencyKey = getIdempotencyKey(req);
 
     const prepared = await Gstr1Service.prepareAndValidate(workspaceId, gstin, period, {
-      excludedInvoiceIds
+      excludedInvoiceIds,
+      ecomPlatform
     });
     preparedForRetry = prepared;
 
@@ -2624,10 +2945,12 @@ exports.fileGstr1WithEvc = async (req, res, next) => {
     }
 
     const username = getUsername(req);
+    const ecomPlatform = req.body?.ecomPlatform || undefined;
     const ctx = { gstin, period, username, gstToken: req.gstToken };
 
     const prepared = await Gstr1Service.prepareAndValidate(workspaceId, gstin, period, {
-      excludedInvoiceIds: effectiveExcludedIds
+      excludedInvoiceIds: effectiveExcludedIds,
+      ecomPlatform
     });
 
     if (prepared.summary?.includedInvoices === 0 || prepared.isNil) {
@@ -2934,17 +3257,61 @@ exports.saveGstr3b = async (req, res, next) => {
       });
 
       const mapped = mapGstr3bSaveResponse(saveResult);
+      let portalStatus = null;
+
+      if (mapped.reference_id && typeof FinaggService.trackStatus === 'function') {
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            const statusRes = await FinaggService.trackStatus(mapped.reference_id, {
+              gstin,
+              period,
+              ret_period: period,
+              username: getUsername(req),
+              token: req.gstToken,
+              gstToken: req.gstToken,
+              returnType: 'GSTR3B'
+            });
+            portalStatus = String(statusRes?.status_cd || '').toUpperCase() || null;
+            if (portalStatus === 'P') break;
+            if (portalStatus === 'PE' || portalStatus === 'ER') {
+              const report = statusRes?.error_report || statusRes?.data?.error_report || null;
+              const parsedReport = extractPortalErrorReportDetails(report);
+              const errMsg =
+                report?.error_msg ||
+                report?.message ||
+                statusRes?.data?.error?.message ||
+                statusRes?.data?.message ||
+                parsedReport.summaryText ||
+                (typeof report === 'string' ? report : null);
+              const err = ApiError.providerError(
+                `GSTR-3B RETSAVE rejected by GST portal (${portalStatus})${errMsg ? `: ${errMsg}` : '.'}`,
+                400
+              );
+              err.errorCd = parsedReport.firstCode || portalStatus;
+              throw err;
+            }
+          } catch (trackErr) {
+            if (trackErr?.statusCode === 400) throw trackErr;
+          }
+          if (attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+          }
+        }
+      }
+
+      void ReturnService.invalidateSummaryCache(gstin, period);
 
       await writeAudit({
         workspaceId,
         gstin,
         action: 'GSTR3B_RETSAVE',
         status: 'SUCCESS',
-        metadata: { period, ref_id: mapped.reference_id }
+        metadata: { period, ref_id: mapped.reference_id, portalStatus }
       });
 
       return sendJson(res, 200, {
         ...mapped,
+        portalStatus,
         gstin,
         period
       });
@@ -2959,6 +3326,8 @@ exports.saveGstr3b = async (req, res, next) => {
       memberId: req.member?._id || req.user?._id || null,
       idempotencyKey: getIdempotencyKey(req)
     });
+
+    void ReturnService.invalidateSummaryCache(gstin, period);
 
     const mapped = mapGstr3bSaveResponse(result);
 
@@ -2994,8 +3363,11 @@ exports.offsetGstr3b = async (req, res, next) => {
       token: req.gstToken,
       memberId: req.member?._id || req.user?._id || null,
       body: req.body?.offsetPayload,
+      usePortalSummary: req.body?.usePortalSummary === true,
       idempotencyKey: getIdempotencyKey(req)
     });
+
+    void ReturnService.invalidateSummaryCache(gstin, period);
 
     if (workspaceId && result?.offsetTotals && !result?.skipped) {
       try {
@@ -3065,6 +3437,64 @@ exports.getCashLedgerBalance = async (req, res, next) => {
   }
 };
 
+exports.getCashLedgerDetails = async (req, res, next) => {
+  try {
+    const { gstin } = await resolveContext(req);
+    const period = requirePeriod(req.query.period, 'period');
+
+    if (!req.gstToken) {
+      throw ApiError.sessionExpired('Active GST Portal session is required to view cash ledger transactions. Please connect portal session first.');
+    }
+
+    const FinaggService = require('../services/finagg.service');
+    const result = await FinaggService.getCashLedgerDetails(gstin, period, {
+      token: req.gstToken,
+      gstToken: req.gstToken,
+      username: getUsername(req),
+      frDt: req.query.fr_dt || req.query.frDt,
+      toDt: req.query.to_dt || req.query.toDt
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      gstin,
+      period,
+      ...(result?.data || result)
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.getItcLedgerDetails = async (req, res, next) => {
+  try {
+    const { gstin } = await resolveContext(req);
+    const period = requirePeriod(req.query.period, 'period');
+
+    if (!req.gstToken) {
+      throw ApiError.sessionExpired('Active GST Portal session is required to view ITC ledger transactions. Please connect portal session first.');
+    }
+
+    const FinaggService = require('../services/finagg.service');
+    const result = await FinaggService.getItcLedgerDetails(gstin, period, {
+      token: req.gstToken,
+      gstToken: req.gstToken,
+      username: getUsername(req),
+      frDt: req.query.fr_dt || req.query.frDt,
+      toDt: req.query.to_dt || req.query.toDt
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      gstin,
+      period,
+      ...(result?.data || result)
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
 exports.getLiabilityLedgerDetails = async (req, res, next) => {
   try {
     const { gstin } = await resolveContext(req);
@@ -3083,7 +3513,9 @@ exports.getLiabilityLedgerDetails = async (req, res, next) => {
     const result = await provider.getLiabilityLedgerDetails(gstin, period, {
       token: req.gstToken,
       gstToken: req.gstToken,
-      username: getUsername(req)
+      username: getUsername(req),
+      frDt: req.query.fr_dt || req.query.frDt,
+      toDt: req.query.to_dt || req.query.toDt
     });
 
     sendJson(res, 200, {
@@ -3512,17 +3944,21 @@ exports.recomputeGstr3bInterest = async (req, res, next) => {
   }
 };
 
-exports.getGstr3bLatestRcmBalance = async (req, res, next) => {
+async function fetchGstr3bRcmBalanceWithFallback(req, res, next, { method, sessionErrorMsg, emptyBody }) {
+  let resolvedGstin = req.gstin;
+  let resolvedPeriod = req.query.period;
   try {
     const { gstin } = await resolveContext(req);
     const period = requirePeriod(req.query.period, 'period');
+    resolvedGstin = gstin;
+    resolvedPeriod = period;
 
     if (!req.gstToken) {
-      throw ApiError.sessionExpired('Active GST Portal session is required to fetch latest RCM balance.');
+      throw ApiError.sessionExpired(sessionErrorMsg);
     }
 
     const FinaggService = require('../services/finagg.service');
-    const result = await FinaggService.getGstr3bLatestRcmBalance(gstin, period, {
+    const result = await FinaggService[method](gstin, period, {
       token: req.gstToken,
       gstToken: req.gstToken,
       username: getUsername(req)
@@ -3540,16 +3976,36 @@ exports.getGstr3bLatestRcmBalance = async (req, res, next) => {
     if (errCd === 'RT-3BB0014' || errCd === 'RET11406' || msg.includes('not applicable') || msg.includes('no record')) {
       return sendJson(res, 200, {
         success: true,
-        gstin,
-        period,
+        gstin: resolvedGstin,
+        period: resolvedPeriod,
         applicable: false,
-        rcm_bal: 0,
-        message: 'RCM liability ledger is not applicable for this tax period.'
+        ...emptyBody
       });
     }
     forwardError(res, next, error);
   }
-};
+}
+
+exports.getGstr3bLatestRcmBalance = async (req, res, next) =>
+  fetchGstr3bRcmBalanceWithFallback(req, res, next, {
+    method: 'getGstr3bLatestRcmBalance',
+    sessionErrorMsg: 'Active GST Portal session is required to fetch latest RCM balance.',
+    emptyBody: {
+      rcm_bal: 0,
+      clsbal: { igst: 0, cgst: 0, sgst: 0, cess: 0 },
+      message: 'RCM liability ledger is not applicable for this tax period.'
+    }
+  });
+
+exports.getGstr3bRcmOpeningBalance = async (req, res, next) =>
+  fetchGstr3bRcmBalanceWithFallback(req, res, next, {
+    method: 'getGstr3bRcmOpeningBalance',
+    sessionErrorMsg: 'Active GST Portal session is required to fetch RCM opening balance.',
+    emptyBody: {
+      tr: [],
+      message: 'RCM opening balance ledger is not applicable for this tax period.'
+    }
+  });
 
 
 exports.saveGstr3bOpeningBalance = async (req, res, next) => {
@@ -3743,7 +4199,7 @@ exports.saveGstr3bLiabilityBreakup = async (req, res, next) => {
  * request body snapshots if live fetch fails or is unsupported by the active provider.
  */
 async function resolveLiveGstr3bCashLedger(provider, gstin, period, ctx, reqBody, stageLabel) {
-  const fallbackLedger = reqBody?.cashLedger || reqBody?.creditLedger || null;
+  const fallbackLedger = ctx?.strictLiveLedger ? null : (reqBody?.cashLedger || reqBody?.creditLedger || null);
   const FinaggService = require('../services/finagg.service');
   const useCachedService = provider === FinaggService.getProvider();
   const forceSync = Boolean(ctx?.forceLedgerSync);
@@ -4133,9 +4589,7 @@ exports.fileGstr3bWithEvc = async (req, res, next) => {
     const portalNetTaxPay = extractPortalNetTaxPay(finalSummary);
     const totalLiab = totalOutwardTax + totalRcmTax + totalInterest + totalLateFee;
     const eligibleItc = Number(prepared.summary?.eligibleItc || 0);
-    const requiresOffset =
-      !prepared.isNil &&
-      (totalLiab > 0 || netCashPayable > 0 || eligibleItc > 0 || hasPortalNetPayableOrFee(portalNetTaxPay));
+    const requiresOffset = requiresGstr3bOffset(prepared, portalNetTaxPay, finalSummary);
 
     const isActuallyOffset =
       !requiresOffset ||
@@ -4168,14 +4622,16 @@ exports.fileGstr3bWithEvc = async (req, res, next) => {
           cashLedger: liveSafetyLedger
         };
         const offsetPrepared = applyPortalNetTaxPayToPrepared(prepared, portalNetTaxPay, {
-          availableItc: prepared.availableItcPool || null
+          availableItc: prepared.availableItcPool || null,
+          blockedItc: prepared.blockedItc || null
         });
         effectiveOffsetPayload = offsetPrepared.offsetPayload || prepared.offsetPayload;
 
         Gstr3bService.validatePreOffsetSufficiency({
           offsetPayload: effectiveOffsetPayload,
           cashLedger: liveSafetyLedger || cashLedger,
-          availableItc: prepared.availableItcPool || null
+          availableItc: prepared.availableItcPool || null,
+          blockedItc: prepared.blockedItc || null
         });
 
         await dispatchOffsetWithRetry(provider, offsetCtx, offsetPrepared, req);
@@ -4420,20 +4876,44 @@ exports.executeGstr3bRpaOffset = async (req, res, next) => {
       throw ApiError.providerError('Playwright RPA automation engine is not installed on server.', 503);
     }
 
-    const rpaOutcome = await runWorkspaceRpaOffset({
-      req,
-      workspaceId,
-      gstin,
-      period,
-      fallbackUsername: getUsername(req),
-      explicitHeadless: typeof req.body?.headless === 'boolean' ? req.body.headless : undefined,
-      maxDurationMs: 100000
-    });
+    let rpaOutcome;
+    try {
+      rpaOutcome = await runWorkspaceRpaOffset({
+        req,
+        workspaceId,
+        gstin,
+        period,
+        fallbackUsername: getUsername(req),
+        explicitHeadless: typeof req.body?.headless === 'boolean' ? req.body.headless : undefined,
+        maxDurationMs: 100000
+      });
+    } catch (rpaErr) {
+      const code = rpaErr?.code || 'RPA_FAILED';
+      const err = ApiError.validationError(
+        code === 'CAPTCHA_REQUIRED' || code === 'PORTAL_CREDENTIALS_MISSING'
+          ? 'GST Portal session expired or requires interactive CAPTCHA login. Please sign in via the Portal Login modal and retry Table 6.1 offset.'
+          : (rpaErr?.message || 'GSTR-3B Table 6.1 portal automation failed.')
+      );
+      err.errorCd = code;
+      err.details = {
+        zeroLiabilityItc: true,
+        portalAuthRequired: code === 'CAPTCHA_REQUIRED' || code === 'PORTAL_CREDENTIALS_MISSING',
+        reason: code
+      };
+      throw err;
+    }
 
     if (!rpaOutcome?.attempted) {
-      throw ApiError.validationError(
-        'No active GST portal cookies or saved GST Portal credentials found for this workspace. Please save portal credentials in Settings first.'
+      const err = ApiError.validationError(
+        'No active GST portal cookies or saved GST Portal credentials found for this workspace. Connect GST Portal via CAPTCHA login first.'
       );
+      err.errorCd = 'PORTAL_CREDENTIALS_MISSING';
+      err.details = {
+        zeroLiabilityItc: true,
+        portalAuthRequired: true,
+        reason: 'PORTAL_CREDENTIALS_MISSING'
+      };
+      throw err;
     }
 
     await writeAudit({
@@ -4752,6 +5232,95 @@ exports.fileGstr2xWithEvc = async (req, res, next) => {
   }
 };
 
+/* -------------------------------------------------------------------------- */
+/* GSTR-3B In-App Portal Browser E2E Filing (Password + CAPTCHA + EVC)        */
+/* -------------------------------------------------------------------------- */
+
+exports.startGstr3bPortalFiling = async (req, res, next) => {
+  try {
+    const { workspaceId, gstin } = await resolveContext(req);
+    const period = requirePeriod(req.body?.period || req.query?.period, 'period');
+    const isNil = Boolean(req.body?.isNil);
+
+    const Gstr3bPortalFilingService = require('../services/rpa/gstr3bPortalFiling.service');
+    const result = await Gstr3bPortalFilingService.startFilingSession({
+      workspaceId,
+      userId: req.userId || req.user?._id || null,
+      sessionId: req.session?._id || null,
+      gstin,
+      period,
+      isNil
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.requestGstr3bPortalEvc = async (req, res, next) => {
+  try {
+    const { workspaceId } = await resolveContext(req);
+    const Gstr3bPortalFilingService = require('../services/rpa/gstr3bPortalFiling.service');
+    const result = await Gstr3bPortalFilingService.requestEvcOtp({
+      filingSessionId: req.body?.filingSessionId,
+      workspaceId,
+      userId: req.userId || req.user?._id || null,
+      sessionId: req.session?._id || null,
+      signatoryValue: req.body?.signatoryValue || '',
+      declarationAccepted: req.body?.declarationAccepted !== false
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.verifyGstr3bPortalEvc = async (req, res, next) => {
+  try {
+    const { workspaceId } = await resolveContext(req);
+    const Gstr3bPortalFilingService = require('../services/rpa/gstr3bPortalFiling.service');
+    const result = await Gstr3bPortalFilingService.verifyEvcAndFile({
+      filingSessionId: req.body?.filingSessionId,
+      workspaceId,
+      userId: req.userId || req.user?._id || null,
+      sessionId: req.session?._id || null,
+      otp: req.body?.otp || ''
+    });
+
+    sendJson(res, 200, result);
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
+exports.cancelGstr3bPortalFiling = async (req, res, next) => {
+  try {
+    const { workspaceId } = await resolveContext(req);
+    const Gstr3bPortalFilingService = require('../services/rpa/gstr3bPortalFiling.service');
+    const result = await Gstr3bPortalFilingService.cancelFilingSession({
+      filingSessionId: req.body?.filingSessionId,
+      workspaceId,
+      userId: req.userId || req.user?._id || null,
+      sessionId: req.session?._id || null
+    });
+
+    sendJson(res, 200, {
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    forwardError(res, next, error);
+  }
+};
+
 exports._test = {
   hasPositiveAmounts,
   hasActualPortalOffset,
@@ -4763,5 +5332,6 @@ exports._test = {
   safeErrorMessage,
   runWorkspaceRpaOffset,
   dispatchOffsetWithRetry,
+  requiresGstr3bOffset,
   runGstr3bPrepareSteps
 };

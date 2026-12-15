@@ -863,6 +863,7 @@ router.post(
     restrictBodyKeys([
         'period',
         'offsetPayload',
+        'usePortalSummary',
         'username',
         'idempotencyKey'
     ]),
@@ -901,6 +902,61 @@ router.post(
 );
 
 /**
+ * POST /api/returns/gstr3b/portal-file/start
+ * Prepare/Save/Offset GSTR-3B directly via GST Portal browser session and fetch Authorised Signatories.
+ */
+router.post(
+    '/gstr3b/portal-file/start',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    filingLimiter,
+    restrictBodyKeys(['period', 'isNil']),
+    requirePeriod(true),
+    returnsController.startGstr3bPortalFiling
+);
+
+/**
+ * POST /api/returns/gstr3b/portal-file/send-evc
+ * Select Authorised Signatory + Declaration and trigger official portal EVC OTP.
+ */
+router.post(
+    '/gstr3b/portal-file/send-evc',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    evcLimiter,
+    restrictBodyKeys(['filingSessionId', 'signatoryValue', 'declarationAccepted']),
+    returnsController.requestGstr3bPortalEvc
+);
+
+/**
+ * POST /api/returns/gstr3b/portal-file/verify-evc
+ * Submit EVC OTP in GST Portal session, verify, and capture official ARN.
+ */
+router.post(
+    '/gstr3b/portal-file/verify-evc',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    filingTimeout,
+    evcLimiter,
+    restrictBodyKeys(['filingSessionId', 'otp']),
+    returnsController.verifyGstr3bPortalEvc
+);
+
+/**
+ * POST /api/returns/gstr3b/portal-file/cancel
+ * Cleanly release an active GSTR-3B portal browser filing session.
+ */
+router.post(
+    '/gstr3b/portal-file/cancel',
+    auth,
+    workspaceRole(...WRITE_ROLES),
+    restrictBodyKeys(['filingSessionId']),
+    returnsController.cancelGstr3bPortalFiling
+);
+
+/**
  * GET /api/returns/gstr3b/cash-ledger
  * Fetch live Cash Ledger & ITC Balance from GSTN/TaxPro
  */
@@ -908,6 +964,30 @@ router.get(
     '/gstr3b/cash-ledger',
     auth,
     returnsController.getCashLedgerBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/cash-ledger-details
+ * Fetch Electronic Cash Ledger statement (CASH v0.3) from GSTN/TaxPro
+ */
+router.get(
+    '/gstr3b/cash-ledger-details',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getCashLedgerDetails
+);
+
+/**
+ * GET /api/returns/gstr3b/itc-ledger-details
+ * Fetch Electronic Credit Ledger statement (ITC v0.3) from GSTN/TaxPro
+ */
+router.get(
+    '/gstr3b/itc-ledger-details',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getItcLedgerDetails
 );
 
 /**
@@ -1106,7 +1186,7 @@ router.get(
 
 /**
  * GET /api/returns/gstr3b/rcm-balance
- * Get Latest RCM Balance (RCM)
+ * Get Latest RCM Closing Balance (RCMCLOSINGBAL)
  */
 router.get(
     '/gstr3b/rcm-balance',
@@ -1114,6 +1194,18 @@ router.get(
     workspaceRole(...READ_ROLES),
     validate(periodQuerySchema, 'query'),
     returnsController.getGstr3bLatestRcmBalance
+);
+
+/**
+ * GET /api/returns/gstr3b/rcm-opening-balance
+ * Get RCM Opening Balance (RCMOPNBAL)
+ */
+router.get(
+    '/gstr3b/rcm-opening-balance',
+    auth,
+    workspaceRole(...READ_ROLES),
+    validate(periodQuerySchema, 'query'),
+    returnsController.getGstr3bRcmOpeningBalance
 );
 
 /**

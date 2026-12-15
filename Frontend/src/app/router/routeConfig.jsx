@@ -15,6 +15,7 @@ import {
   BillsPage,
   ExpensesPage,
   GstReturnHubPage,
+  GstEcoPage,
   ReturnSummaryPage,
   FilingHistoryPage,
   ReturnDetailPage,
@@ -64,6 +65,7 @@ export const protectedRoutes = [
 
   // GST Return Main Hub (Blueprint 3-Phase Workflow)
   { path: '/returns', element: <GstReturnHubPage /> },
+  { path: '/returns/gst-eco', element: <GstEcoPage /> },
   { path: '/returns/summary', element: <ReturnSummaryPage /> },
   { path: '/returns/filing-history', element: <FilingHistoryPage /> },
   { path: '/notices', element: <NoticesPage /> },

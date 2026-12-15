@@ -90,6 +90,15 @@ async function testRpaAndPayloadIntegration() {
 
   // Test 6: Controller RPA fallback verifies RETSUM after RPA completes & prevents false positives
   const returnsController = require('../src/controllers/returns.controller');
+  const noSessionRpaOutcome = await returnsController._test.runWorkspaceRpaOffset({
+    workspaceId: null,
+    gstin: '06AHYPC8543R1ZC',
+    period: '102026'
+  });
+  assert.equal(noSessionRpaOutcome.attempted, false, 'RPA must not start without portal cookies or credentials');
+  assert.equal(noSessionRpaOutcome.hasAuthSource, false);
+  console.log('✓ 5b. RPA reports a skipped attempt when no GST portal session is available');
+
   const origExecRpa = Gstr3bOffsetBot.executeZeroTaxOffset;
   try {
     let rpaCalls = [];
@@ -131,7 +140,87 @@ async function testRpaAndPayloadIntegration() {
     assert.equal(rpaCalls.length, 1);
     assert.equal(rpaCalls[0].headless, true, 'Cached cookies should invoke headless mode by default');
 
-    // 6b. Confirm false-positive RPA (where RETSUM still shows SAVED) is rejected rather than trusted blindly
+    // 6b. LG9053 on a zero-liability, ITC-positive return uses the portal Table 6.1 fallback
+    portalOffsetDone = false;
+    let zeroTaxOffsetApiCalls = 0;
+    const rpaCallsBeforeZeroTax = rpaCalls.length;
+    const zeroTaxOffsetOk = await returnsController._test.dispatchOffsetWithRetry(
+      {
+        offsetGstr3b: async () => {
+          zeroTaxOffsetApiCalls += 1;
+          const err = new Error('GST Portal Error (LG9053): Cash validation failed.');
+          err.errorCd = 'LG9053';
+          throw err;
+        },
+        getGstr3bRetSum: async () => ({
+          data: { ret_status: portalOffsetDone ? 'OFFSET' : 'SAVED', tx_pmt: {} }
+        })
+      },
+      {
+        gstin: '06AHYPC8543R1ZC',
+        period: '102026',
+        username: 'testuser',
+        gstToken: 'TOK123',
+        portalCookies: [{ name: 'AuthToken', value: 'old' }]
+      },
+      {
+        summary: {
+          outwardTax: 0,
+          rcmLiability: 0,
+          totalInterest: 0,
+          totalLateFee: 0,
+          netCashPayable: 0,
+          eligibleItc: 50
+        },
+        offsetPayload: zeroTaxOffsetPayload
+      },
+      null
+    );
+    assert.equal(zeroTaxOffsetOk, true, 'LG9053 should recover via confirmed portal zero-tax offset');
+    assert.equal(zeroTaxOffsetApiCalls, 1, 'LG9053 must not cause repeated RETOFFSET calls');
+    assert.equal(rpaCalls.length, rpaCallsBeforeZeroTax + 1);
+    console.log('✓ 6b. LG9053 zero-tax offset uses RPA once and requires live RETSUM confirmation');
+
+    // 6c. A failed LG9053 fallback must surface an actionable error, not success-shaped output
+    Gstr3bOffsetBot.executeZeroTaxOffset = async () => ({ success: false, status: 'not-confirmed', cookies: [] });
+    let failedZeroTaxOffsetApiCalls = 0;
+    await assert.rejects(
+      returnsController._test.dispatchOffsetWithRetry(
+        {
+          offsetGstr3b: async () => {
+            failedZeroTaxOffsetApiCalls += 1;
+            const err = new Error('Cash validation failed.');
+            err.errorCd = 'LG9053';
+            throw err;
+          }
+        },
+        {
+          gstin: '06AHYPC8543R1ZC',
+          period: '102026',
+          username: 'testuser',
+          gstToken: 'TOK123',
+          portalCookies: [{ name: 'AuthToken', value: 'old' }]
+        },
+        {
+          summary: {
+            outwardTax: 0,
+            rcmLiability: 0,
+            totalInterest: 0,
+            totalLateFee: 0,
+            netCashPayable: 0,
+            eligibleItc: 50
+          },
+          offsetPayload: zeroTaxOffsetPayload
+        },
+        null
+      ),
+      (err) => err.errorCd === 'LG9053' && /Complete/.test(err.message),
+      'failed LG9053 fallback should ask the user to complete the offset on the portal'
+    );
+    assert.equal(failedZeroTaxOffsetApiCalls, 1, 'LG9053 failure should not retry RETOFFSET');
+    console.log('✓ 6c. Failed LG9053 fallback surfaces an actionable error without retrying RETOFFSET');
+
+    // 6d. Confirm false-positive RPA (where RETSUM still shows SAVED) is rejected rather than trusted blindly
     Gstr3bOffsetBot.executeZeroTaxOffset = async () => ({ success: true, status: 'OFFSET', cookies: [] });
     portalOffsetDone = false;
     await assert.rejects(

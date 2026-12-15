@@ -129,9 +129,9 @@ body {
   background-color: #ffffff !important;
   border: 1px solid var(--border-color) !important;
   color: var(--text-main) !important;
-  border-radius: 16px;
-  box-shadow: var(--shadow-sm);
-  transition: box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, transform 0.2s ease;
+  border-radius: 10px;
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .card:hover {
@@ -141,33 +141,33 @@ body {
 .card-header {
   background-color: #ffffff !important;
   border-bottom: 1px solid var(--border-color) !important;
-  padding: 1.1rem 1.5rem;
-  border-top-left-radius: 16px !important;
-  border-top-right-radius: 16px !important;
+  padding: 0.85rem 1.15rem;
+  border-top-left-radius: 10px !important;
+  border-top-right-radius: 10px !important;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .card-body {
-  padding: 1.5rem !important;
+  padding: 1.15rem !important;
 }
 
 .card-footer {
   background-color: #f8fafc !important;
   border-top: 1px solid var(--border-color) !important;
-  padding: 0.95rem 1.5rem;
-  border-bottom-left-radius: 16px !important;
-  border-bottom-right-radius: 16px !important;
+  padding: 0.75rem 1.15rem;
+  border-bottom-left-radius: 10px !important;
+  border-bottom-right-radius: 10px !important;
 }
 
 /* Metric / Stat Card Enhancements */
 .metric-card {
   background: #ffffff;
   border: 1px solid var(--border-color);
-  border-radius: 16px;
-  padding: 1.35rem 1.5rem;
-  box-shadow: var(--shadow-sm);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  border-radius: 10px;
+  padding: 1rem 1.15rem;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -444,6 +444,7 @@ body {
   background-color: var(--bg-page);
   color: var(--text-main);
   position: relative;
+  overflow-x: clip;
 }
 
 /* Sidebar */
@@ -562,12 +563,12 @@ body {
 .zoho-page-header {
   background-color: #ffffff;
   border-bottom: 1px solid var(--border-color);
-  padding: 1.35rem 2rem;
+  padding: 1rem 1.5rem;
 }
 
 /* Page Body Container */
 .zoho-page-body {
-  padding: 1.75rem 2rem;
+  padding: 1.25rem 1.5rem;
   flex: 1;
 }
 
@@ -1558,11 +1559,11 @@ body {
 
 @media (max-width: 640px) {
   .zoho-page-body {
-    padding: 0.875rem;
+    padding: 0.75rem;
   }
 
   .ct-workspace-menu {
-    left: -3rem;
+    left: -2.75rem;
     width: calc(100vw - 1rem);
     max-width: calc(100vw - 1rem);
   }
@@ -1572,20 +1573,20 @@ body {
   }
 
   .card-header {
-    padding: 0.9rem 1rem;
+    padding: 0.75rem 0.9rem;
   }
 
   .card-body {
-    padding: 1rem !important;
+    padding: 0.9rem !important;
   }
 
   .card-footer {
-    padding: 0.8rem 1rem;
+    padding: 0.7rem 0.9rem;
   }
 
   .table thead th,
   .table tbody td {
-    padding: 0.7rem 0.8rem;
+    padding: 0.65rem 0.75rem;
   }
 }
 

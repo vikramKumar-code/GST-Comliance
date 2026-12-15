@@ -66,11 +66,12 @@ mandatory in the current production contract:
 
 ## Application profile versus this catalogue
 
-`TAXPRO_API_PROFILE` can explicitly select `legacy` or `current` in production.
+`TAXPRO_API_PROFILE` can explicitly select `legacy` or `current` in production (and `TAXPRO_GSTR3B_API_PROFILE` / `TAXPRO_GSTR3B_API_VERSION` can target GSTR-3B independently).
 The `legacy` adapter profile uses GSTR-1 v2.0/API 2.1 and GSTR-3B v0.3,
 matching the workbook's listed GSTR-1 release catalogue. The user selected this
-catalogue-aligned GSTR-1 version set for the legacy profile.
-The current profile uses GSTR-1 v4.1 and GSTR-3B v7.1 routes, which are not
+catalogue-aligned GSTR-1 version set for the legacy profile while routing
+GSTR-3B to the documented v7.0 endpoint (`/taxpayerapi/dec/v7.0/returns/gstr3b`).
+The current profile uses GSTR-1 v4.1 and GSTR-3B v7.0 routes, which are not
 present in the 2021 workbook.
 
 | Flow | Adapter's selected legacy-profile behavior | Workbook comparison / follow-up |

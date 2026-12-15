@@ -1347,7 +1347,7 @@ export default function InvoicesPage() {
           <ErrorMessage error={error} onRetry={() => fetchInvoices(searchQuery, statusFilter)} />
 
           {/* Metric Summary Widgets */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
             <MetricCard
               title="Total Sales Invoiced"
               value={formatCurrency(summaryStats.totalRev)}
@@ -1382,9 +1382,9 @@ export default function InvoicesPage() {
           </div>
 
           {/* Filter & Search Bar */}
-          <Card className="p-3.5 bg-slate-50/60">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 flex-1 max-w-lg">
+          <Card className="p-3 bg-slate-50/60">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 max-w-lg">
                 <SearchInput
                   size="sm"
                   value={searchQuery}
@@ -1392,14 +1392,14 @@ export default function InvoicesPage() {
                   onClear={() => setSearchQuery('')}
                   placeholder="Search by invoice #, customer name, GSTIN..."
                   ariaLabel="Search invoices"
-                  className="flex-1"
+                  className="w-full sm:flex-1"
                 />
 
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   aria-label="Filter invoices by status"
-                  className="h-9 px-3 text-xs rounded-lg border border-surface-border bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  className="h-9 w-full sm:w-auto px-3 text-xs rounded-md border border-surface-border bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
                 >
                   <option value="">All Statuses</option>
                   <option value="Draft">Draft</option>
@@ -1418,7 +1418,7 @@ export default function InvoicesPage() {
           {/* Invoices List Table */}
           <Card className="overflow-hidden">
             {loading ? (
-              <div className="py-16">
+              <div className="py-10">
                 <Loader message="Loading invoices records..." />
               </div>
             ) : invoices.length > 0 ? (

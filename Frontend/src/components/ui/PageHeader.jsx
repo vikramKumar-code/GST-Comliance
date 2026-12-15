@@ -10,13 +10,13 @@ export function PageHeader({
   className = '',
 }) {
   return (
-    <div className={`mb-6 flex flex-col gap-3 ${className}`}>
+    <div className={`mb-4 flex flex-col gap-2.5 ${className}`}>
       {breadcrumbs && <div className="mb-0.5">{breadcrumbs}</div>}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 mb-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 mb-0">
               {title}
             </h1>
             {badge && <div>{badge}</div>}
@@ -29,7 +29,7 @@ export function PageHeader({
         </div>
 
         {actions && (
-          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
             {actions}
           </div>
         )}

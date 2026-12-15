@@ -68,9 +68,19 @@ export default function Gstr3bPortalToolsModal({
         getGstr3bLatestRcmBalance(period)
       ]);
 
-      if (resAuto.status === 'fulfilled') setAutoLiabData(resAuto.value?.data || resAuto.value);
+      if (resAuto.status === 'fulfilled') {
+        const autoVal = resAuto.value;
+        setAutoLiabData(
+          typeof autoVal?.totalTax === 'number' || typeof autoVal?.totalItc === 'number'
+            ? autoVal
+            : (autoVal?.data || autoVal)
+        );
+      }
       if (resInt.status === 'fulfilled') setSystemInterestData(resInt.value);
-      if (resClose.status === 'fulfilled') setClosingBalData(resClose.value?.data || resClose.value);
+      if (resClose.status === 'fulfilled') {
+        const closeVal = resClose.value;
+        setClosingBalData(closeVal?.closingBalance ? closeVal : (closeVal?.data || closeVal));
+      }
       if (resRcm.status === 'fulfilled') setRcmBalData(resRcm.value?.data || resRcm.value);
 
       const failures = [resAuto, resInt, resClose, resRcm].filter((r) => r.status === 'rejected');
@@ -101,8 +111,14 @@ export default function Gstr3bPortalToolsModal({
     setSuccess(null);
     try {
       const res = await validateGstr3bAutoCalculated(period, {});
-      setValidationResult(res?.data || res);
-      setSuccess('GSTR-3B validated against GSTN auto-calculated data successfully!');
+      const valData = res?.data || res;
+      setValidationResult(valData);
+      const passed = valData?.isValid === true || String(valData?.isValid || '').toUpperCase() === 'Y';
+      setSuccess(
+        passed
+          ? 'GSTR-3B validated against GSTN auto-calculated data with no discrepancies.'
+          : 'GSTN validation completed with discrepancies. Please review the warning below.'
+      );
     } catch (err) {
       setError(err?.message || 'Validation against auto-calculated data failed.');
     } finally {
@@ -115,8 +131,14 @@ export default function Gstr3bPortalToolsModal({
     setError(null);
     setSuccess(null);
     try {
-      await recomputeGstr3bInterest(period);
-      setSuccess('Interest re-computation request submitted successfully!');
+      const cmpRes = await recomputeGstr3bInterest(period);
+      const refId = cmpRes?.reference_id || cmpRes?.ref_id || cmpRes?.data?.reference_id || cmpRes?.data?.ref_id;
+      setSuccess(
+        refId
+          ? `Interest re-computation submitted (Ref: ${refId}). Refreshing calculated interest...`
+          : 'Interest re-computation request submitted successfully!'
+      );
+      await new Promise((r) => setTimeout(r, 1500));
       const freshInt = await getGstr3bRetInt(period);
       setSystemInterestData(freshInt);
     } catch (err) {
@@ -269,15 +291,19 @@ export default function Gstr3bPortalToolsModal({
                     </p>
                     <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
                       <div className="bg-white p-2.5 rounded-lg border border-purple-200/80">
-                        <span className="text-[10px] text-slate-500 block uppercase font-semibold">Auto Outward Liability</span>
+                        <span className="text-[10px] text-slate-500 block uppercase font-semibold">Auto Outward Tax (GSTR-1)</span>
                         <span className="font-mono font-bold text-slate-800 text-sm">
-                          {autoLiabData?.r3bautopop?.liabitc ? 'Available on Portal' : 'Fetched from Portal'}
+                          {autoLiabData
+                            ? formatCurrency(autoLiabData.totalTax || 0)
+                            : 'Fetched from Portal'}
                         </span>
                       </div>
                       <div className="bg-white p-2.5 rounded-lg border border-purple-200/80">
                         <span className="text-[10px] text-slate-500 block uppercase font-semibold">Auto Eligible ITC (2B)</span>
                         <span className="font-mono font-bold text-emerald-700 text-sm">
-                          {autoLiabData ? 'Reconciled' : 'Ready'}
+                          {autoLiabData && typeof autoLiabData.totalItc === 'number'
+                            ? formatCurrency(autoLiabData.totalItc)
+                            : (autoLiabData ? 'Fetched from Portal' : 'Ready')}
                         </span>
                       </div>
                     </div>
@@ -343,17 +369,43 @@ export default function Gstr3bPortalToolsModal({
                       </Button>
                     </div>
 
-                    {validationResult && (
-                      <div className="mt-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                        <div className="flex items-center gap-1.5 font-bold">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          <span>Validation Result: {validationResult.isValid ? 'Valid (No Discrepancies)' : 'Warning / Discrepancy Found'}</span>
+                    {validationResult && (() => {
+                      const isValidationPassed =
+                        validationResult.isValid === true ||
+                        String(validationResult.isValid || '').toUpperCase() === 'Y';
+                      return (
+                        <div
+                          className={`mt-2 p-2.5 rounded-lg border text-xs ${
+                            isValidationPassed
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-bold">
+                            <CheckCircle2
+                              className={`w-4 h-4 ${
+                                isValidationPassed ? 'text-emerald-600' : 'text-amber-600'
+                              }`}
+                            />
+                            <span>
+                              Validation Result:{' '}
+                              {isValidationPassed
+                                ? 'Valid (No Discrepancies)'
+                                : 'Warning / Discrepancy Found'}
+                            </span>
+                          </div>
+                          {validationResult.error_message && (
+                            <p
+                              className={`text-[11px] mt-1 mb-0 ${
+                                isValidationPassed ? 'text-emerald-800' : 'text-amber-800'
+                              }`}
+                            >
+                              {validationResult.error_message}
+                            </p>
+                          )}
                         </div>
-                        {validationResult.error_message && (
-                          <p className="text-[11px] text-emerald-800 mt-1">{validationResult.error_message}</p>
-                        )}
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -405,32 +457,42 @@ export default function Gstr3bPortalToolsModal({
                     <p className="text-[11px] text-slate-500">
                       Latest reverse charge liability closing balance from GST Portal.
                     </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-[10px] text-slate-400 block font-sans">IGST</span>
-                        <span className="font-bold text-slate-800">
-                          {formatCurrency(rcmBalData?.rcm_bal?.igst ?? rcmBalData?.rcm_bal?.iamt ?? rcmBalData?.igst ?? rcmBalData?.iamt ?? 0)}
-                        </span>
-                      </div>
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-[10px] text-slate-400 block font-sans">CGST</span>
-                        <span className="font-bold text-slate-800">
-                          {formatCurrency(rcmBalData?.rcm_bal?.cgst ?? rcmBalData?.rcm_bal?.camt ?? rcmBalData?.cgst ?? rcmBalData?.camt ?? 0)}
-                        </span>
-                      </div>
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-[10px] text-slate-400 block font-sans">SGST</span>
-                        <span className="font-bold text-slate-800">
-                          {formatCurrency(rcmBalData?.rcm_bal?.sgst ?? rcmBalData?.rcm_bal?.samt ?? rcmBalData?.sgst ?? rcmBalData?.samt ?? 0)}
-                        </span>
-                      </div>
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-[10px] text-slate-400 block font-sans">Cess</span>
-                        <span className="font-bold text-slate-800">
-                          {formatCurrency(rcmBalData?.rcm_bal?.cess ?? rcmBalData?.rcm_bal?.csamt ?? rcmBalData?.cess ?? rcmBalData?.csamt ?? 0)}
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const rcmNode =
+                        rcmBalData?.clsbal ||
+                        rcmBalData?.rcm ||
+                        rcmBalData?.rcm_bal ||
+                        rcmBalData ||
+                        {};
+                      return (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs text-center">
+                          <div className="bg-white p-2 rounded-lg border border-slate-200">
+                            <span className="text-[10px] text-slate-400 block font-sans">IGST</span>
+                            <span className="font-bold text-slate-800">
+                              {formatCurrency(rcmNode?.igst ?? rcmNode?.iamt ?? 0)}
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200">
+                            <span className="text-[10px] text-slate-400 block font-sans">CGST</span>
+                            <span className="font-bold text-slate-800">
+                              {formatCurrency(rcmNode?.cgst ?? rcmNode?.camt ?? 0)}
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200">
+                            <span className="text-[10px] text-slate-400 block font-sans">SGST</span>
+                            <span className="font-bold text-slate-800">
+                              {formatCurrency(rcmNode?.sgst ?? rcmNode?.samt ?? 0)}
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200">
+                            <span className="text-[10px] text-slate-400 block font-sans">Cess</span>
+                            <span className="font-bold text-slate-800">
+                              {formatCurrency(rcmNode?.cess ?? rcmNode?.csamt ?? 0)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}

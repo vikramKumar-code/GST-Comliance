@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
 import { ToastContext } from './toastContext';
+import { sanitizeUserMessage } from '../../utils/errorMessages';
 
 let toastIdCounter = 0;
+const DUPLICATE_TOAST_WINDOW_MS = 2500;
 
 /**
  * Global accessible Toast notification provider to replace blocking window.alert() calls.
@@ -10,6 +12,7 @@ let toastIdCounter = 0;
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const timersRef = useRef(new Map());
+  const recentToastsRef = useRef(new Map());
 
   useEffect(() => {
     const activeTimers = timersRef.current;
@@ -30,8 +33,33 @@ export function ToastProvider({ children }) {
 
   const showToast = useCallback(
     ({ title, message, type = 'info', duration = 4500 }) => {
+      const safeMessage =
+        type === 'error' || type === 'warning'
+          ? sanitizeUserMessage(message, 'Something went wrong. Please try again later.')
+          : String(message || '').trim();
+
+      const dedupeKey = `${type}:${title || ''}:${safeMessage}`;
+      const now = Date.now();
+      const lastShown = recentToastsRef.current.get(dedupeKey);
+      if (lastShown && now - lastShown < DUPLICATE_TOAST_WINDOW_MS) {
+        return null;
+      }
+      recentToastsRef.current.set(dedupeKey, now);
+
+      // Prune stale dedupe entries
+      for (const [k, ts] of recentToastsRef.current.entries()) {
+        if (now - ts > DUPLICATE_TOAST_WINDOW_MS * 2) {
+          recentToastsRef.current.delete(k);
+        }
+      }
+
       const id = ++toastIdCounter;
-      setToasts((prev) => [...prev.slice(-3), { id, title, message, type }]);
+      setToasts((prev) => {
+        if (prev.some((t) => t.type === type && t.title === title && t.message === safeMessage)) {
+          return prev;
+        }
+        return [...prev.slice(-3), { id, title, message: safeMessage, type }];
+      });
       if (duration > 0) {
         const timerId = setTimeout(() => {
           timersRef.current.delete(id);

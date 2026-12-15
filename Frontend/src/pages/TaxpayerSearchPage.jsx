@@ -39,7 +39,7 @@ export default function TaxpayerSearchPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-4 sm:space-y-5 max-w-4xl">
       <PageHeader
         title="Taxpayer Verification & Search"
         subtitle="Verify registered taxpayer details, filing status, and legal identities directly from the GST system."
@@ -61,7 +61,7 @@ export default function TaxpayerSearchPage() {
       </Card>
 
       {/* Search Card */}
-      <Card className="p-5">
+      <Card className="p-4">
         <form onSubmit={handleSearch} className="space-y-3" noValidate>
           <label htmlFor="taxpayer-gstin-input" className="block text-xs font-semibold text-slate-700">
             15-Digit Taxpayer GSTIN <span className="text-rose-600" aria-hidden="true">*</span>
@@ -105,7 +105,7 @@ export default function TaxpayerSearchPage() {
       <ErrorMessage error={error} onRetry={() => setError(null)} />
 
       {!taxpayer && !error && !searching && (
-        <Card className="p-8 text-center bg-slate-50/50 border-dashed">
+        <Card className="p-6 text-center bg-slate-50/50 border-dashed">
           <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-white border border-slate-200 text-slate-500 flex items-center justify-center shadow-2xs">
             <ShieldCheck className="w-5 h-5" />
           </div>

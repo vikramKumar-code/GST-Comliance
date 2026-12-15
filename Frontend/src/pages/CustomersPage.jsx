@@ -276,7 +276,7 @@ export default function CustomersPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Page Header */}
       <PageHeader
         title="Customers"
@@ -295,7 +295,7 @@ export default function CustomersPage() {
       <ErrorMessage error={error} onRetry={() => fetchCustomers(searchQuery)} />
 
       {/* Search Bar & Counter */}
-      <Card className="p-3.5 bg-slate-50/60">
+      <Card className="p-3 bg-slate-50/60">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <SearchInput
             size="sm"
@@ -316,7 +316,7 @@ export default function CustomersPage() {
       {/* Customers Data Table */}
       <Card className="overflow-hidden">
         {loading ? (
-          <div className="py-16">
+          <div className="py-10">
             <Loader message="Loading customer records..." />
           </div>
         ) : customers.length > 0 ? (

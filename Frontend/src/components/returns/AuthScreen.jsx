@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldCheck,
   AlertCircle,
@@ -9,11 +9,15 @@ import {
   Clock,
   Info,
   X,
-  ExternalLink
+  ExternalLink,
+  Globe
 } from 'lucide-react';
 
 import Button from '../ui/Button';
-import { searchGstin, requestOtp, verifyOtp } from '../../api/auth.api';
+import { useAuth } from '../../context/AuthContext';
+import { searchGstin, requestOtp, verifyOtp, warmupPortalLogin } from '../../api/auth.api';
+
+const PortalLoginCaptchaModal = lazy(() => import('../PortalLoginCaptchaModal'));
 import {
   isValidGstin,
   normalizeGstin,
@@ -35,6 +39,8 @@ const SESSION_RESET_ERROR_CODES = new Set([
   'AUTH4038',
   'GSP052A'
 ]);
+
+let lastPortalWarmupTs = 0;
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -163,8 +169,10 @@ export function AuthScreen({
   onCancelRedirect = null,
   cancelRedirectLabel = 'Back'
 }) {
+  const { user } = useAuth();
   const [errorMeta, setErrorMeta] = useState(null);
   const [resendSeconds, setResendSeconds] = useState(0);
+  const [showPortalCaptchaModal, setShowPortalCaptchaModal] = useState(false);
 
   const otpInputRef = useRef(null);
   const mountedRef = useRef(true);
@@ -176,6 +184,17 @@ export function AuthScreen({
       mountedRef.current = false;
     };
   }, []);
+
+  const canWarmupPortal = Boolean(user?.workspaceId) && !otpSent;
+  useEffect(() => {
+    if (!canWarmupPortal) return;
+    const role = String(user?.workspaceRole || user?.role || 'OWNER').toUpperCase();
+    if (!['OWNER', 'ADMIN', 'CA'].includes(role)) return;
+    const now = Date.now();
+    if (now - lastPortalWarmupTs < 30000) return;
+    lastPortalWarmupTs = now;
+    void warmupPortalLogin().catch(() => {});
+  }, [canWarmupPortal, user?.workspaceRole, user?.role]);
 
   /* ------------------------------------------------------------------------ */
   /* Derived values                                                           */
@@ -882,6 +901,34 @@ export function AuthScreen({
           )}
         </form>
 
+        {/* Optional In-App Portal Login (Password + CAPTCHA) */}
+        {!otpSent && user?.workspaceId && (
+          <div className="pt-3 border-t border-surface-border space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span className="font-semibold text-slate-700">Optional: Portal Browser Session</span>
+              {user?.portalCookiesSynced && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  <CheckCircle2 className="w-3 h-3" /> Portal Session Synced
+                </span>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowPortalCaptchaModal(true)}
+              disabled={authLoading}
+              leftIcon={<Globe className="w-3.5 h-3.5 text-indigo-600" />}
+              className="w-full justify-center"
+            >
+              Enter Workspace via Password &amp; CAPTCHA (OTP Optional)
+            </Button>
+            <p className="text-[11px] text-slate-400 leading-snug mb-0">
+              Signs into <code className="text-[10px] bg-slate-100 px-1 rounded">gst.gov.in</code> and enters Returns Hub directly without OTP (for local prep, JSON export &amp; Table 6.1 automation). Connect OTP anytime for GSP API sync &amp; EVC filing.
+            </p>
+          </div>
+        )}
+
         {/* Footer help */}
         <div className="pt-2 border-t border-surface-border text-[11px] text-slate-500 space-y-1">
           <div className="flex items-start gap-1.5">
@@ -903,6 +950,34 @@ export function AuthScreen({
           </a>
         </div>
       </div>
+
+      {showPortalCaptchaModal && (
+        <Suspense fallback={null}>
+          <PortalLoginCaptchaModal
+            isOpen={showPortalCaptchaModal}
+            defaultUsername={authUsername}
+            onClose={() => setShowPortalCaptchaModal(false)}
+            onSuccess={(res) => {
+              setShowPortalCaptchaModal(false);
+              setAuthErrorMsg(null);
+              setErrorMeta(null);
+              if (!authUsername && res?.username) {
+                setAuthUsername(res.username);
+              }
+              setAuthSuccessMsg(
+                res?.message ||
+                  'GST Portal browser session connected via CAPTCHA! Entering Returns Hub...'
+              );
+              onVerifySuccess?.({
+                ...res,
+                gstin: normalizedGstin || user?.gstin,
+                username: res?.username || authUsername,
+                portalBrowserOnly: true
+              });
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

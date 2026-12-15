@@ -129,8 +129,8 @@ export default {
         'popover': '0 10px 25px -3px rgba(15, 23, 42, 0.1), 0 4px 8px -2px rgba(15, 23, 42, 0.05)',
       },
       borderRadius: {
-        'card': '12px',
-        'input': '8px',
+        'card': '8px',
+        'input': '6px',
       }
     },
   },

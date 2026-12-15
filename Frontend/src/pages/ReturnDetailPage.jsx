@@ -258,7 +258,7 @@ export default function ReturnDetailPage() {
 
       {/* Loading Indicator */}
       {loading && (
-        <div className="py-12 bg-white rounded-2xl border border-surface-border text-center">
+        <div className="py-10 bg-white rounded-lg border border-surface-border text-center">
           <Loader message={`Fetching ${formattedType} return data for period ${period}...`} />
         </div>
       )}

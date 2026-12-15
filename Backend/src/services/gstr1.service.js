@@ -219,6 +219,22 @@ function isIssuedStatus(doc) {
   return isFinalizedStatus(doc) || isCancelledStatus(doc);
 }
 
+function resolveInvoiceEcomPlatform(inv) {
+  const explicit = Invoice.normalizeEcomPlatform
+    ? Invoice.normalizeEcomPlatform(inv?.ecomPlatform)
+    : String(inv?.ecomPlatform || '').trim().toUpperCase();
+  if (explicit) return explicit;
+  const src = String(inv?.summarySource || '').toUpperCase();
+  const notes = String(inv?.notes || '').toUpperCase();
+  const name = String(inv?.customerName || '').toUpperCase();
+  if (src.includes('FLIPKART') || notes.includes('FLIPKART') || name.includes('FLIPKART')) return 'FLIPKART';
+  if (src.includes('AMAZON') || notes.includes('AMAZON') || name.includes('AMAZON')) return 'AMAZON';
+  if (src.includes('MEESHO') || notes.includes('MEESHO') || name.includes('MEESHO')) return 'MEESHO';
+  if (src.includes('ZOMATO') || notes.includes('ZOMATO') || name.includes('ZOMATO')) return 'ZOMATO';
+  if (src.includes('SWIGGY') || notes.includes('SWIGGY') || name.includes('SWIGGY')) return 'SWIGGY';
+  return '';
+}
+
 function isGstnDate(str) {
   const m = DATE_RE.exec(String(str || ''));
   if (!m) return false;
@@ -753,14 +769,29 @@ class Gstr1Service {
       );
     }
 
-    const allInvoices = await Invoice
+    const requestedEcomPlatform = options.ecomPlatform
+      ? (Invoice.normalizeEcomPlatform
+        ? Invoice.normalizeEcomPlatform(options.ecomPlatform)
+        : String(options.ecomPlatform).trim().toUpperCase())
+      : '';
+
+    const fetchedInvoices = await Invoice
       .find(filter)
       .sort({ invoiceDate: 1, invoiceNumber: 1 })
       .lean();
 
-    const importedDocSeries = mongoose.connection?.readyState === 1
+    const allInvoices = requestedEcomPlatform
+      ? fetchedInvoices.filter((inv) => resolveInvoiceEcomPlatform(inv) === requestedEcomPlatform)
+      : fetchedInvoices;
+
+    const rawImportedDocSeries = mongoose.connection?.readyState === 1
       ? await Gstr1DocSeries.find({ workspaceId, gstin: normGstin, period }).lean().catch(() => [])
       : [];
+    const importedDocSeries = requestedEcomPlatform
+      ? rawImportedDocSeries.filter((s) =>
+          String(s?.source || '').trim().toUpperCase().includes(requestedEcomPlatform)
+        )
+      : rawImportedDocSeries;
     const coveredSummarySources = new Set(
       importedDocSeries
         .map((s) => String(s?.source || '').trim().toUpperCase())
@@ -1298,6 +1329,10 @@ class Gstr1Service {
             bucket.suppval += ecomSgn * taxableVal;
             if (isInterState) {
               bucket.igst += ecomSgn * round2(totalIgst + totalCgst + totalSgst);
+            } else if (totalCgst === 0 && totalSgst === 0 && totalIgst !== 0) {
+              const half = round2(totalIgst / 2);
+              bucket.cgst += ecomSgn * half;
+              bucket.sgst += ecomSgn * round2(totalIgst - half);
             } else {
               bucket.cgst += ecomSgn * totalCgst;
               bucket.sgst += ecomSgn * totalSgst;

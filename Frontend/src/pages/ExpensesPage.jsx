@@ -4,7 +4,7 @@ import { PageHeader, Card, Button } from '../components/ui';
 
 export default function ExpensesPage() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Direct Business Expenses"
         subtitle="Track operational expenses, fuel, rent, and utility disbursements synced with your purchase ledger."
@@ -17,8 +17,8 @@ export default function ExpensesPage() {
         }
       />
 
-      <Card className="p-8 sm:p-12 text-center max-w-2xl mx-auto">
-        <div className="w-12 h-12 mx-auto mb-4 rounded-xl bg-brand-50 border border-brand-200 text-brand-800 flex items-center justify-center">
+      <Card className="p-6 sm:p-8 text-center max-w-2xl mx-auto">
+        <div className="w-11 h-11 mx-auto mb-3.5 rounded-lg bg-brand-50 border border-brand-200 text-brand-800 flex items-center justify-center">
           <CreditCard className="w-6 h-6" />
         </div>
         <h2 className="text-base font-bold text-slate-900 mb-2">

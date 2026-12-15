@@ -8,8 +8,8 @@ router.use(auth);
 
 router.get('/', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'), customerController.listCustomers);
 router.get('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'), customerController.getCustomer);
-router.post('/', workspaceRole('OWNER', 'ADMIN', 'MEMBER'), customerController.createCustomer);
-router.put('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER'), customerController.updateCustomer);
-router.delete('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER'), customerController.deleteCustomer);
+router.post('/', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), customerController.createCustomer);
+router.put('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), customerController.updateCustomer);
+router.delete('/:id', workspaceRole('OWNER', 'ADMIN', 'MEMBER', 'CA'), customerController.deleteCustomer);
 
 module.exports = router;

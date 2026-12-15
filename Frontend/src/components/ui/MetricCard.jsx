@@ -43,12 +43,12 @@ export function MetricCard({
     <Card
       hoverable={isClickable}
       onClick={onClick}
-      className={`p-5 flex flex-col justify-between ${variantBorderStyles[variant] || ''} ${
+      className={`p-4 flex flex-col justify-between ${variantBorderStyles[variant] || ''} ${
         isClickable ? 'cursor-pointer' : ''
       } ${className}`}
     >
       {/* Top Header: Title & Icon */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
             {title}
@@ -58,7 +58,7 @@ export function MetricCard({
 
         {Icon && (
           <div
-            className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+            className={`w-8 h-8 rounded-md border flex items-center justify-center shrink-0 ${
               variantIconStyles[variant] || variantIconStyles.default
             }`}
           >
@@ -68,18 +68,18 @@ export function MetricCard({
       </div>
 
       {/* Main Metric Value */}
-      <div className="mt-3">
-        <div className="text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums break-words">
+      <div className="mt-2.5">
+        <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums break-words">
           {value}
         </div>
         {resolvedSubvalue && (
-          <div className="text-xs text-slate-600 mt-1 leading-snug">{resolvedSubvalue}</div>
+          <div className="text-xs text-slate-600 mt-0.5 leading-snug">{resolvedSubvalue}</div>
         )}
       </div>
 
       {/* Bottom Footer: Trend & Helper description */}
       {(trend || description) && (
-        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+        <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
           {trend && (
             <div
               className={`flex items-center gap-1 font-medium ${

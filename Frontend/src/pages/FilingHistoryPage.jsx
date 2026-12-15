@@ -106,7 +106,7 @@ export default function FilingHistoryPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="GST Filing History"
         actions={
@@ -128,7 +128,7 @@ export default function FilingHistoryPage() {
       <ErrorMessage error={error} onRetry={() => fetchHistory(period)} />
 
       {loading && (
-        <div className="py-12 bg-white rounded-2xl border border-surface-border text-center">
+        <div className="py-10 bg-white rounded-lg border border-surface-border text-center">
           <Loader message="Fetching filing history and tracking records..." />
         </div>
       )}

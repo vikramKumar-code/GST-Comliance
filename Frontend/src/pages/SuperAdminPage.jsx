@@ -958,7 +958,7 @@ export default function SuperAdminPage() {
               <div className="space-y-4 p-4">
                 {/* Search & Filter */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 flex-1 min-w-[260px] max-w-md">
+                  <div className="flex items-center gap-2 w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
                     <div className="relative w-full">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
@@ -1221,10 +1221,10 @@ export default function SuperAdminPage() {
 
       {/* Tab 1: Workspaces Management */}
       {activeTab === 'workspaces' && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-lg border border-slate-200/90 shadow-2xs overflow-hidden">
           {/* Filters Bar */}
-          <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-1 min-w-[260px] max-w-md">
+          <div className="p-3.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
               <div className="relative w-full">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -1456,9 +1456,9 @@ export default function SuperAdminPage() {
 
       {/* Tab 2: Users & CAs Governance */}
       {activeTab === 'users' && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-          <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[220px] max-w-md">
+        <div className="bg-white rounded-lg border border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="p-3.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full sm:flex-1 sm:min-w-[200px] sm:max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -1639,10 +1639,10 @@ export default function SuperAdminPage() {
 
       {/* Tab 4: Live User & System Activity Stream */}
       {activeTab === 'activities' && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-lg border border-slate-200/90 shadow-2xs overflow-hidden">
           {/* Header & Filter Controls */}
-          <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-1 min-w-[260px] max-w-md">
+          <div className="p-3.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
               <div className="relative w-full">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input

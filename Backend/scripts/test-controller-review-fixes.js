@@ -29,6 +29,7 @@ const {
   hashGstr3BPrepared,
   safeErrorMessage,
   dispatchOffsetWithRetry,
+  requiresGstr3bOffset,
   runGstr3bPrepareSteps
 } = returnsController._test;
 
@@ -73,6 +74,13 @@ async function runControllerReviewTests() {
   assert.strictEqual(hasActualPortalOffset({ pdcash: [{ ...zeroPdcash[0], ipd: 500 }] }), true, 'positive cash offset must be detected');
   assert.strictEqual(hasActualPortalOffset(null), false);
   assert.strictEqual(hasActualPortalOffset({}), false);
+  assert.strictEqual(
+    requiresGstr3bOffset({ isNil: false, summary: { outwardTax: 0, netCashPayable: 0, eligibleItc: 50 } }, [
+      { trans_typ: 30002, igst: { tx: 0, intr: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0 } }
+    ]),
+    true,
+    'eligible ITC with no tax payable still requires the portal zero-offset step'
+  );
   console.log('   ✓ hasActualPortalOffset correctly ignores zero structures and detects real tax offsets');
 
   // 2. amountsMatch and isSameGstr3bCoreData
@@ -365,17 +373,211 @@ async function runControllerReviewTests() {
     offsetGstr3b: async () => { callLog.push('RETOFFSET'); return { success: true }; }
   };
 
-  await runGstr3bPrepareSteps(countedProvider, samplePrepared, ctx, null);
-  assert.deepStrictEqual(
-    callLog,
-    ['RETSUM', 'RETOFFSET'],
-    `Default already-saved prepare flow must only make RETSUM+RETOFFSET calls, got: ${callLog.join(',')}`
-  );
+  const prevAutoAdvisory = process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS;
+  try {
+    process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS = 'false';
 
-  callLog.length = 0;
-  await runGstr3bPrepareSteps(countedProvider, samplePrepared, ctx, { body: { runAdvisoryChecks: true } });
-  assert.ok(callLog.includes('AUTOLIAB') && callLog.includes('VALID'), 'Opt-in runAdvisoryChecks:true must execute advisory telemetry checks');
-  console.log('   ✓ runGstr3bPrepareSteps cuts default already-saved flow down to RETSUM+RETOFFSET while keeping opt-in checks');
+    await runGstr3bPrepareSteps(countedProvider, samplePrepared, ctx, null);
+    assert.deepStrictEqual(
+      callLog,
+      ['RETSUM', 'RETOFFSET'],
+      `Default already-saved prepare flow must only make RETSUM+RETOFFSET calls when advisory checks are off, got: ${callLog.join(',')}`
+    );
+
+    callLog.length = 0;
+    await runGstr3bPrepareSteps(countedProvider, samplePrepared, ctx, { body: { runAdvisoryChecks: true } });
+    assert.ok(callLog.includes('AUTOLIAB') && callLog.includes('VALID'), 'Opt-in runAdvisoryChecks:true must execute advisory telemetry checks');
+
+    callLog.length = 0;
+    process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS = 'true';
+    await runGstr3bPrepareSteps(countedProvider, samplePrepared, ctx, null);
+    assert.ok(
+      callLog.includes('AUTOLIAB') && callLog.includes('RETINT') && callLog.includes('OPENINGBAL') && callLog.includes('CLOSINGBAL') && callLog.includes('VALID'),
+      'GST_GSTR3B_AUTO_ADVISORY_CHECKS=true must automatically execute AUTOLIAB, RETINT, OPENINGBAL, CLOSINGBAL, and VALID'
+    );
+    console.log('   ✓ runGstr3bPrepareSteps respects both opt-out and GST_GSTR3B_AUTO_ADVISORY_CHECKS=true auto checks');
+  } finally {
+    if (prevAutoAdvisory === undefined) delete process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS;
+    else process.env.GST_GSTR3B_AUTO_ADVISORY_CHECKS = prevAutoAdvisory;
+  }
+
+  // 11. No liability and no eligible ITC skips RETOFFSET
+  const zeroOffsetCalls = [];
+  const zeroPayableSummary = {
+    sup_details: {
+      osup_det: { txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 },
+      osup_zero: { txval: 0, iamt: 0, csamt: 0 },
+      osup_nil_exmp: { txval: 0 },
+      isup_rev: { txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 }
+    },
+    itc_elg: { itc_net: { iamt: 0, camt: 0, samt: 0, csamt: 0 } },
+    tx_pmt: {
+      net_tax_pay: [
+        { trans_typ: 30002, igst: { tx: 0, intr: 0, fee: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0, fee: 0 } },
+        { trans_typ: 30003, igst: { tx: 0, intr: 0, fee: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0, fee: 0 } }
+      ]
+    }
+  };
+  await runGstr3bPrepareSteps({
+    getGstr3bRetSum: async () => {
+      zeroOffsetCalls.push('RETSUM');
+      return { data: zeroPayableSummary };
+    },
+    saveGstr3b: async () => {
+      zeroOffsetCalls.push('RETSAVE');
+      return { reference_id: 'REF-ZERO-PAYABLE' };
+    },
+    trackStatus: async () => {
+      zeroOffsetCalls.push('RETSTATUS');
+      return { status_cd: 'P' };
+    },
+    offsetGstr3b: async () => {
+      zeroOffsetCalls.push('RETOFFSET');
+      return { success: true };
+    }
+  }, {
+    isNil: false,
+    payload: { gstin: ctx.gstin, ret_period: ctx.period, ...basePrepared },
+    offsetPayload: samplePrepared.offsetPayload,
+    summary: { outwardTax: 0, rcmLiability: 0, totalInterest: 0, totalLateFee: 0, netCashPayable: 0, eligibleItc: 0 }
+  }, ctx, null);
+  assert.deepStrictEqual(
+    zeroOffsetCalls,
+    ['RETSUM', 'RETSAVE', 'RETSTATUS', 'RETSUM'],
+    'zero portal liability without eligible ITC should save/check the return without dispatching RETOFFSET'
+  );
+  console.log('   ✓ no-liability/no-ITC GSTR-3B skips RETOFFSET');
+
+  // 12. Full TaxPro GSTR-3B v7.0 sequence: AUTOLIAB -> RETINT -> OPENINGBAL/CLOSINGBAL -> RETSAVE -> RETSTATUS -> RETSUM -> VALID -> BAL -> RETOFFSET -> RETBKP -> RETSUM(final=Y)
+  const seqCalls = [];
+  await runGstr3bPrepareSteps({
+    getGstr3bAutoLiab: async () => { seqCalls.push('AUTOLIAB'); return {}; },
+    getGstr3bRetInt: async () => { seqCalls.push('RETINT'); return {}; },
+    getGstr3bOpeningBalance: async () => { seqCalls.push('OPENINGBAL'); return {}; },
+    getGstr3bItcReversalBalance: async () => { seqCalls.push('CLOSINGBAL'); return {}; },
+    saveGstr3b: async () => { seqCalls.push('RETSAVE'); return { reference_id: 'REF-SEQ-1' }; },
+    trackStatus: async () => { seqCalls.push('RETSTATUS'); return { status_cd: 'P' }; },
+    getGstr3bRetSum: async (_gstin, _period, opts) => {
+      seqCalls.push(opts?.final === 'Y' ? 'RETSUM_FINAL' : 'RETSUM');
+      if (seqCalls.filter((x) => x === 'RETSUM').length === 1) {
+        return { data: { ret_status: '' } };
+      }
+      return {
+        data: {
+          ret_status: 'SAVED',
+          sup_details: basePrepared.sup_details,
+          itc_elg: basePrepared.itc_elg,
+          tx_pmt: {
+            net_tax_pay: [
+              { trans_typ: 30002, cgst: { tx: 25, intr: 0, fee: 0 }, sgst: { tx: 25, intr: 0, fee: 0 } }
+            ]
+          }
+        }
+      };
+    },
+    validateGstr3bAutoCalculated: async () => { seqCalls.push('VALID'); return { data: { isValid: 'Y' } }; },
+    getCashItcBalance: async () => {
+      seqCalls.push('BAL');
+      return { data: { cash_bal: { igst: { tx: 0 }, cgst: { tx: 0 }, sgst: { tx: 0 }, cess: { tx: 0 } }, itc_bal: { igst_bal: 0, cgst_bal: 50, sgst_bal: 50, cess_bal: 0 } } };
+    },
+    offsetGstr3b: async () => { seqCalls.push('RETOFFSET'); return { success: true }; },
+    saveGstr3bPastLiabilityBreakup: async () => { seqCalls.push('RETBKP'); return { reference_id: 'REF-BKP-1' }; }
+  }, samplePrepared, { ...ctx, cashLedger: null }, {
+    body: {
+      runAdvisoryChecks: true,
+      liabilityBreakup: [{ ret_period: '092026', liability: { iamt: 0, camt: 25, samt: 25, csamt: 0 } }]
+    }
+  });
+  const balIdx = seqCalls.indexOf('BAL');
+  const offsetIdx = seqCalls.indexOf('RETOFFSET');
+  const bkpIdx = seqCalls.indexOf('RETBKP');
+  const finalIdx = seqCalls.indexOf('RETSUM_FINAL');
+  assert.ok(seqCalls.indexOf('AUTOLIAB') > 0 && seqCalls.indexOf('RETSAVE') > seqCalls.indexOf('AUTOLIAB'));
+  assert.ok(seqCalls.indexOf('RETSTATUS') > seqCalls.indexOf('RETSAVE'));
+  assert.ok(balIdx > seqCalls.indexOf('RETSAVE') && balIdx < offsetIdx, `BAL must run right before RETOFFSET, got: ${seqCalls.join(' -> ')}`);
+  assert.ok(bkpIdx > offsetIdx, `RETBKP must run strictly after RETOFFSET, got: ${seqCalls.join(' -> ')}`);
+  assert.ok(finalIdx > bkpIdx, `RETSUM(final=Y) must run after RETBKP, got: ${seqCalls.join(' -> ')}`);
+  console.log('   ✓ Full TaxPro GSTR-3B sequence verified:', seqCalls.join(' -> '));
+
+  // 13. RT-3BAS1070 recovery reconciles with fresh RETSUM + BAL and validates sufficiency before retrying RETOFFSET
+  console.log('13. Testing RT-3BAS1070 recovery with fresh RETSUM + BAL reconciliation...');
+  let rt3bas1070OffsetAttempt = 0;
+  let rt3bas1070RetSumCount = 0;
+  const dispatchedPayloads1070 = [];
+  const recoveryCtx1070 = {
+    gstin: '06AFAPT9615D1ZH',
+    period: '112026',
+    username: 'testuser',
+    gstToken: 'tok123',
+    cashLedger: {
+      cash_bal: { igst: { tx: 0 }, cgst: { tx: 0, fee: 25 }, sgst: { tx: 0, fee: 25 }, cess: { tx: 0 } },
+      itc_bal: { igst_bal: 0, cgst_bal: 500, sgst_bal: 500, cess_bal: 0 }
+    }
+  };
+  await runGstr3bPrepareSteps({
+    saveGstr3b: async () => ({ reference_id: 'REF-1070' }),
+    trackStatus: async () => ({ status_cd: 'P' }),
+    getGstr3bRetSum: async () => {
+      rt3bas1070RetSumCount += 1;
+      if (rt3bas1070RetSumCount <= 2) {
+        return {
+          data: {
+            ret_status: 'SAVED',
+            sup_details: basePrepared.sup_details,
+            itc_elg: { itc_net: { iamt: 0, camt: 0, samt: 0, csamt: 0 } },
+            tx_pmt: {
+              net_tax_pay: [
+                { trans_typ: 30002, igst: { tx: 180, intr: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0 } }
+              ]
+            }
+          }
+        };
+      }
+      // Fresh RETSUM after RT-3BAS1070 reflects settled Table 5.1 late fee + IGST liability
+      return {
+        data: {
+          ret_status: 'SAVED',
+          sup_details: basePrepared.sup_details,
+          itc_elg: { itc_net: { iamt: 0, camt: 0, samt: 0, csamt: 0 } },
+          tx_pmt: {
+            net_tax_pay: [
+              { trans_typ: 30002, igst: { tx: 180, intr: 0 }, cgst: { tx: 0, intr: 0, fee: 25 }, sgst: { tx: 0, intr: 0, fee: 25 }, cess: { tx: 0, intr: 0 } }
+            ]
+          }
+        }
+      };
+    },
+    getCashItcBalance: async () => ({
+      data: recoveryCtx1070.cashLedger
+    }),
+    offsetGstr3b: async (_period, opts) => {
+      rt3bas1070OffsetAttempt += 1;
+      dispatchedPayloads1070.push(opts.body);
+      if (rt3bas1070OffsetAttempt === 1) {
+        const err = new Error('GSTN Error: PARTIAL/EXCESS payment is not allowed.');
+        err.errorCd = 'RT-3BAS1070';
+        throw err;
+      }
+      return { success: true };
+    }
+  }, {
+    isNil: false,
+    payload: { gstin: recoveryCtx1070.gstin, ret_period: recoveryCtx1070.period, ...basePrepared },
+    availableItcPool: { igst: 0, cgst: 500, sgst: 500, cess: 0 },
+    offsetPayload: {
+      pdcash: [{ liab_ldg_id: 0, trans_typ: 30002, ipd: 0, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }],
+      pditc: { liab_ldg_id: 0, trans_typ: 30002, i_pdi: 0, i_pdc: 180, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0 },
+      nettaxpay: [{ trans_typ: 30002, liab_ldg_id: 0, igst: { tx: 180, intr: 0 }, cgst: { tx: 0, intr: 0, fee: 0 }, sgst: { tx: 0, intr: 0, fee: 0 }, cess: { tx: 0, intr: 0 } }],
+      pdnls: []
+    },
+    summary: { outwardTax: 180, rcmLiability: 0, totalInterest: 0, totalLateFee: 0, netCashPayable: 0, eligibleItc: 500 }
+  }, recoveryCtx1070, null);
+  assert.strictEqual(rt3bas1070OffsetAttempt, 2, 'RT-3BAS1070 should trigger exactly one reconciled retry');
+  assert.strictEqual(dispatchedPayloads1070[1].pdcash[0].c_lfeepd, 25, 'reconciled retry must carry fresh RETSUM CGST late fee');
+  assert.strictEqual(dispatchedPayloads1070[1].pdcash[0].s_lfeepd, 25, 'reconciled retry must carry fresh RETSUM SGST late fee');
+  assert.strictEqual(dispatchedPayloads1070[1].pditc.i_pdc, 180, 'reconciled retry must exhaust CGST ITC completely before SGST (LG9079)');
+  assert.strictEqual(dispatchedPayloads1070[1].pditc.i_pds, 0, 'reconciled retry must leave SGST->IGST 0 while CGST ITC remains');
+  console.log('   ✓ RT-3BAS1070 recovery reconciled with fresh RETSUM + BAL and retried once cleanly');
 
   console.log('\n======================================================');
   console.log('🎉 ALL CONTROLLER REVIEW FIXES VERIFIED 100%!');

@@ -125,7 +125,7 @@ export default function CfoDashboardPage() {
   const complianceScore = isComparisonMatched ? 100 : 82.5;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Page Header */}
       <PageHeader
         title="CFO Executive Intelligence"
@@ -147,13 +147,13 @@ export default function CfoDashboardPage() {
       <ErrorMessage error={error} onRetry={() => fetchCfoData(period)} />
 
       {loading ? (
-        <div className="py-16">
+        <div className="py-10">
           <Loader message="Aggregating financial and compliance metrics for CFO Executive Briefing..." />
         </div>
       ) : (
         <>
           {/* Executive KPI Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
             {/* KPI 1: Gross Outward Revenue */}
             <MetricCard
               title="Gross Outward Revenue"
@@ -205,7 +205,7 @@ export default function CfoDashboardPage() {
           />
 
           {/* Working Capital & Compliance Health Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Compliance Health Score Card */}
             <Card className="flex flex-col justify-between">
               <div>

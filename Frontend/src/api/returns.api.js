@@ -369,15 +369,19 @@ export const getReturnByType = async (type, period, options = {}) => {
  * Prepare GSTR-1 payload from workspace invoices for review.
  * Does not upload to GSTN.
  */
-export const prepareGstr1 = async (period, excludedInvoiceIds = []) => {
+export const prepareGstr1 = async (period, excludedInvoiceIds = [], options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
   const normalizedExcluded = normalizeExcludedInvoiceIds(excludedInvoiceIds);
+  const cleanPlatform = options.ecomPlatform
+    ? String(options.ecomPlatform).trim().toUpperCase()
+    : undefined;
 
   return client.post(
     '/returns/gstr1/prepare',
     compact({
       period: normalizedPeriod,
-      excludedInvoiceIds: normalizedExcluded
+      excludedInvoiceIds: normalizedExcluded,
+      ecomPlatform: cleanPlatform
     })
   );
 };
@@ -410,11 +414,15 @@ export const prepareGstr3b = async (period) => {
 export const saveGstr1 = async (period, excludedInvoiceIds = [], options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
   const normalizedExcluded = normalizeExcludedInvoiceIds(excludedInvoiceIds);
+  const cleanPlatform = options.ecomPlatform
+    ? String(options.ecomPlatform).trim().toUpperCase()
+    : undefined;
 
   const body = compact({
     period: normalizedPeriod,
     excludedInvoiceIds: normalizedExcluded,
-    username: normalizeUsername(options.username)
+    username: normalizeUsername(options.username),
+    ecomPlatform: cleanPlatform
   });
 
   const config = filingConfig(
@@ -471,6 +479,7 @@ export const saveGstr3b = async (period, options = {}) => {
 
   const body = compact({
     period: normalizedPeriod,
+    ...(options.payload && typeof options.payload === 'object' ? { payload: options.payload } : {}),
     username: normalizeUsername(options.username)
   });
 
@@ -487,7 +496,8 @@ export const saveGstr3b = async (period, options = {}) => {
 /**
  * Offset GSTR-3B liabilities on GST Portal.
  *
- * If offsetPayload is omitted, backend can prepare offset payload from workspace data.
+ * If offsetPayload is omitted, backend can prepare offset payload from workspace data
+ * or directly from live portal RETSUM when usePortalSummary is true.
  */
 export const offsetGstr3b = async (period, offsetPayload, options = {}) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
@@ -495,6 +505,7 @@ export const offsetGstr3b = async (period, offsetPayload, options = {}) => {
   const body = compact({
     period: normalizedPeriod,
     offsetPayload: normalizeOffsetPayload(offsetPayload),
+    ...(options.usePortalSummary === true ? { usePortalSummary: true } : {}),
     username: normalizeUsername(options.username)
   });
 
@@ -661,10 +672,14 @@ export const prepareGstr1Filing = async (
 ) => {
   const normalizedPeriod = assertPeriod(period, { required: true });
   const normalizedExcluded = normalizeExcludedInvoiceIds(excludedInvoiceIds);
+  const cleanPlatform = options.ecomPlatform
+    ? String(options.ecomPlatform).trim().toUpperCase()
+    : undefined;
 
   const body = compact({
     period: normalizedPeriod,
-    excludedInvoiceIds: normalizedExcluded
+    excludedInvoiceIds: normalizedExcluded,
+    ecomPlatform: cleanPlatform
   });
 
   const config = filingConfig(
@@ -691,6 +706,7 @@ export const fileGstr1WithEvc = async ({
   pan,
   alreadyPrepared = false,
   excludedInvoiceIds = [],
+  ecomPlatform,
   username,
   userId,
   idempotencyKey
@@ -699,12 +715,16 @@ export const fileGstr1WithEvc = async ({
   const normalizedOtp = assertEvcOtp(otp);
   const normalizedPan = assertPan(pan);
   const normalizedAlreadyPrepared = Boolean(alreadyPrepared);
+  const cleanPlatform = ecomPlatform
+    ? String(ecomPlatform).trim().toUpperCase()
+    : undefined;
 
   const body = compact({
     period: normalizedPeriod,
     otp: normalizedOtp,
     pan: normalizedPan,
     alreadyPrepared: normalizedAlreadyPrepared,
+    ecomPlatform: cleanPlatform,
     username: normalizeUsername(username)
   });
 
@@ -800,6 +820,61 @@ export const fileGstr3bWithEvc = async ({
   );
 
   return postReturnMutation('/returns/gstr3b/file-evc', body, config, { includeLedger: true });
+};
+
+/**
+ * Run automated Table 6.1 zero-liability offset on gst.gov.in using synced cookies/credentials.
+ */
+export const runGstr3bRpaOffset = async (period, options = {}) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  const body = compact({
+    period: normalizedPeriod,
+    username: options.username ? normalizeUsername(options.username) : undefined,
+    headless: typeof options.headless === 'boolean' ? options.headless : undefined
+  });
+  return client.post('/returns/gstr3b/rpa-offset', body, { timeout: 120000 });
+};
+
+/**
+ * In-App Genius-style GSTR-3B Portal Filing (Password + CAPTCHA cookies -> Save/Offset -> EVC OTP -> ARN)
+ */
+export const startGstr3bPortalFiling = async (period, { isNil = false } = {}) => {
+  const normalizedPeriod = assertPeriod(period, { required: true });
+  return client.post(
+    '/returns/gstr3b/portal-file/start',
+    { period: normalizedPeriod, isNil: Boolean(isNil) },
+    { timeout: 120000 }
+  );
+};
+
+export const sendGstr3bPortalEvcOtp = async ({
+  filingSessionId,
+  signatoryValue,
+  declarationAccepted = true
+}) => {
+  return client.post(
+    '/returns/gstr3b/portal-file/send-evc',
+    {
+      filingSessionId,
+      signatoryValue,
+      declarationAccepted: Boolean(declarationAccepted)
+    },
+    { timeout: 60000 }
+  );
+};
+
+export const verifyGstr3bPortalEvc = async ({ filingSessionId, otp }) => {
+  const normalizedOtp = assertEvcOtp(otp);
+  return client.post(
+    '/returns/gstr3b/portal-file/verify-evc',
+    { filingSessionId, otp: normalizedOtp },
+    { timeout: 60000 }
+  );
+};
+
+export const cancelGstr3bPortalFiling = async (filingSessionId) => {
+  if (!filingSessionId) return { closed: false };
+  return client.post('/returns/gstr3b/portal-file/cancel', { filingSessionId });
 };
 
 /* -------------------------------------------------------------------------- */

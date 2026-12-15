@@ -376,7 +376,7 @@ export default function Gstr1PreparePage() {
   }, [activeSection, tableSearch]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Top Header Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
@@ -443,10 +443,10 @@ export default function Gstr1PreparePage() {
       </div>
 
       {/* Outward Supplier Details Header Card */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white p-5 shadow-sm">
+      <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white p-4 shadow-sm">
         <div className="absolute -right-8 -top-8 w-44 h-44 rounded-full bg-emerald-500/10 blur-2xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 flex-1">
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 flex-1">
             <div>
               <div className="text-xs uppercase tracking-wider text-slate-400 font-medium">GSTIN of Supplier</div>
               <div className="mt-1 font-mono font-bold text-base text-emerald-400">
@@ -617,12 +617,12 @@ export default function Gstr1PreparePage() {
 
           {/* Loading state for Cards */}
           {loading ? (
-            <div className="py-12 text-center bg-white rounded-2xl border border-slate-200">
+            <div className="py-10 text-center bg-white rounded-lg border border-slate-200">
               <Loader message={`Distributing outward sales into GSTR-1 government sections for ${formatPeriod(period)}...`} />
             </div>
           ) : (
             /* 8 Section Cards Grid (B2B, B2CL, B2CS, CDNR, CDNUR, EXP, HSN, DOCS) */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
               {SECTION_CARDS.map((section) => (
                 <div
                   key={section.key}
@@ -630,7 +630,7 @@ export default function Gstr1PreparePage() {
                     setActiveSectionKey(section.key);
                     setTableSearch('');
                   }}
-                  className="group relative flex flex-col justify-between p-5 rounded-2xl border border-slate-200 bg-white shadow-xs hover:shadow-md hover:border-slate-300 transition-all cursor-pointer overflow-hidden"
+                  className="group relative flex flex-col justify-between p-4 rounded-lg border border-slate-200 bg-white shadow-2xs hover:shadow-md hover:border-slate-300 transition-all cursor-pointer overflow-hidden"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">

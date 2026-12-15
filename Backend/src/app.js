@@ -14,6 +14,7 @@ const { FRONTEND_URL, NODE_ENV, TRUST_PROXY_HOPS } = require('./config/env');
 const { apiLimiter } = require('./middleware/rateLimit');
 const ApiError = require('./utils/apiError');
 const logger = require('./utils/logger');
+const { sanitizeEndpoint } = require('./utils/errorResponse');
 
 /* -------------------------------------------------------------------------- */
 /* Config                                                                     */
@@ -182,13 +183,23 @@ app.use((req, res, next) => {
     : crypto.randomUUID();
 
   req.requestId = requestId;
+  req.requestStartTimeNs = process.hrtime.bigint();
   res.setRequestId?.(requestId);
   res.setHeader('X-Request-Id', requestId);
 
   // Optional: expose to downstream middleware/controllers.
   req.log = req.log || logger;
 
-  next();
+  const endpoint = sanitizeEndpoint(req.originalUrl || req.url);
+  logger.runWithContext(
+    {
+      requestId,
+      method: req.method,
+      endpoint,
+      startTimeNs: req.requestStartTimeNs
+    },
+    () => next()
+  );
 });
 
 /* -------------------------------------------------------------------------- */
@@ -436,10 +447,16 @@ app.use('/api', apiLimiter, routes);
 /* -------------------------------------------------------------------------- */
 
 app.use((req, res) => {
+  logger.warn('Route not found', {
+    statusCode: 404,
+    code: 'NOT_FOUND',
+    module: 'Core API',
+    operation: `${req.method} ${sanitizeEndpoint(req.originalUrl || req.url)}`
+  });
   sendSafeJson(res, 404, {
     success: false,
     code: 'NOT_FOUND',
-    message: `Route ${req.method} ${sanitizeUrl(req.originalUrl || req.url)} not found`,
+    message: 'Requested information could not be found.',
     requestId: req.requestId
   });
 });

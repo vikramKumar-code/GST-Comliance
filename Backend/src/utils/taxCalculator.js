@@ -118,7 +118,7 @@ function isValidGstSlab(rate) {
  * @returns {Object} Calculated item with tax breakdown
  */
 function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
-  const { isReverseCharge = false } = options;
+  const { isReverseCharge = false, forceSupplyType = null } = options;
 
   const quantity = Math.max(0, Number(item.quantity) || 1);
   let rate = Math.max(0, Number(item.rate) || 0);
@@ -132,9 +132,13 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
 
   // Taxable value = (Quantity * Rate) - Discount
   // Note: As per Section 15(3), only pre-supply discounts recorded in invoice can be excluded
-  const rawTaxable = (item.taxableAmount !== undefined && Number(item.taxableAmount) > 0 && (Number(item.rate) === 0 || item.rate === undefined))
-    ? Number(item.taxableAmount)
-    : Math.max(0, (quantity * rate) - discount);
+  const formulaTaxable = Math.max(0, (quantity * rate) - discount);
+  const explicitTaxable = item.taxableAmount !== undefined ? Number(item.taxableAmount) : NaN;
+  const useExplicitTaxable =
+    Number.isFinite(explicitTaxable) &&
+    explicitTaxable > 0 &&
+    (Number(item.rate) === 0 || item.rate === undefined || Math.abs(explicitTaxable - formulaTaxable) <= 0.05);
+  const rawTaxable = useExplicitTaxable ? explicitTaxable : formulaTaxable;
   const taxableAmount = Math.round(rawTaxable * 100) / 100;
 
   const rawTaxPref = String(item.taxPreference || item.taxType || 'TAXABLE')
@@ -170,9 +174,14 @@ function calculateLineItem(item, supplierGstin, placeOfSupply, options = {}) {
     (Number(item.cgstAmount) > 0 || Number(item.sgstAmount) > 0) &&
     !(Number(item.igstAmount) > 0);
 
-  const isIntraState = supplierState
-    ? (!posState || posState === supplierState)
-    : (hasExplicitIgst ? false : (hasExplicitCgstSgst ? true : true));
+  const isIntraState =
+    forceSupplyType === 'INTER'
+      ? false
+      : forceSupplyType === 'INTRA'
+        ? true
+        : supplierState
+          ? (!posState || posState === supplierState)
+          : (hasExplicitIgst ? false : (hasExplicitCgstSgst ? true : true));
 
   let cgstRate = 0;
   let sgstRate = 0;
@@ -308,7 +317,12 @@ function calculateInvoiceTotals(lineItems = [], supplierGstin = '', placeOfSuppl
   // Determine isIntraState based on state codes (handles 0% tax correctly)
   const supplierState = extractStateCode(supplierGstin);
   const posState = extractStateCode(placeOfSupply) || supplierState;
-  const isIntraState = !posState || !supplierState || (posState === supplierState);
+  const isIntraState =
+    options.forceSupplyType === 'INTER'
+      ? false
+      : options.forceSupplyType === 'INTRA'
+        ? true
+        : !posState || !supplierState || (posState === supplierState);
 
   return {
     calculatedItems,

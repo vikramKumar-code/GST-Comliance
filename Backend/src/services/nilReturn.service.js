@@ -737,6 +737,23 @@ function hasPositiveTaxEntry(entry) {
   );
 }
 
+function hasPositiveGstr3bAmount(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return false;
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasPositiveGstr3bAmount(entry, depth + 1));
+  }
+  if (!isPlainObject(value)) return false;
+
+  return Object.entries(value).some(([key, entry]) => {
+    if (key === 'liab_ldg_id' || key === 'trans_typ') return false;
+    if (typeof entry === 'number' || typeof entry === 'string') {
+      const amount = Number(entry);
+      return entry !== '' && Number.isFinite(amount) && amount > 0;
+    }
+    return hasPositiveGstr3bAmount(entry, depth + 1);
+  });
+}
+
 function looksLikeNonNilSummary(summary) {
   if (!isPlainObject(summary)) return false;
 
@@ -763,6 +780,22 @@ function looksLikeNonNilSummary(summary) {
     if (hasItcAvl || hasItcRev || hasPositiveTaxEntry(summary.itc_elg.itc_net)) {
       return true;
     }
+  }
+
+  // RETSUM can report outstanding liabilities and payments under tx_pmt even
+  // when the outward-supply and ITC sections are empty.
+  if (
+    isPlainObject(summary.tx_pmt) &&
+    hasPositiveGstr3bAmount(summary.tx_pmt)
+  ) {
+    return true;
+  }
+
+  if (
+    hasPositiveGstr3bAmount(summary.intr_ltfee) ||
+    (Array.isArray(summary.liab_breakup) && hasPositiveGstr3bAmount(summary.liab_breakup))
+  ) {
+    return true;
   }
 
   return false;
@@ -824,6 +857,43 @@ async function callNilSummaryMethod(provider, methodName, normType, authCtx, per
   throw lastError || new Error(`${methodName} failed`);
 }
 
+function validateGstr3bNilSummaryShape(summary, authCtx, period, label) {
+  if (!isPlainObject(summary)) {
+    throw ApiError.providerError(`${label}: GSTN returned an invalid GSTR-3B summary.`, 502);
+  }
+
+  const summaryGstin = String(summary.gstin || '').trim().toUpperCase();
+  const summaryPeriod = String(summary.ret_period || '').trim();
+  if (summaryGstin !== authCtx.gstin || summaryPeriod !== period) {
+    throw ApiError.providerError(
+      `${label}: GSTN summary GSTIN or return period does not match the requested return.`,
+      502
+    );
+  }
+
+  if (getNilSummaryValue(summary) === 'Y') return;
+
+  // A RETSUM response may omit `isnil: "Y"`, but it must still contain the
+  // mandatory GSTR-3B supply and ITC sections before absence of positive values
+  // can be treated as evidence of a Nil return. Empty or partial responses are
+  // not portal confirmation.
+  const summaryPayload = {
+    gstin: summaryGstin,
+    ret_period: summaryPeriod,
+    sup_details: summary.sup_details,
+    itc_elg: summary.itc_elg
+  };
+
+  try {
+    require('./gstr3b.service').validatePayload(summaryPayload);
+  } catch (error) {
+    throw ApiError.providerError(
+      `${label}: GSTN summary is incomplete and cannot confirm a Nil GSTR-3B.`,
+      502
+    );
+  }
+}
+
 /**
  * Confirm GSTN portal nil summary before RETFILE.
  *
@@ -876,6 +946,31 @@ async function fetchNilSummary(provider, normType, authCtx, period, label, summa
       const summary = unwrapProviderResponse(data || res);
       const nilValue = getNilSummaryValue(summary);
 
+      if (normType === 'GSTR3B') {
+        validateGstr3bNilSummaryShape(summary, authCtx, period, label);
+
+        if (nilValue === 'N') {
+          throw ApiError.validationError(
+            `${label}: GSTN summary explicitly indicates this is not a nil return (isnil: "N"). Filing aborted.`
+          );
+        }
+
+        if (looksLikeNonNilSummary(summary)) {
+          throw ApiError.validationError(
+            `${label}: GSTN summary contains non-nil outward/inward data or liability. Nil return filing aborted.`
+          );
+        }
+
+        return {
+          confirmed: true,
+          skipped: false,
+          method: methodName,
+          summary,
+          raw,
+          data
+        };
+      }
+
       if (nilValue === 'Y') {
         return {
           confirmed: true,
@@ -899,26 +994,74 @@ async function fetchNilSummary(provider, normType, authCtx, period, label, summa
         );
       }
 
-      // For GSTR-3B: Pre-filing RETSUM response from GSTN does not include isnil: "Y".
-      // If the summary does not indicate non-nil transactions (no outward liabilities, no tax),
-      // accept it as confirmed nil summary.
-      if (normType === 'GSTR3B' && !looksLikeNonNilSummary(summary)) {
-        return {
-          confirmed: true,
-          skipped: false,
-          method: methodName,
-          summary,
-          raw,
-          data
-        };
-      }
-
       lastError = new Error(`${label}: isnil Y not found in summary response from ${methodName}.`);
       logger.warn(`${label}: summary method did not return isnil Y`, {
         method: methodName,
         responseKeys: Object.keys(summary || {})
       });
     } catch (err) {
+      const errCd = String(err?.errorCd || err?.error_cd || '').toUpperCase();
+      if (
+        normType === 'GSTR3B' &&
+        (errCd === 'RT-3BAS1009' || /RT-3BAS1009/i.test(err?.message || ''))
+      ) {
+        if (typeof provider.getReturnsSummary !== 'function') {
+          throw ApiError.providerError(
+            `${label}: GSTN returned RT-3BAS1009, but the provider cannot confirm whether this period is already filed.`,
+            502
+          );
+        }
+
+        let tracking;
+        try {
+          tracking = await provider.getReturnsSummary(authCtx.gstin, period, authCtx.token);
+        } catch (trackingError) {
+          throw ApiError.providerError(
+            `${label}: GSTN returned RT-3BAS1009 and filing status could not be verified.`,
+            502
+          );
+        }
+
+        if (!Array.isArray(tracking?.filings)) {
+          throw ApiError.providerError(
+            `${label}: GSTN returned RT-3BAS1009 and provider filing status was incomplete.`,
+            502
+          );
+        }
+
+        const existingFiling = tracking.filings.find((filing) =>
+          String(filing?.type || '').toUpperCase() === 'GSTR3B' &&
+          String(filing?.period || '').trim() === period
+        );
+        if (
+          existingFiling &&
+          String(existingFiling.status || '').trim().toUpperCase() !== 'NOT_FILED'
+        ) {
+          const arnText = existingFiling.arn ? ` with ARN: ${existingFiling.arn}` : '';
+          throw ApiError.validationError(
+            `GSTR3B for period ${period} is already filed or in progress on the GST portal${arnText}.`
+          );
+        }
+
+        const emptyNilData = {
+          gstin: authCtx.gstin,
+          ret_period: period,
+          isnil: 'Y'
+        };
+        logger.info(`${label}: portal returned RT-3BAS1009 (no saved/auto-populated data) and no filed ARN found; proceeding as clean Nil GSTR-3B.`, {
+          gstin: authCtx.gstin,
+          period
+        });
+        return {
+          confirmed: true,
+          skipped: false,
+          method: methodName,
+          summary: emptyNilData,
+          raw: JSON.stringify(emptyNilData),
+          data: emptyNilData
+        };
+      }
+
       if (err instanceof ApiError) throw err;
 
       lastError = err;

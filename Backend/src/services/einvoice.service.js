@@ -244,14 +244,32 @@ class EInvoiceService {
 
         const body = res.data || {};
         if (body.Status !== 1 && body.Status !== '1') {
-          const errMsg = body.ErrorDetails?.[0]?.ErrorMessage || 'TaxPro E-Invoice authentication failed.';
-          logger.error(`[E-Invoice] Auth failed for ${targetGstin}: ${errMsg}`);
-          throw ApiError.providerError(errMsg);
+          const errorDetail = body.ErrorDetails?.[0];
+          const errCode = errorDetail?.ErrorCode ? String(errorDetail.ErrorCode) : undefined;
+          const errMsg = errorDetail?.ErrorMessage || 'TaxPro E-Invoice authentication failed.';
+          const authErr = ApiError.providerAuth('GST service authentication failed. Please check credentials and try again.')
+            .withContext({
+              module: 'E-Invoice',
+              operation: 'AUTH',
+              provider: 'TaxPro',
+              providerCode: errCode,
+              sanitizedProviderMessage: errMsg
+            });
+          authErr._providerLogged = true;
+          logger.error('[E-Invoice] Auth failed', {
+            module: 'E-Invoice',
+            operation: 'AUTH',
+            provider: 'TaxPro',
+            providerCode: errCode,
+            sanitizedProviderMessage: errMsg
+          });
+          throw authErr;
         }
 
         const authToken = body.Data?.AuthToken;
         if (!authToken) {
-          throw ApiError.providerError('No AuthToken returned from E-Invoice gateway.');
+          throw ApiError.providerAuth('GST service authentication failed. Please try again.')
+            .withContext({ module: 'E-Invoice', operation: 'AUTH', provider: 'TaxPro' });
         }
 
         let expiresAt = Date.now() + 6 * 3600 * 1000;
@@ -264,13 +282,38 @@ class EInvoiceService {
 
         this._pruneExpiredTokens();
         this.tokenCache.set(cacheKey, { token: authToken, expiresAt });
-        logger.info(`[E-Invoice] Successfully obtained AuthToken for ${targetGstin}`);
+        logger.info('[E-Invoice] Obtained E-Invoice AuthToken', {
+          module: 'E-Invoice',
+          operation: 'AUTH',
+          provider: 'TaxPro'
+        });
         return authToken;
       } catch (err) {
         if (err instanceof ApiError) throw err;
         const upstreamErr = err.response?.data?.ErrorDetails?.[0]?.ErrorMessage || err.message;
-        logger.error(`[E-Invoice] Auth request error: ${upstreamErr}`);
-        throw ApiError.providerError(`E-Invoice Gateway Error: ${upstreamErr}`);
+        const errCode = err.response?.data?.ErrorDetails?.[0]?.ErrorCode;
+        const isTimeout = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT';
+        const wrapped = isTimeout
+          ? ApiError.gatewayTimeout(undefined, { module: 'E-Invoice', operation: 'AUTH', provider: 'TaxPro' })
+          : ApiError.providerDown('GST service is temporarily unavailable. Please try again later.')
+              .withContext({
+                module: 'E-Invoice',
+                operation: 'AUTH',
+                provider: 'TaxPro',
+                providerCode: errCode ? String(errCode) : undefined,
+                sanitizedProviderMessage: upstreamErr
+              });
+        wrapped._providerLogged = true;
+        logger.error('[E-Invoice] Auth request error', {
+          module: 'E-Invoice',
+          operation: 'AUTH',
+          provider: 'TaxPro',
+          statusCode: wrapped.statusCode,
+          net_code: err.code,
+          providerCode: errCode ? String(errCode) : undefined,
+          sanitizedProviderMessage: upstreamErr
+        });
+        throw wrapped;
       }
     })();
 
@@ -326,7 +369,11 @@ class EInvoiceService {
             errorDetails.some((e) => /invalid.*auth\s*token|token.*expired/i.test(String(e.ErrorMessage || '')));
 
           if (isTokenExpired && attempt === 0) {
-            logger.warn(`[${operationName}] AuthToken expired/rejected for ${sellerGstin}, refreshing token once...`);
+            logger.warn(`[${operationName}] AuthToken expired/rejected, refreshing token once`, {
+              module: operationName.toLowerCase().includes('way') ? 'E-Way Bill' : 'E-Invoice',
+              operation: operationName,
+              provider: 'TaxPro'
+            });
             continue;
           }
 
@@ -335,9 +382,29 @@ class EInvoiceService {
             if (customErr) throw customErr;
           }
 
+          const firstCode = errorDetails[0]?.ErrorCode ? String(errorDetails[0].ErrorCode) : undefined;
           const errMsg = errorDetails.map((e) => `[${e.ErrorCode}] ${e.ErrorMessage}`).join('; ') || `${operationName} failed.`;
-          const err = ApiError.providerError(errMsg);
+          const modName = operationName.toLowerCase().includes('way') ? 'E-Way Bill' : 'E-Invoice';
+          const err = ApiError.gstValidationError(
+            'Some GST details are invalid. Please check and try again.'
+          ).withContext({
+            module: modName,
+            operation: operationName,
+            provider: 'TaxPro',
+            providerCode: firstCode,
+            sanitizedProviderMessage: errMsg
+          });
           err.errorDetails = errorDetails;
+          if (firstCode) err.errorCd = firstCode;
+          err._providerLogged = true;
+          logger.warn(`[${operationName}] Gateway rejected request`, {
+            module: modName,
+            operation: operationName,
+            provider: 'TaxPro',
+            statusCode: 422,
+            providerCode: firstCode,
+            sanitizedProviderMessage: errMsg
+          });
           throw err;
         }
 
@@ -349,18 +416,60 @@ class EInvoiceService {
         const isHttpAuthRetry = attempt === 0 && (err.response?.status === 401 ||
           (Array.isArray(respErrors) && respErrors.some((e) => ['1005', '2147'].includes(String(e.ErrorCode || '')))));
 
+        const modName = operationName.toLowerCase().includes('way') ? 'E-Way Bill' : 'E-Invoice';
+
         if (isHttpAuthRetry) {
-          logger.warn(`[${operationName}] HTTP auth error for ${sellerGstin}, refreshing token once...`);
+          logger.warn(`[${operationName}] HTTP auth error, refreshing token once`, {
+            module: modName,
+            operation: operationName,
+            provider: 'TaxPro'
+          });
           continue;
         }
 
         const upstreamErr = respErrors?.[0]?.ErrorMessage || err.message;
-        logger.error(`[${operationName}] Call failed: ${upstreamErr}`);
-        throw ApiError.providerError(`${operationName} Failed: ${upstreamErr}`);
+        const firstCode = respErrors?.[0]?.ErrorCode ? String(respErrors[0].ErrorCode) : undefined;
+        const isTimeout = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT';
+        const wrapped = isTimeout
+          ? ApiError.gatewayTimeout(
+              "We couldn't confirm the status. Please check the return status before retrying.",
+              {
+                module: modName,
+                operation: operationName,
+                provider: 'TaxPro',
+                providerCode: firstCode,
+                sanitizedProviderMessage: upstreamErr,
+                pendingVerification: true
+              }
+            )
+          : ApiError.providerError(
+              'GST service is temporarily unavailable. Please try again later.',
+              err.response?.status === 429 ? 429 : 502,
+              firstCode,
+              {
+                module: modName,
+                operation: operationName,
+                provider: 'TaxPro',
+                providerCode: firstCode,
+                sanitizedProviderMessage: upstreamErr
+              }
+            );
+        wrapped._providerLogged = true;
+        logger.error(`[${operationName}] Call failed`, {
+          module: modName,
+          operation: operationName,
+          provider: 'TaxPro',
+          statusCode: wrapped.statusCode,
+          net_code: err.code,
+          providerCode: firstCode,
+          sanitizedProviderMessage: upstreamErr
+        });
+        throw wrapped;
       }
     }
 
-    throw ApiError.providerError(`${operationName} Failed after token refresh retry.`);
+    throw ApiError.providerAuth('Your GST session is unavailable or expired. Please try again.')
+      .withContext({ module: 'E-Invoice', operation: operationName, provider: 'TaxPro' });
   }
 
   /**

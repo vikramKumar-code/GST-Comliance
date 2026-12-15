@@ -21,7 +21,7 @@ export function TablePagination({
   const endItem = Math.min(currentPage * pageSize, totalItems);
 
   return (
-    <div className="px-4 py-3 border-t border-surface-border bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+    <div className="px-3.5 py-2.5 border-t border-surface-border bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
       <div>
         Showing <span className="font-semibold text-slate-900 tabular-nums">{startItem}</span>–
         <span className="font-semibold text-slate-900 tabular-nums">{endItem}</span> of{' '}

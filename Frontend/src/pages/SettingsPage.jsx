@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
@@ -12,6 +12,7 @@ import {
   Info,
   ArrowRight,
   Trash2,
+  Globe
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { updateWorkspace } from '../api/auth.api';
@@ -19,6 +20,8 @@ import { isValidGstin } from '../utils/validators';
 import { PageHeader, Card, CardHeader, CardTitle, CardDescription, CardContent, Button, Badge, Tabs, Input } from '../components/ui';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ErrorMessage from '../components/ErrorMessage';
+
+const PortalLoginCaptchaModal = lazy(() => import('../components/PortalLoginCaptchaModal'));
 
 const ROLE_DEFINITIONS = [
   {
@@ -70,6 +73,7 @@ export default function SettingsPage() {
   const [portalSuccessMsg, setPortalSuccessMsg] = useState(null);
   const [portalErrorMsg, setPortalErrorMsg] = useState(null);
   const [showClearPasswordConfirm, setShowClearPasswordConfirm] = useState(false);
+  const [showPortalCaptchaModal, setShowPortalCaptchaModal] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -204,7 +208,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-4 sm:space-y-5 max-w-4xl">
       <PageHeader
         title="Organization & Tax Settings"
         subtitle="Manage your workspace business profile, registered GSTIN, portal credentials, and role permissions."
@@ -530,32 +534,47 @@ export default function SettingsPage() {
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="text-xs">
-                  <div className="font-semibold text-slate-900">Credential Vault Status</div>
+                  <div className="font-semibold text-slate-900">Credential Vault &amp; Browser Session Status</div>
                   <div className="text-slate-600">
-                    Encrypted with AES-256-GCM before storage; plaintext passwords are never returned to clients.
+                    Encrypted with AES-256-GCM before storage; or sign in directly via the In-App CAPTCHA modal for live portal cookies.
                   </div>
                 </div>
-                <Badge variant={user?.hasPortalPassword ? 'success' : 'warning'} size="sm">
-                  {user?.hasPortalPassword ? 'Password Configured' : 'Not Configured'}
-                </Badge>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Badge variant={user?.hasPortalPassword ? 'success' : 'warning'} size="sm">
+                    {user?.hasPortalPassword ? 'Password Configured' : 'Password Not Configured'}
+                  </Badge>
+                  <Badge variant={user?.portalCookiesSynced ? 'success' : 'neutral'} size="sm">
+                    {user?.portalCookiesSynced ? 'Portal Session Synced' : 'Session Not Synced'}
+                  </Badge>
+                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                {user?.hasPortalPassword ? (
+                <div className="flex items-center gap-2 flex-wrap">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setShowClearPasswordConfirm(true)}
+                    onClick={() => setShowPortalCaptchaModal(true)}
                     disabled={savingPortal}
-                    leftIcon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
-                    className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                    leftIcon={<Globe className="w-3.5 h-3.5 text-indigo-600" />}
                   >
-                    Remove Saved Password
+                    Connect via CAPTCHA Login
                   </Button>
-                ) : (
-                  <span />
-                )}
+                  {user?.hasPortalPassword && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowClearPasswordConfirm(true)}
+                      disabled={savingPortal}
+                      leftIcon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
+                      className="text-rose-700 border-rose-200 hover:bg-rose-50"
+                    >
+                      Remove Saved Password
+                    </Button>
+                  )}
+                </div>
 
                 <Button type="submit" variant="primary" size="md" isLoading={savingPortal}>
                   Save &amp; Encrypt Credentials
@@ -577,6 +596,20 @@ export default function SettingsPage() {
         onConfirm={confirmClearPortalPassword}
         onCancel={() => setShowClearPasswordConfirm(false)}
       />
+
+      {showPortalCaptchaModal && (
+        <Suspense fallback={null}>
+          <PortalLoginCaptchaModal
+            isOpen={showPortalCaptchaModal}
+            onClose={() => setShowPortalCaptchaModal(false)}
+            onSuccess={(res) => {
+              setShowPortalCaptchaModal(false);
+              setPortalErrorMsg(null);
+              setPortalSuccessMsg(res?.message || 'GST Portal session connected via CAPTCHA.');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

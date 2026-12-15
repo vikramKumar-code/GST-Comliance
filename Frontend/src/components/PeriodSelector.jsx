@@ -208,7 +208,7 @@ export default function PeriodSelector({
 
           <select
             id="period-month-select"
-            className="text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-lg px-2.5 py-1.5 min-w-[140px] shadow-2xs transition-colors cursor-pointer"
+            className="text-xs font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-md px-2.5 py-1.5 min-w-[120px] shadow-2xs transition-colors cursor-pointer"
             value={selectedMonth}
             onChange={handleMonthChange}
             aria-describedby="period-selector-help"
@@ -249,7 +249,7 @@ export default function PeriodSelector({
 
           <select
             id="period-year-select"
-            className="text-xs font-mono font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-lg px-2.5 py-1.5 min-w-[100px] shadow-2xs transition-colors cursor-pointer"
+            className="text-xs font-mono font-medium text-slate-900 bg-white border border-slate-300 hover:border-slate-400 focus-visible:outline-none focus-visible:border-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600/15 rounded-md px-2.5 py-1.5 min-w-[90px] shadow-2xs transition-colors cursor-pointer"
             value={selectedYear}
             onChange={handleYearChange}
             aria-describedby="period-selector-help"

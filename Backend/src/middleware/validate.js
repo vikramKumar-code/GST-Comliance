@@ -596,6 +596,7 @@ const saveGstr3bBodySchema = Joi.object({
 const offsetGstr3bBodySchema = Joi.object({
   period: requiredPeriodField,
   offsetPayload: offsetPayloadField,
+  usePortalSummary: Joi.boolean().optional(),
   username: usernameField,
   idempotencyKey: idempotencyKeyField
 }).meta({ strict: true });

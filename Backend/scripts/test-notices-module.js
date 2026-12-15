@@ -64,13 +64,13 @@ async function runProviderAndValidationTests() {
   const username = 'testuser';
   const token = 'TEST_GST_TOKEN';
 
-  // Confirm legacy notice ledger/block methods were removed while GSTR-3B ledger helpers remain
+  // Confirm legacy notice block-ledger helper remains removed while GSTR-3B / Ledger v0.3 & v2.0 helpers exist
   assert.equal(provider.getItcBlockTransactions, undefined);
-  assert.equal(provider.getItcLedgerDetails, undefined);
-  assert.equal(provider.getCashLedgerDetails, undefined);
+  assert.equal(typeof provider.getItcLedgerDetails, 'function');
+  assert.equal(typeof provider.getCashLedgerDetails, 'function');
   assert.equal(typeof provider.getCashItcBalance, 'function');
   assert.equal(typeof provider.getLiabilityLedgerDetails, 'function');
-  console.log('✓ 1. Legacy ITC-block/ledger notice methods removed; shared GSTR-3B ledger methods intact');
+  console.log('✓ 1. Legacy ITC-block notice method removed; shared GSTR-3B Ledger v0.3/v2.0 methods intact');
 
   // NOTCELIST without date
   fakeClient.setHandler(() => ({

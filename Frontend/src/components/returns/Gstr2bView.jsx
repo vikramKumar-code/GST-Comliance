@@ -183,8 +183,8 @@ export function Gstr2bView({
 
       {/* On-demand Fetch Prompt (before user clicks Fetch) */}
       {!gstr2bData ? (
-        <div className="p-8 bg-white rounded-xl border border-dashed border-blue-300 text-center space-y-3 shadow-xs">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+        <div className="p-6 bg-white rounded-lg border border-dashed border-blue-300 text-center space-y-3 shadow-2xs">
+          <div className="w-11 h-11 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
             <ArrowDownLeft className="w-6 h-6" />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
@@ -211,7 +211,7 @@ export function Gstr2bView({
       ) : (
         <>
           {/* 3 MetricCards (ITC reported, eligibility, bills count) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-3.5">
             <MetricCard
               title="ITC reported in GSTR-2B"
               value={formatCurrency(itcDisplayAmount)}
@@ -237,7 +237,7 @@ export function Gstr2bView({
 
           {/* ITC breakdown table (if data exists) */}
           {gstr2bData?.rows && gstr2bData.rows.length > 0 ? (
-            <div className="bg-white rounded-xl border border-surface-border overflow-hidden shadow-xs mt-4">
+            <div className="bg-white rounded-lg border border-surface-border overflow-hidden shadow-2xs mt-3.5">
               <div className="p-3.5 bg-slate-50 border-b border-surface-border flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800">GSTR-2B ITC Line Item Breakdown</span>
                 <span className="text-xs text-slate-500 font-mono">Period: {formatPeriod(period)}</span>

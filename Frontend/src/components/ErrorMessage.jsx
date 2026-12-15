@@ -7,11 +7,12 @@ import {
   LogIn,
   Lightbulb,
   X,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Check,
 } from 'lucide-react';
+import {
+  sanitizeUserMessage,
+  sanitizeValidationDetails,
+  UNCERTAIN_FILING_MESSAGE,
+} from '../utils/errorMessages';
 
 /**
  * User-friendly, actionable Error & Notice Banner.
@@ -19,16 +20,12 @@ import {
  */
 export default function ErrorMessage({ error, onRetry, onReconnect, className = '' }) {
   const [dismissedFor, setDismissedFor] = useState(null);
-  const [detailsOpenFor, setDetailsOpenFor] = useState(null);
-  const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
-  const copyTimerRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -39,32 +36,21 @@ export default function ErrorMessage({ error, onRetry, onReconnect, className = 
   const status = isString ? null : error?.status;
   const sessionScope = isString ? null : error?.sessionScope;
   const rawData = isString ? null : error?.data;
+  const requestId = isString ? null : error?.requestId || rawData?.requestId || null;
+  const pendingVerification = Boolean(!isString && (error?.pendingVerification || rawData?.pendingVerification));
   const errorCd = isString
     ? null
     : error?.errorCd || error?.error_cd || rawData?.errorCd || rawData?.error_cd;
-  const validationDetails = isString
-    ? null
-    : error?.validationDetails || rawData?.validationDetails || null;
-
-  const sanitizeRawMessage = (msg) => {
-    const str = String(msg || '').trim();
-    if (
-      !str ||
-      /^request failed with status code \d+/i.test(str) ||
-      /^network error$/i.test(str) ||
-      /<html|<!doctype/i.test(str)
-    ) {
-      return 'We could not complete this request right now. Please try again.';
-    }
-    // Strip robotic technical code prefixes like "(GSP102)" or "API Error:"
-    return str
-      .replace(/^GST Portal (?:Error|Notice)\s*\([^)]+\)\s*:\s*/i, '')
-      .replace(/^\[[A-Z0-9_-]+\]\s*/, '');
-  };
-
-  const primaryMessage = sanitizeRawMessage(
-    isString ? error : error?.message || 'An unexpected issue occurred.'
+  const validationDetails = sanitizeValidationDetails(
+    isString ? null : error?.validationDetails || rawData?.validationDetails || null
   );
+
+  const primaryMessage = pendingVerification
+    ? UNCERTAIN_FILING_MESSAGE
+    : sanitizeUserMessage(
+        isString ? error : error?.message,
+        'Something went wrong. Please try again later.'
+      );
   const lowerMsg = primaryMessage.toLowerCase();
 
   let errorTitle = 'Unable to Complete Action';
@@ -138,47 +124,27 @@ export default function ErrorMessage({ error, onRetry, onReconnect, className = 
   } else if (code === 'NETWORK_ERROR') {
     errorTitle = 'Connection Unavailable';
     userTip = 'Check your internet connection and verify the server is reachable, then try again.';
-  } else if (code === 'REQUEST_TIMEOUT' || status === 504) {
-    errorTitle = 'Request Timed Out';
-    userTip = 'The server took too long to respond. Refresh the status before submitting again.';
-  } else if (code === 'PROVIDER_DOWN' || status === 503) {
+  } else if (code === 'REQUEST_TIMEOUT' || code === 'GATEWAY_TIMEOUT' || status === 504 || pendingVerification) {
+    errorTitle = pendingVerification ? 'Status Verification Needed' : 'Request Timed Out';
+    userTip = pendingVerification
+      ? 'Check your return status on GST Return Hub before retrying this action.'
+      : 'The request is taking longer than expected. Please check the status before retrying.';
+  } else if (code === 'PROVIDER_DOWN' || code === 'SERVICE_UNAVAILABLE' || status === 503) {
     errorTitle = 'Service Temporarily Unavailable';
-    userTip = 'The GST service or server is experiencing high load. Please retry in a couple of minutes.';
+    userTip = 'GST service is temporarily unavailable. Please try again later.';
   } else if (status === 404 || code === 'NOT_FOUND' || code === 'DATA_NOT_AVAILABLE') {
     errorTitle = code === 'DATA_NOT_AVAILABLE' ? 'No Data Available Yet' : 'Record Not Found';
     userTip =
       code === 'DATA_NOT_AVAILABLE'
         ? 'No return data was found for this period. Try syncing or choosing another month.'
-        : 'This item may have been deleted or moved.';
-  } else if (code === 'VALIDATION_ERROR' || status === 400 || status === 422) {
+        : 'Requested information could not be found.';
+  } else if (code === 'GST_VALIDATION_ERROR' || status === 422) {
+    errorTitle = 'GST Details Need Attention';
+    userTip = 'Some GST details are invalid. Please review the details and try again.';
+  } else if (code === 'VALIDATION_ERROR' || status === 400) {
     errorTitle = 'Please Check Your Details';
     userTip = 'Review the highlighted information and correct any invalid fields.';
   }
-
-  const showDetails = detailsOpenFor === error;
-  const showDevDiagnostics = import.meta.env.DEV && Boolean(rawData || code || status);
-
-  const handleCopyDiagnostics = async (e) => {
-    e.stopPropagation();
-    const payload = {
-      message: primaryMessage,
-      code: code || null,
-      status: status || null,
-      errorCd: errorCd || null,
-      details: rawData || null,
-      timestamp: new Date().toISOString(),
-    };
-    try {
-      await navigator.clipboard?.writeText(JSON.stringify(payload, null, 2));
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setCopied(false);
-      }, 2000);
-    } catch {
-      // Ignore clipboard failure
-    }
-  };
 
   return (
     <div
@@ -273,43 +239,10 @@ export default function ErrorMessage({ error, onRetry, onReconnect, className = 
             </div>
           )}
 
-          {showDevDiagnostics && (
-            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setDetailsOpenFor(showDetails ? null : error)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                {showDetails ? (
-                  <>
-                    <ChevronUp className="w-3 h-3" />
-                    Hide Developer Diagnostics
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-3 h-3" />
-                    Developer Diagnostics
-                  </>
-                )}
-              </button>
-
-              {showDetails && (
-                <button
-                  type="button"
-                  onClick={handleCopyDiagnostics}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 hover:text-brand-900 cursor-pointer"
-                >
-                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  {copied ? 'Copied' : 'Copy JSON'}
-                </button>
-              )}
-            </div>
-          )}
-
-          {showDevDiagnostics && showDetails && (
-            <pre className="mt-2 mb-0 p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto max-h-36 border border-slate-800">
-              <code>{JSON.stringify({ code, status, errorCd, data: rawData || null }, null, 2)}</code>
-            </pre>
+          {requestId && (
+            <p className="mt-2 mb-0 text-[11px] text-slate-400">
+              Reference ID: <span className="font-mono">{requestId}</span>
+            </p>
           )}
         </div>
       </div>

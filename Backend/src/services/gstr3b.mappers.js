@@ -86,7 +86,9 @@ function extractGstr3bInterestAndLateFee(doc) {
     ? doc.tx_pmt
     : Array.isArray(doc?.tx_pmt?.net_tax_pay)
       ? doc.tx_pmt.net_tax_pay
-      : [];
+      : Array.isArray(doc?.tx_pmt?.nettaxpay)
+        ? doc.tx_pmt.nettaxpay
+        : [];
 
   for (const row of netPayRows) {
     if (!row || typeof row !== 'object') continue;
@@ -282,28 +284,86 @@ function mapGstr3bClosingBalanceResponse(response) {
 
 /**
  * 4. Maps AUTOLIAB (Get GSTR-1 Liability and ITC Auto-calc Details) response
+ * Supports both official GSTN `r3bautopop.liabitc` structure and legacy `sec_sum` summaries.
  */
 function mapGstr3bAutoLiabResponse(response) {
   const inner = extractInnerData(response);
-  const secSum = inner.sec_sum || inner.r3bautopop?.sec_sum || inner.sections || [];
+  const autopop = inner.r3bautopop && typeof inner.r3bautopop === 'object' ? inner.r3bautopop : null;
+  const liabitc = autopop?.liabitc && typeof autopop.liabitc === 'object'
+    ? autopop.liabitc
+    : (inner.liabitc && typeof inner.liabitc === 'object' ? inner.liabitc : null);
 
   let totalTaxableAmount = 0;
   let totalTax = 0;
-  if (Array.isArray(secSum)) {
-    for (const sec of secSum) {
-      totalTaxableAmount += toNum(sec.txval);
-      totalTax += toNum(sec.iamt) + toNum(sec.camt) + toNum(sec.samt) + toNum(sec.csamt);
+  let totalItc = 0;
+  const sections = [];
+
+  if (liabitc) {
+    const sup = liabitc.sup_details || {};
+    const supplySections = [
+      { key: 'osup_3_1a', label: '3.1(a) Outward taxable supplies', node: sup.osup_3_1a?.subtotal || sup.osup_3_1a },
+      { key: 'osup_3_1b', label: '3.1(b) Zero-rated outward supplies', node: sup.osup_3_1b?.subtotal || sup.osup_3_1b },
+      { key: 'isup_rev', label: '3.1(d) Inward supplies liable to reverse charge', node: sup.isup_rev?.subtotal || sup.isup_rev },
+      { key: 'osup_3_1_1a', label: '3.1.1(a) ECO supplies u/s 9(5)', node: sup.osup_3_1_1a?.subtotal || sup.osup_3_1_1a },
+      { key: 'osup_3_1c', label: '3.1(c) Nil rated / Exempt', node: sup.osup_3_1c?.subtotal || sup.osup_3_1c },
+      { key: 'osup_3_1e', label: '3.1(e) Non-GST outward supplies', node: sup.osup_3_1e?.subtotal || sup.osup_3_1e }
+    ];
+
+    for (const s of supplySections) {
+      if (!s.node || typeof s.node !== 'object') continue;
+      const txval = toNum(s.node.txval);
+      const iamt = toNum(s.node.iamt);
+      const camt = toNum(s.node.camt);
+      const samt = toNum(s.node.samt);
+      const csamt = toNum(s.node.csamt);
+      totalTaxableAmount += txval;
+      totalTax += iamt + camt + samt + csamt;
+      sections.push({
+        sec_nm: s.key,
+        label: s.label,
+        txval,
+        iamt,
+        camt,
+        samt,
+        csamt
+      });
+    }
+
+    const itcAvl = liabitc.itc_elg?.itc_avl;
+    if (Array.isArray(itcAvl)) {
+      for (const row of itcAvl) {
+        const sub = row?.subtotal && typeof row.subtotal === 'object' ? row.subtotal : row;
+        totalItc += toNum(sub?.iamt) + toNum(sub?.camt) + toNum(sub?.samt) + toNum(sub?.csamt);
+      }
+    }
+  } else {
+    const secSum = inner.sec_sum || autopop?.sec_sum || inner.sections || [];
+    if (Array.isArray(secSum)) {
+      for (const sec of secSum) {
+        totalTaxableAmount += toNum(sec.txval);
+        totalTax += toNum(sec.iamt) + toNum(sec.camt) + toNum(sec.samt) + toNum(sec.csamt);
+        sections.push(sec);
+      }
     }
   }
 
   return {
     success: true,
     applicable: true,
-    gstin: inner.gstin || '',
-    period: inner.ret_period || '',
+    gstin: liabitc?.gstin || inner.gstin || '',
+    period: liabitc?.ret_period || inner.ret_period || '',
     totalTaxableAmount: Math.round(totalTaxableAmount * 100) / 100,
     totalTax: Math.round(totalTax * 100) / 100,
-    sections: Array.isArray(secSum) ? secSum : [],
+    totalItc: Math.round(totalItc * 100) / 100,
+    sections,
+    dates: autopop
+      ? {
+          gstr1FiledDate: autopop.r1fildt || null,
+          gstr2bGeneratedDate: autopop.r2bgendt || null,
+          gstr3bGeneratedDate: autopop.r3bgendt || null,
+          gstr1aFiledDate: autopop.r1afildt || null
+        }
+      : null,
     data: inner
   };
 }

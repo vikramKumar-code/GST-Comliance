@@ -58,6 +58,7 @@ const JsonViewerModal = lazy(() => import('../components/returns/JsonViewerModal
 const NilReturnModal = lazy(() => import('../components/NilReturnModal'));
 const ItcReconciliationModal = lazy(() => import('../components/ItcReconciliationModal'));
 const Gstr1EvcModal = lazy(() => import('../components/Gstr1EvcModal'));
+const Gstr3bPortalFilingModal = lazy(() => import('../components/Gstr3bPortalFilingModal'));
 const PreFilingReviewModal = lazy(() => import('../components/returns/PreFilingReviewModal'));
 const ChallanModal = lazy(() => import('../components/returns/ChallanModal'));
 
@@ -126,7 +127,7 @@ function getIssueLabel(issue, fallback = 'Unknown') {
  * - GSTR-1 local prepare blocking issues are surfaced before filing
  */
 export default function GstReturnHubPage() {
-  const { user, markPortalSessionVerified } = useAuth();
+  const { user, checkAuth, markPortalSessionVerified } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -211,10 +212,12 @@ export default function GstReturnHubPage() {
   const authStateKey = user?.workspaceId || user?.gstin || 'no-workspace';
 
   const [verifiedState, setVerifiedState] = useState(null);
+  const hasApiSession = Boolean(user?.hasPortalSession);
+  const hasBrowserSession = Boolean(user?.portalCookiesSynced);
   const isVerified =
     verifiedState?.key === authStateKey
       ? verifiedState.value
-      : Boolean(user?.hasPortalSession);
+      : (hasApiSession || hasBrowserSession);
 
   const setIsVerified = useCallback(
     (value) => setVerifiedState({ key: authStateKey, value }),
@@ -294,6 +297,8 @@ export default function GstReturnHubPage() {
   const [isJsonModalOpen, setIsJsonModalOpen] = useState(false);
   const [isReconcileModalOpen, setIsReconcileModalOpen] = useState(false);
   const [isEvcModalOpen, setIsEvcModalOpen] = useState(false);
+  const [isG3bPortalModalOpen, setIsG3bPortalModalOpen] = useState(false);
+  const [g3bPortalIsNil, setG3bPortalIsNil] = useState(false);
   const [isPreFilingReviewOpen, setIsPreFilingReviewOpen] = useState(false);
   const [isHubChallanOpen, setIsHubChallanOpen] = useState(false);
   const [challanShortfallOverride, setChallanShortfallOverride] = useState(null);
@@ -317,6 +322,7 @@ export default function GstReturnHubPage() {
     setIsNilModalOpen(false);
     setIsReconcileModalOpen(false);
     setIsEvcModalOpen(false);
+    setIsG3bPortalModalOpen(false);
     setIsPreFilingReviewOpen(false);
     setIsHubChallanOpen(false);
   }, []);
@@ -432,10 +438,19 @@ export default function GstReturnHubPage() {
 
   const handleAuthSuccess = useCallback(
     (payload = {}) => {
-      markPortalSessionVerified?.(payload);
+      const isBrowserOnly = Boolean(payload?.portalBrowserOnly);
+      if (isBrowserOnly) {
+        void checkAuth?.({ silent: true }).catch(() => {});
+      } else {
+        markPortalSessionVerified?.(payload);
+      }
       setIsVerified(true);
       setAuthErrorMsg(null);
-      setAuthSuccessMsg('GST portal session verified.');
+      setAuthSuccessMsg(
+        isBrowserOnly
+          ? 'GST Portal browser session connected via CAPTCHA.'
+          : 'GST portal session verified.'
+      );
 
       if (safeReturnTo) {
         navigate(safeReturnTo, { replace: true });
@@ -453,10 +468,13 @@ export default function GstReturnHubPage() {
 
       setNotice({
         type: 'success',
-        message: 'GST portal session verified. Loading live return data...'
+        message: isBrowserOnly
+          ? 'Entered Returns Hub via Password + CAPTCHA! Local GSTR-1/3B data & Table 6.1 portal automation are active. Connect OTP anytime when GSP API filing/sync is needed.'
+          : 'GST portal session verified. Loading live return data...'
       });
     },
     [
+      checkAuth,
       markPortalSessionVerified,
       setIsVerified,
       safeReturnTo,
@@ -713,8 +731,21 @@ export default function GstReturnHubPage() {
   }, []);
 
   const openEvcModal = useCallback((type = 'GSTR1') => {
-    setEvcReturnType(normalizeReturnType(type));
+    const resolved = normalizeReturnType(type);
+    if (resolved === 'GSTR3B' && !hasApiSession) {
+      setG3bPortalIsNil(false);
+      setIsG3bPortalModalOpen(true);
+      setNotice(null);
+      return;
+    }
+    setEvcReturnType(resolved);
     setIsEvcModalOpen(true);
+    setNotice(null);
+  }, [hasApiSession]);
+
+  const openG3bPortalFilingModal = useCallback((isNil = false) => {
+    setG3bPortalIsNil(Boolean(isNil));
+    setIsG3bPortalModalOpen(true);
     setNotice(null);
   }, []);
 
@@ -723,12 +754,18 @@ export default function GstReturnHubPage() {
       const resolved = normalizeReturnType(
         type || (selectedReturn === 'gstr3b' ? 'GSTR3B' : 'GSTR1')
       );
+      if (resolved === 'GSTR3B' && !hasApiSession) {
+        setG3bPortalIsNil(true);
+        setIsG3bPortalModalOpen(true);
+        setNotice(null);
+        return;
+      }
 
       setNilReturnType(resolved);
       setIsNilModalOpen(true);
       setNotice(null);
     },
-    [selectedReturn]
+    [hasApiSession, selectedReturn]
   );
 
   /* ------------------------------------------------------------------------ */
@@ -1219,7 +1256,7 @@ export default function GstReturnHubPage() {
   /* ------------------------------------------------------------------------ */
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Top Header */}
       <PageHeader
         title="GST Return Hub"
@@ -1245,14 +1282,45 @@ export default function GstReturnHubPage() {
               size="sm"
               onClick={handleSwitchGstin}
               className="border-brand-200 bg-brand-50/60 text-brand-800 hover:bg-brand-100/70"
-              title="Switch GSTIN or reconnect your GST portal session with a new OTP"
+              title="Switch GSTIN or connect your GST portal session with OTP"
             >
               <ShieldCheck className="mr-1.5 h-3.5 w-3.5 text-brand-700" />
-              <span>{isVerified ? 'Reconnect / Switch GSTIN' : 'Portal Login (OTP)'}</span>
+              <span>
+                {hasApiSession
+                  ? 'Reconnect / Switch GSTIN'
+                  : 'Connect Optional OTP (API)'}
+              </span>
             </Button>
           </div>
         }
       />
+
+      {/* Portal Browser-only (CAPTCHA) Mode Info Banner */}
+      {isVerified && !hasApiSession && (
+        <div
+          role="status"
+          className="rounded-lg border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-xs text-indigo-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        >
+          <div className="flex items-start gap-2">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+            <div>
+              <strong>Portal Browser Session Active (Password + CAPTCHA).</strong>{' '}
+              Local GSTR-1/3B preparation, JSON export, Challan, and Table 6.1 portal offset are ready. For GSP API portal sync, RETSAVE, or EVC filing, connect optional GSTN OTP.
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              setIsVerified(false);
+              setOtpSent(false);
+            }}
+            className="shrink-0 bg-white border-indigo-300 text-indigo-700 hover:bg-indigo-100"
+          >
+            Connect GSTN OTP
+          </Button>
+        </div>
+      )}
 
       {/* Notices */}
       {renderNotice()}
@@ -1436,6 +1504,7 @@ export default function GstReturnHubPage() {
             fetchGstr3bData={fetchGstr3bData}
             onOpenNilModal={(type = 'GSTR3B') => openNilModal(type)}
             onOpenEvcModal={(type = 'GSTR3B', extra = null) => openPreFilingReview(type, extra)}
+            onOpenPortalFilingModal={openG3bPortalFilingModal}
             outwardLiability={outwardLiability}
             rcmLiability={rcmLiability}
             g3bItcAvailable={g3bItcAvailable}
@@ -1606,6 +1675,35 @@ export default function GstReturnHubPage() {
               }}
               onSuccess={handleEvcSuccess}
               onPending={handleEvcPending}
+            />
+          )}
+
+          {/* Genius-Style In-App GSTR-3B Portal Filing Modal (CAPTCHA + EVC) */}
+          {isG3bPortalModalOpen && (
+            <Gstr3bPortalFilingModal
+              isOpen={isG3bPortalModalOpen}
+              onClose={() => setIsG3bPortalModalOpen(false)}
+              period={period}
+              gstin={authGstin}
+              isNil={g3bPortalIsNil}
+              summary={
+                hubOffset
+                  ? {
+                    totalTaxable: outwardTaxableTurnover ?? 0,
+                    outwardLiability: Number(outwardLiability || 0),
+                    rcmLiability: Number(rcmLiability || 0),
+                    totalLiability: hubOffset.totalLiability,
+                    eligibleItc:
+                      hubOffset.totalItcBal > 0 ? hubOffset.totalItcBal : Number(g3bItcAvailable || 0),
+                    netCashPayable: preFilingExtra?.netCashPayable ?? hubOffset.totalNetCashNeeded
+                  }
+                  : null
+              }
+              onOpenChallan={(details) => {
+                setChallanShortfallOverride(details || null);
+                setIsHubChallanOpen(true);
+              }}
+              onSuccess={handleEvcSuccess}
             />
           )}
 

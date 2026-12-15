@@ -44,9 +44,9 @@ export const Button = forwardRef(function Button(
 
   const sizeClasses = {
     xs: 'text-[11px] px-2 py-1 rounded-md gap-1',
-    sm: 'text-xs px-2.5 py-1.5 rounded-lg gap-1.5',
-    md: 'text-xs px-3.5 py-2 rounded-lg gap-2',
-    lg: 'text-sm px-4 py-2.5 rounded-xl gap-2.5 font-semibold',
+    sm: 'text-xs px-2.5 py-1.5 rounded-md gap-1.5',
+    md: 'text-xs px-3.5 py-2 rounded-md gap-2',
+    lg: 'text-sm px-4 py-2 rounded-lg gap-2 font-semibold',
   };
 
   const isBtnDisabled = disabled || isLoading;

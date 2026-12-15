@@ -745,6 +745,13 @@ class FinaggService {
     return fn(gstin, period, options);
   }
 
+  static async getGstr3bRcmOpeningBalance(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getGstr3bRcmOpeningBalance', 'GSTR-3B RCM opening balance');
+
+    return fn(gstin, period, options);
+  }
+
   static async saveGstr3bPastLiabilityBreakup(gstin, period, payload, options = {}) {
     const provider = getProvider();
     const fn = requireProviderMethod(provider, 'saveGstr3bPastLiabilityBreakup', 'GSTR-3B save past liability breakup');
@@ -768,6 +775,20 @@ class FinaggService {
     const fn = requireProviderMethod(provider, 'getNoticeDetails', 'GST Notice details (NOTCEDETAILS)');
 
     return fn(gstin, refid, options);
+  }
+
+  static async getCashLedgerDetails(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getCashLedgerDetails', 'Cash ledger details (CASH)');
+
+    return fn(gstin, period, options);
+  }
+
+  static async getItcLedgerDetails(gstin, period, options = {}) {
+    const provider = getProvider();
+    const fn = requireProviderMethod(provider, 'getItcLedgerDetails', 'ITC ledger details (ITC)');
+
+    return fn(gstin, period, options);
   }
 
   static async getLiabilityLedgerDetails(gstin, period, options = {}) {

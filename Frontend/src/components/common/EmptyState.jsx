@@ -20,8 +20,8 @@ export default function EmptyState({
   const displayDesc = description || message || 'There are no items to display for the current filter or period.';
 
   return (
-    <div className={`py-12 px-6 text-center max-w-md mx-auto ${className}`}>
-      <div className="w-12 h-12 mx-auto mb-3.5 rounded-xl bg-slate-50 border border-slate-200/90 flex items-center justify-center text-slate-400 shadow-xs select-none">
+    <div className={`py-8 px-4 sm:py-10 sm:px-6 text-center max-w-md mx-auto ${className}`}>
+      <div className="w-11 h-11 mx-auto mb-3 rounded-lg bg-slate-50 border border-slate-200/90 flex items-center justify-center text-slate-400 shadow-2xs select-none">
         {icon ? (
           typeof icon === 'string' ? (
             <span className="text-xl">{icon}</span>

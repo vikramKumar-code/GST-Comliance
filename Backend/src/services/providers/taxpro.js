@@ -117,7 +117,7 @@ function isValidOffsetSuccessResponse(d) {
     return false;
   }
 
-  const rawMsg = d.message || d.data?.message || '';
+  const rawMsg = d.message || d.Message || d.data?.message || d.data?.Message || '';
   const msg = typeof rawMsg === 'string' ? rawMsg.trim() : '';
   const lower = msg.toLowerCase();
 
@@ -126,7 +126,7 @@ function isValidOffsetSuccessResponse(d) {
   }
 
   return Boolean(
-    msg === 'Payment of tax successfully done' ||
+    /^payment\s+of\s+tax\s+successfully\s+done$/i.test(msg) ||
     /\balready(?:\s+been)?\s+offset\b/i.test(lower) ||
     /\bsuccess(?:ful(?:ly)?)?\b/i.test(lower) ||
     String(statusCd) === '1'
@@ -160,7 +160,17 @@ const OK_SHAPE = {
   },
   getCashItcBalance: (d) => Boolean(d?.cash_bal || d?.data?.cash_bal || d?.itc_bal || d?.data?.itc_bal),
   generateChallan: (d) => Boolean(d?.cpin || d?.data?.cpin || d?.status === 'CREATED' || d?.data?.status === 'CREATED'),
-  getGstr3bAutoLiab: (d) => Boolean(d?.sec_sum || d?.data?.sec_sum || d?.itc_elg || d?.data?.itc_elg || d?.status_cd === '1'),
+  getGstr3bAutoLiab: (d) => Boolean(
+    d?.r3bautopop ||
+    d?.data?.r3bautopop ||
+    d?.liabitc ||
+    d?.data?.liabitc ||
+    d?.sec_sum ||
+    d?.data?.sec_sum ||
+    d?.itc_elg ||
+    d?.data?.itc_elg ||
+    d?.status_cd === '1'
+  ),
   getGstr3bRetInt: (d) => Boolean(d?.ret_period || d?.data?.ret_period || d?.status_cd === '1'),
   validateGstr3bAutoCalculated: (d) => Boolean(
     d?.status_cd === '1' ||
@@ -187,6 +197,7 @@ const OK_SHAPE = {
   getGstr3bOpeningBalance: (d) => Boolean(
     d?.status_cd === '1' ||
     d?.data ||
+    Array.isArray(d?.tr) ||
     d?.opnbal ||
     d?.open_bal
   ),
@@ -202,6 +213,16 @@ const OK_SHAPE = {
   getGstr3bLatestRcmBalance: (d) => Boolean(
     d?.status_cd === '1' ||
     d?.data ||
+    d?.clsbal ||
+    d?.rcm ||
+    d?.rcm_bal
+  ),
+  getGstr3bRcmOpeningBalance: (d) => Boolean(
+    d?.status_cd === '1' ||
+    d?.data ||
+    Array.isArray(d?.tr) ||
+    d?.opnbal ||
+    d?.open_bal ||
     d?.rcm ||
     d?.rcm_bal
   ),
@@ -403,12 +424,13 @@ function mapTaxProErrorCode(errorCd, operation = '', errorMessage = '') {
     err = ApiError.validationError('GST Portal Error (RET13507): EVC signature mismatch. Please retry filing with a fresh EVC OTP.');
   } else if (errorCd === 'RT-3BAS1029') {
     err = ApiError.validationError('GST Portal Error (RT-3BAS1029): Cannot file Nil return as saved values or tax liabilities already exist in GSTR-3B (from filed GSTR-1), or signature mismatch. Please file regular GSTR-3B with tax payment/offset.');
+  } else if (errorCd === 'RT-3BAS1009') {
+    err = ApiError.validationError(
+      'GST Portal Notice (RT-3BAS1009): No saved or auto-populated GSTR-3B data exists for this period, or the portal already has a Nil filing. ' +
+      'If this return is not already filed as Nil, prepare the regular GSTR-3B from your records and save it on the portal before fetching its summary.'
+    );
   } else if (errorCd === 'RT-3BAS1079' || errorCd === 'RT-3BAS1109') {
     err = ApiError.validationError('GST Portal Notice (' + errorCd + '): Tax liability has not been offset yet. Please click "Verify & File GSTR-3B" in the software to complete liability offset and file your return.');
-  } else if (String(errorCd).toUpperCase().startsWith('RT-3BGC')) {
-    err = ApiError.providerError(`GSTN did not confirm GSTR-3B offset (${errorCd}). The software will recheck the return status and can retry after a short wait. If the error persists, contact your GSP/GSTN support with the error code.`, 502, errorCd);
-  } else if (String(errorCd).toUpperCase().startsWith('RT-3BAS')) {
-    err = ApiError.providerError(`GST Portal Notice (${errorCd}): GST Portal background calculation is processing. Please wait 15-30 seconds and click "Verify & File GSTR-3B" again in the software.`, 502);
   } else if (errorCd && String(errorCd).toUpperCase().startsWith('RTN-3BRCLM')) {
     err = ApiError.validationError(`GST Portal Notice (${errorCd}): Reclaimed ITC in Table 4(D)(1) exceeds the permissible limit in your Electronic Credit Reversal and Re-claimed Statement, or the Reclaim opening balance is not initialized. Please verify your Reclaim Ledger on gst.gov.in under Services > Ledgers or adjust Table 4(D)(1).`);
   } else if (errorCd === 'RT_FIL_10') {
@@ -422,6 +444,10 @@ function mapTaxProErrorCode(errorCd, operation = '', errorMessage = '') {
 
     if (catalogMatch) {
       err = catalogMatch;
+    } else if (String(errorCd || '').toUpperCase().startsWith('RT-3BGC')) {
+      err = ApiError.providerError(`GSTN did not confirm GSTR-3B offset (${errorCd}). The software will recheck the return status and can retry after a short wait. If the error persists, contact your GSP/GSTN support with the error code.`, 502, errorCd);
+    } else if (String(errorCd || '').toUpperCase().startsWith('RT-3BAS')) {
+      err = ApiError.providerError(`GST Portal Notice (${errorCd}): GST Portal background calculation or validation did not complete. Please verify GSTR-1/previous return status, wait 30-60 seconds, and retry.`, 502);
     } else if (errorCd) {
       err = ApiError.providerError('Could not complete the request. Please try again.', 502);
     }
@@ -442,9 +468,50 @@ function mapTaxProErrorCode(errorCd, operation = '', errorMessage = '') {
  * - Map errors using only error.response?.status, error.code and server-side error_cd.
  * - Never forward raw provider message to the client.
  */
+function inferTaxProModule(operation = '') {
+  const op = String(operation).toLowerCase();
+  if (op.includes('3b') || op.includes('autoliab') || op.includes('retint') || op.includes('offset') || op.includes('bkp') || op.includes('rcm')) {
+    return 'GSTR-3B';
+  }
+  if (op.includes('gstr1')) return 'GSTR-1';
+  if (op.includes('gstr2b') || op.includes('2b')) return 'GSTR-2B';
+  if (op.includes('otp') || op.includes('auth') || op.includes('token') || op.includes('evc')) return 'Authentication';
+  if (op.includes('ledger') || op.includes('bal') || op.includes('cash') || op.includes('itc') || op.includes('challan')) {
+    return 'Ledgers & Payments';
+  }
+  return 'GST Returns';
+}
+
+function isMutatingTaxProOperation(operation = '') {
+  const op = String(operation).toLowerCase();
+  return (
+    op.includes('save') ||
+    op.includes('offset') ||
+    op.includes('file') ||
+    op.includes('challan') ||
+    op.includes('breakup') ||
+    op.includes('submit') ||
+    op.includes('reset')
+  );
+}
+
+/**
+ * Centralized error mapper for all TaxPro HTTP failures.
+ *
+ * SECURITY RULE:
+ * - Never log URL, params, request config, request headers or whole axios error object.
+ * - Map errors using only error.response?.status, error.code and server-side error_cd.
+ * - Never forward raw provider message to the client.
+ */
 function handleTaxProError(error, operation) {
+  const inferredModule = inferTaxProModule(operation);
+
   if (error instanceof ApiError) {
-    return error;
+    return error.withContext({
+      module: inferredModule,
+      operation,
+      provider: 'TaxPro'
+    });
   }
 
   const status = error.response?.status;
@@ -464,8 +531,19 @@ function handleTaxProError(error, operation) {
 
   if (responseData && typeof responseData === 'object') {
     providerErrorCd = responseData.error?.error_cd || responseData.error_cd;
-    providerMessage = responseData.error?.message || responseData.message;
+    providerMessage =
+      responseData.error?.message ||
+      responseData.message ||
+      responseData.Message ||
+      responseData.data?.message ||
+      responseData.data?.Message;
   }
+
+  const isTimeout =
+    code === 'ECONNABORTED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ESOCKETTIMEDOUT' ||
+    code === 'ERR_TIMED_OUT';
 
   let mappedError;
 
@@ -476,11 +554,20 @@ function handleTaxProError(error, operation) {
     providerErrorCd = 'GSP102';
   } else if (status === 429) {
     mappedError = ApiError.rateLimited('Too many requests. Please wait and try again.');
+  } else if (isTimeout && isMutatingTaxProOperation(operation)) {
+    mappedError = ApiError.gatewayTimeout(
+      "We couldn't confirm the status. Please check the return status before retrying.",
+      {
+        module: inferredModule,
+        operation,
+        provider: 'TaxPro',
+        pendingVerification: true
+      }
+    );
   } else if (status >= 500) {
     mappedError = ApiError.providerDown('GST service is unavailable. Please try again later.');
   } else if (
-    code === 'ECONNABORTED' ||
-    code === 'ETIMEDOUT' ||
+    isTimeout ||
     code === 'ENOTFOUND' ||
     code === 'ECONNREFUSED' ||
     code === 'ERR_NETWORK' ||
@@ -498,13 +585,29 @@ function handleTaxProError(error, operation) {
   }
 
   const errorCdForLog = providerErrorCd ? getValidErrorCd(providerErrorCd) : undefined;
+  const sanitizedMsg = maskSensitive(providerMessage);
+
+  mappedError.withContext({
+    module: inferredModule,
+    operation,
+    provider: 'TaxPro',
+    providerCode: errorCdForLog,
+    sanitizedProviderMessage: sanitizedMsg
+  });
+  mappedError._providerLogged = true;
 
   logger.error(`TaxPro request failed during [${operation}]`, {
-    status,
+    module: inferredModule,
+    operation,
+    provider: 'TaxPro',
+    statusCode: mappedError.statusCode,
+    upstreamStatus: status,
     code: mappedError.code,
     net_code: typeof code === 'string' ? code : undefined,
+    providerCode: errorCdForLog,
     error_cd: errorCdForLog,
-    provider_msg: maskSensitive(providerMessage)
+    sanitizedProviderMessage: sanitizedMsg,
+    ...(mappedError.pendingVerification ? { pendingVerification: true } : {})
   });
 
   return mappedError;
@@ -756,7 +859,7 @@ function buildGstr1RetFileBody(rawSummary, gstin, period, isNil) {
 
 const GSTR3B_FILE_FIELDS = [
   'gstin', 'ret_period', 'sup_details', 'inter_sup', 'eco_dtls',
-  'itc_elg', 'inward_sup', 'tx_pmt', 'intr_ltfee', 'liab_breakup'
+  'itc_elg', 'inward_sup', 'tx_pmt', 'intr_ltfee', 'liab_breakup', 'chksum'
 ];
 
 function hasPositivePaymentRows(value) {
@@ -771,8 +874,11 @@ function hasPositivePaymentRows(value) {
 const hasPositivePditc = hasPositivePaymentRows;
 
 function buildGstr3bRetFileBody(summaryData, gstin, period, isNil, offsetPayload = null) {
+  const cleanGstin = String(gstin || '').trim().toUpperCase();
+  const cleanPeriod = String(period || '').trim();
+
   if (isNil) {
-    return { gstin, ret_period: period, isnil: 'Y' };
+    return { gstin: cleanGstin, ret_period: cleanPeriod, isnil: 'Y' };
   }
 
   const src = summaryData?.data && typeof summaryData.data === 'object'
@@ -812,11 +918,16 @@ function buildGstr3bRetFileBody(summaryData, gstin, period, isNil, offsetPayload
     : Boolean(body.tx_pmt.pditc && typeof body.tx_pmt.pditc === 'object' && Object.keys(body.tx_pmt.pditc).length > 0);
   const hasPositiveItc = hasPositivePaymentRows(body.tx_pmt.pditc);
 
+  const hasPortalPdcash = Array.isArray(body.tx_pmt.pdcash) && body.tx_pmt.pdcash.length > 0;
+  const hasPositiveCash = hasPositivePaymentRows(body.tx_pmt.pdcash);
+
+  // Preserve portal final=Y RETSUM tx_pmt structure verbatim when portal already recorded payment (e.g. cash-only offset without pditc);
+  // only backfill synthetic zero pditc when neither pditc nor pdcash is present from portal or offsetPayload.
   if (offsetPayload?.pditc && (!hasPortalPditc || (!hasPositiveItc && hasPositivePaymentRows(offsetPayload.pditc)))) {
     body.tx_pmt.pditc = offsetPayload.pditc;
-  } else if (!hasPortalPditc) {
+  } else if (!hasPortalPditc && !hasPortalPdcash) {
     body.tx_pmt.pditc = {
-      liab_ldg_id: 30002,
+      liab_ldg_id: 0,
       trans_typ: 30002,
       i_pdi: 0,
       i_pdc: 0,
@@ -829,9 +940,6 @@ function buildGstr3bRetFileBody(summaryData, gstin, period, isNil, offsetPayload
     };
   }
 
-  const hasPortalPdcash = Array.isArray(body.tx_pmt.pdcash) && body.tx_pmt.pdcash.length > 0;
-  const hasPositiveCash = hasPositivePaymentRows(body.tx_pmt.pdcash);
-
   if (
     Array.isArray(offsetPayload?.pdcash) &&
     offsetPayload.pdcash.length > 0 &&
@@ -841,7 +949,7 @@ function buildGstr3bRetFileBody(summaryData, gstin, period, isNil, offsetPayload
   } else if (!hasPortalPdcash) {
     body.tx_pmt.pdcash = [
       {
-        liab_ldg_id: 30002,
+        liab_ldg_id: 0,
         trans_typ: 30002,
         ipd: 0,
         cpd: 0,
@@ -855,7 +963,7 @@ function buildGstr3bRetFileBody(summaryData, gstin, period, isNil, offsetPayload
         s_lfeepd: 0
       },
       {
-        liab_ldg_id: 30003,
+        liab_ldg_id: 0,
         trans_typ: 30003,
         ipd: 0,
         cpd: 0,
@@ -966,13 +1074,24 @@ function checkTaxProResponse(data, operation) {
       return data;
     }
 
+    const rawUnexpectedMsg =
+      data.error?.message ||
+      data.message ||
+      data.Message ||
+      data.data?.message ||
+      data.data?.Message;
+    const sanitizedUnexpectedMsg = rawUnexpectedMsg ? maskSensitive(String(rawUnexpectedMsg)) : undefined;
+
     logger.error(`TaxPro returned unexpected status_cd during [${operation}] (type: ${typeof data.status_cd})`, {
       code: 'PROVIDER_ERROR',
       status_cd_type: typeof data.status_cd,
-      keys: Object.keys(data).slice(0, 12)
+      keys: Object.keys(data).slice(0, 12),
+      ...(sanitizedUnexpectedMsg ? { provider_msg: sanitizedUnexpectedMsg } : {})
     });
 
-    throw ApiError.providerError('Could not complete the request. Please try again.', 502);
+    throw ApiError.providerError('Could not complete the request. Please try again.', 502).withContext({
+      ...(sanitizedUnexpectedMsg ? { sanitizedProviderMessage: sanitizedUnexpectedMsg } : {})
+    });
   }
 
   return data;
@@ -1132,10 +1251,11 @@ class TaxProProvider {
       throw new Error('TAXPRO_GSTR3B_API_PROFILE must be legacy or current');
     }
 
+    const hasExplicitGstr3bProfile = options.gstr3bApiProfile !== undefined;
     const rawGstr3bVer = (
       options.gstr3bApiVersion !== undefined
         ? options.gstr3bApiVersion
-        : (options.gstr3bApiProfile !== undefined || !hasExplicitApiProfile
+        : (hasExplicitGstr3bProfile || !hasExplicitApiProfile
           ? (process.env.TAXPRO_GSTR3B_API_VERSION || '')
           : '')
     ).trim();
@@ -1144,8 +1264,14 @@ class TaxProProvider {
       throw new Error('TAXPRO_GSTR3B_API_VERSION must be 0.3, 7.0, or 7.1');
     }
 
-    // Legacy TaxPro catalogue serves GSTR-3B on v0.3; current profile uses v7.0 unless overridden.
-    this.gstr3bApiVersion = rawGstr3bVer;
+    // Legacy TaxPro catalogue serves GSTR-3B on v0.3; current profile uses v7.0 unless explicitly overridden.
+    // Prevent a stale TAXPRO_GSTR3B_API_VERSION=0.3 in .env from downgrading an explicit/current GSTR-3B profile.
+    this.gstr3bApiVersion =
+      options.gstr3bApiVersion === undefined &&
+      this.gstr3bApiProfile === 'current' &&
+      rawGstr3bVer === '0.3'
+        ? ''
+        : rawGstr3bVer;
 
     this.periodPlacement = (
       options.periodPlacement ||
@@ -1302,7 +1428,7 @@ class TaxProProvider {
     };
   }
 
-  getCurrentGstr3bHeaders(gstin, username, token) {
+  getCurrentGstr3bHeaders(gstin, username, token, extra = {}) {
     const ipUsr = this.getIpUsr();
     const { apiVersion } = this.getGstr3bRouteConfig();
     const { aspid, password } = this._requireAsp();
@@ -1323,7 +1449,8 @@ class TaxProProvider {
       api_version: apiVersion,
       userrole: 'GSTR3B',
       rtn_typ: 'GSTR3B',
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      ...extra
     };
   }
 
@@ -1683,7 +1810,10 @@ class TaxProProvider {
           authParams.ret_period = cleanPeriod;
         }
 
-        if (this.apiProfile !== 'current') {
+        const effectiveEvcProfile = ['R3B', 'GSTR3B', 'GSTR-3B'].includes(formTypeUpper)
+          ? this.gstr3bApiProfile
+          : this.apiProfile;
+        if (effectiveEvcProfile !== 'current') {
           authParams.aspid = aspid;
           authParams.authtoken = cleanToken;
         }
@@ -2085,7 +2215,7 @@ class TaxProProvider {
         }
       }
 
-      if (normType === 'GSTR3B') {
+      if (normType === 'GSTR3B' && errorCd !== 'RT-3BAS1009') {
         try {
           if (token && typeof this.getGstr3bRetSum === 'function') {
             const sum3b = await this.getGstr3bRetSum(gstin, period, { username, token });
@@ -2497,9 +2627,20 @@ class TaxProProvider {
       throw ApiError.sessionExpired('A current GST Portal auth token is required to track status.');
     }
 
-    const path = '/taxpayerapi/dec/v1.1/returns';
     const cleanPeriod = String(options.ret_period || options.period || '').trim();
     const rtnTyp = String(options.returnType || options.rtn_typ || 'GSTR1').trim().toUpperCase();
+    const isGstr3bStatus = rtnTyp === 'GSTR3B' || rtnTyp === 'R3B' || rtnTyp === 'GSTR-3B';
+
+    // TaxPro's documented Return Status endpoint (other_apis.htm) uses /taxpayerapi/dec/v0.3/returns;
+    // try v0.3 first for GSTR-3B with fallback to v1.1 if the upstream host serves v1.1.
+    const candidates = isGstr3bStatus
+      ? [
+        { path: '/taxpayerapi/dec/v0.3/returns', apiVersion: '0.3' },
+        { path: '/taxpayerapi/dec/v1.1/returns', apiVersion: this.gstr3bApiProfile === 'current' ? '1.1' : '0.3' }
+      ]
+      : [
+        { path: '/taxpayerapi/dec/v1.1/returns', apiVersion: this.apiProfile === 'current' ? '1.1' : '0.3' }
+      ];
 
     const params = {
       action: 'RETSTATUS',
@@ -2511,33 +2652,58 @@ class TaxProProvider {
       ...(options.isSync ? { isSync: options.isSync } : {})
     };
 
-    if (this.apiProfile !== 'current') {
+    const effectiveProfile = isGstr3bStatus ? this.gstr3bApiProfile : this.apiProfile;
+    if (effectiveProfile !== 'current') {
       params.aspid = this.getAspid();
       params.authtoken = token;
     }
 
     const cleanGstin = gstin ? String(gstin).trim().toUpperCase() : '';
     const stateCd = cleanGstin.length >= 2 ? cleanGstin.slice(0, 2) : '';
-    const safeTxn = crypto.randomUUID().replace(/-/g, '').toLowerCase();
+    const ipUsr = this.getIpUsr();
 
-    const headers = {
-      aspid: this.getAspid(),
-      password: this.getPassword(),
-      'auth-token': token,
-      authtoken: token,
-      'state-cd': stateCd,
-      gstin: cleanGstin,
-      ...(cleanPeriod ? { ret_period: cleanPeriod } : {}),
-      api_version: this.apiProfile === 'current' ? '1.1' : '0.3',
-      userrole: rtnTyp,
-      rtn_typ: rtnTyp,
-      txn: safeTxn
-    };
+    let response;
+    let lastError = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const cand = candidates[i];
+      const hasNext = i < candidates.length - 1;
+      const safeTxn = crypto.randomUUID().replace(/-/g, '').toLowerCase();
+      const headers = {
+        aspid: this.getAspid(),
+        password: this.getPassword(),
+        'auth-token': token,
+        authtoken: token,
+        'state-cd': stateCd,
+        gstin: cleanGstin,
+        username,
+        ...(cleanPeriod ? { ret_period: cleanPeriod } : {}),
+        ...(ipUsr ? { 'ip-usr': ipUsr } : {}),
+        api_version: cand.apiVersion,
+        userrole: rtnTyp,
+        rtn_typ: rtnTyp,
+        txn: safeTxn
+      };
+
+      try {
+        logger.debug(`TaxPro RETSTATUS dispatched via ${cand.path} (${rtnTyp})`);
+        response = await this.httpClient.get(cand.path, { params, headers });
+        break;
+      } catch (candErr) {
+        lastError = candErr;
+        const status = candErr?.response?.status || candErr?.statusCode;
+        if (hasNext && (status === 404 || status === 405)) {
+          logger.warn(`TaxPro RETSTATUS ${cand.path} returned ${status}; falling back to ${candidates[i + 1].path}`);
+          continue;
+        }
+        throw handleTaxProError(candErr, 'trackStatus');
+      }
+    }
+
+    if (!response) {
+      throw handleTaxProError(lastError, 'trackStatus');
+    }
 
     try {
-      logger.debug('TaxPro RETSTATUS dispatched');
-
-      const response = await this.httpClient.get(path, { params, headers });
       const data = checkTaxProResponse(response.data, 'trackStatus');
 
       const innerData = data?.data && typeof data.data === 'object' ? data.data : data;
@@ -2830,6 +2996,14 @@ class TaxProProvider {
         };
       } catch (procErr) {
         logger.debug(`proceedToFile fallback after submit error note: ${safeErrorMessage(procErr)}`);
+
+        const fallbackMapped = handleTaxProError(procErr, 'proceedToFile');
+        if (
+          fallbackMapped?.errorCd &&
+          fallbackMapped.errorCd !== 'GSTNBadRequest'
+        ) {
+          throw fallbackMapped;
+        }
       }
     }
 
@@ -3373,7 +3547,7 @@ class TaxProProvider {
       };
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(gstin, username, token)
+      ? this.getCurrentGstr3bHeaders(gstin, username, token, { gstin, ret_period: period })
       : this.getLegacyGstr3bHeaders(gstin, period, token, { 'Content-Type': 'application/json' });
 
     try {
@@ -3521,7 +3695,7 @@ class TaxProProvider {
       };
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(gstin, username, token)
+      ? this.getCurrentGstr3bHeaders(gstin, username, token, { gstin, ret_period: period })
       : this.getLegacyGstr3bHeaders(gstin, period, token, { 'Content-Type': 'application/json' });
 
     // RETOFFSET takes GSTIN/period through request parameters and the offset
@@ -3545,7 +3719,13 @@ class TaxProProvider {
         }
       }
       const data = checkTaxProResponse(response.data, 'offsetGstr3b');
-      const msg = String(data?.message || data?.data?.message || '').trim();
+      const msg = String(
+        data?.message ||
+        data?.Message ||
+        data?.data?.message ||
+        data?.data?.Message ||
+        ''
+      ).trim();
 
       if (!isValidOffsetSuccessResponse(data)) {
         throw ApiError.providerError(
@@ -3563,6 +3743,7 @@ class TaxProProvider {
       logger.warn('TaxPro offsetGstr3b error details', {
         status: error.response?.status,
         data: error.response?.data ? maskSensitive(error.response.data) : undefined,
+        ...(error?.sanitizedProviderMessage ? { provider_msg: error.sanitizedProviderMessage } : {}),
         payload_keys: Object.keys(payload || {})
       });
       throw handleTaxProError(error, 'offsetGstr3b');
@@ -3626,14 +3807,12 @@ class TaxProProvider {
       ? 'body'
       : (this.evcSignOver || (this.gstr3bApiProfile === 'current' ? 'body' : 'raw'));
 
-    let requestBody;
-    let signedString;
-
     const rawParsed = typeof summaryRaw === 'string'
       ? (() => { try { return JSON.parse(summaryRaw); } catch { return null; } })()
       : summaryRaw;
     const rawTxPmt = rawParsed?.tx_pmt || rawParsed?.data?.tx_pmt;
     const rawHasPayment = Boolean(rawTxPmt?.pditc || (Array.isArray(rawTxPmt?.pdcash) && rawTxPmt.pdcash.length > 0));
+    const hasEnvelope = Boolean(rawParsed && typeof rawParsed === 'object' && (rawParsed.status_cd !== undefined || rawParsed.data !== undefined));
 
     const shouldUseBody =
       isNilReturn ||
@@ -3643,20 +3822,53 @@ class TaxProProvider {
       !summaryRaw ||
       !rawHasPayment;
 
+    const payloadVariants = [];
+    const seenBodies = new Set();
+    const pushVariant = (name, candidateStr) => {
+      if (typeof candidateStr !== 'string' || !candidateStr.trim() || seenBodies.has(candidateStr)) return;
+      seenBodies.add(candidateStr);
+      payloadVariants.push({ name, body: candidateStr, signTarget: candidateStr });
+    };
+
+    const rawCleanStr = (() => {
+      if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) return null;
+      const innerObj = rawParsed.data && typeof rawParsed.data === 'object' ? rawParsed.data : rawParsed;
+      if (!innerObj || typeof innerObj !== 'object' || Array.isArray(innerObj)) return null;
+      const cloned = { ...innerObj };
+      delete cloned.ret_status;
+      delete cloned.status_cd;
+      return JSON.stringify(cloned);
+    })();
+
     if (shouldUseBody) {
-      requestBody = validatedBody;
-      signedString = validatedBody;
+      pushVariant('body', validatedBody);
+      if (!isNilReturn) {
+        pushVariant('raw_clean', rawCleanStr);
+        if (!hasEnvelope && typeof summaryRaw === 'string') {
+          pushVariant('raw_exact', summaryRaw);
+        }
+      }
     } else {
-      requestBody = summaryRaw;
-      signedString = summaryRaw;
+      if (typeof summaryRaw === 'string') {
+        pushVariant('raw_exact', summaryRaw);
+      }
+      if (!isNilReturn) {
+        pushVariant('raw_clean', rawCleanStr);
+      }
+      pushVariant('body', validatedBody);
     }
+
+    const requestBody = payloadVariants[0]?.body || validatedBody;
+    const signedString = payloadVariants[0]?.signTarget || validatedBody;
 
     logger.debug('TaxPro GSTR-3B RETFILE fingerprint', {
       profile: this.gstr3bApiProfile,
       isNil: isNilReturn,
       bodyHash: shortHash(requestBody),
       signedHash: shortHash(signedString),
-      bodyEqualsRaw: requestBody === signedString
+      bodyEqualsRaw: requestBody === signedString,
+      variantCount: payloadVariants.length,
+      summaryKeys: summaryData && typeof summaryData === 'object' ? Object.keys(summaryData).slice(0, 14) : []
     });
 
     const params = this.gstr3bApiProfile === 'current'
@@ -3674,84 +3886,123 @@ class TaxProProvider {
     params.sid = `${cleanPan}|${cleanOtp}`;
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(gstin, username, token)
+      ? this.getCurrentGstr3bHeaders(gstin, username, token, { gstin, ret_period: period })
       : this.getLegacyGstr3bHeaders(gstin, period, token, { 'Content-Type': 'application/json' });
 
     const envMode = process.env.TAXPRO_EVC_ENCODING || process.env.TAXPRO_EVC_SIGN_MODE;
+    const defaultModes = this.gstr3bApiProfile === 'current'
+      ? ['std', 'double', 'raw', 'single_b64key', 'raw_b64key']
+      : ['double', 'std', 'raw', 'single_b64key', 'raw_b64key'];
 
     const candidateModes = options.evcMode
       ? [options.evcMode]
-      : (envMode ? [envMode] : ['double', 'std', 'raw', 'single_b64key', 'raw_b64key']);
+      : (envMode ? [envMode] : defaultModes);
 
     let lastError;
 
-    for (let modeIdx = 0; modeIdx < candidateModes.length; modeIdx++) {
-      const mode = candidateModes[modeIdx];
-      const sign = computeTaxProEvcSignature(signedString, cleanPan, cleanOtp, mode);
-      if (modeIdx > 0) {
-        headers.txn = crypto.randomUUID().replace(/-/g, '').toLowerCase();
+    for (let variantIdx = 0; variantIdx < payloadVariants.length; variantIdx++) {
+      const variant = payloadVariants[variantIdx];
+      let retryNextVariantOnChecksum = false;
+
+      for (let modeIdx = 0; modeIdx < candidateModes.length; modeIdx++) {
+        const mode = candidateModes[modeIdx];
+        const sign = computeTaxProEvcSignature(variant.signTarget, cleanPan, cleanOtp, mode);
+        if (variantIdx > 0 || modeIdx > 0) {
+          headers.txn = crypto.randomUUID().replace(/-/g, '').toLowerCase();
+        }
+
+        params.sign = sign;
+
+        try {
+          logger.debug(`TaxPro GSTR-3B RETFILE dispatched for period ${period} (mode: ${mode}, variant: ${variant.name}, Nil: ${isNilReturn})`);
+
+          let response;
+          try {
+            response = await this.httpClient.post(path, variant.body, {
+              params,
+              headers,
+              timeout: this.fileTimeoutMs,
+              transformRequest: [(data) => data]
+            });
+          } catch (postErr) {
+            if (this.gstr3bApiProfile === 'current' && postErr?.response?.status === 405) {
+              logger.warn('TaxPro GSTR-3B RETFILE POST returned 405; retrying with PUT');
+              response = await this.httpClient.put(path, variant.body, {
+                params,
+                headers,
+                timeout: this.fileTimeoutMs,
+                transformRequest: [(data) => data]
+              });
+            } else {
+              throw postErr;
+            }
+          }
+
+          const data = checkTaxProResponse(response.data, 'fileGstr3b');
+
+          const ackNum = (
+            typeof (data?.ack_num || data?.data?.ack_num) === 'string'
+              ? (data?.ack_num || data?.data?.ack_num)
+              : ''
+          ).trim();
+
+          if (!ackNum) {
+            const unconfirmed = ApiError.providerError(
+              'TaxPro RETFILE response did not include the required acknowledgement number. Filing was not confirmed.',
+              502
+            );
+
+            unconfirmed.pendingVerification = true;
+            throw unconfirmed;
+          }
+
+          return {
+            success: true,
+            arn: ackNum,
+            ack_num: ackNum,
+            data
+          };
+        } catch (error) {
+          lastError = error;
+
+          const mapped = handleTaxProError(error, 'fileGstr3b');
+          if (isNilReturn && mapped.errorCd === 'RT-3BAS1079') {
+            mapped.message =
+              'GST portal rejected Nil GSTR-3B because it found saved values or outstanding liability for this period. ' +
+              'Nil returns do not require offset; check the portal GSTR-3B summary. If any liability or saved non-zero values exist, ' +
+              'file a regular GSTR-3B and complete its offset before retrying.';
+          }
+
+          if (mapped.errorCd === 'RT-3BAS1027' && variantIdx < payloadVariants.length - 1) {
+            logger.warn(`TaxPro GSTR-3B RETFILE variant '${variant.name}' returned RT-3BAS1027 (checksum mismatch); retrying with next payload variant '${payloadVariants[variantIdx + 1].name}'...`);
+            retryNextVariantOnChecksum = true;
+            break;
+          }
+
+          if ((mapped.errorCd === 'RET13507' || mapped.errorCd === 'RT-3BAS1029' || mapped.errorCd === 'RT-3BAS-9018') && modeIdx < candidateModes.length - 1) {
+            logger.warn(`TaxPro GSTR-3B RETFILE mode '${mode}' returned ${mapped.errorCd}. Waiting 3s for portal 3BGC to settle and trying next candidate mode '${candidateModes[modeIdx + 1]}'...`);
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            continue;
+          }
+
+          const netCode = error?.code;
+          const status = error?.response?.status;
+
+          if (
+            netCode === 'ECONNABORTED' ||
+            netCode === 'ETIMEDOUT' ||
+            (typeof status === 'number' && status >= 500) ||
+            error?.pendingVerification
+          ) {
+            mapped.pendingVerification = true;
+          }
+
+          throw mapped;
+        }
       }
 
-      params.sign = sign;
-
-      try {
-        logger.debug(`TaxPro GSTR-3B RETFILE dispatched for period ${period} (mode: ${mode}, Nil: ${isNilReturn})`);
-
-        const response = await this.httpClient.post(path, requestBody, {
-          params,
-          headers,
-          timeout: this.fileTimeoutMs,
-          transformRequest: [(data) => data]
-        });
-
-        const data = checkTaxProResponse(response.data, 'fileGstr3b');
-
-        const ackNum = (
-          typeof (data?.ack_num || data?.data?.ack_num) === 'string'
-            ? (data?.ack_num || data?.data?.ack_num)
-            : ''
-        ).trim();
-
-        if (!ackNum) {
-          const unconfirmed = ApiError.providerError(
-            'TaxPro RETFILE response did not include the required acknowledgement number. Filing was not confirmed.',
-            502
-          );
-
-          unconfirmed.pendingVerification = true;
-          throw unconfirmed;
-        }
-
-        return {
-          success: true,
-          arn: ackNum,
-          ack_num: ackNum,
-          data
-        };
-      } catch (error) {
-        lastError = error;
-
-        const mapped = handleTaxProError(error, 'fileGstr3b');
-
-        if ((mapped.errorCd === 'RET13507' || mapped.errorCd === 'RT-3BAS1029' || mapped.errorCd === 'RT-3BAS-9018') && modeIdx < candidateModes.length - 1) {
-          logger.warn(`TaxPro GSTR-3B RETFILE mode '${mode}' returned ${mapped.errorCd}. Waiting 3s for portal 3BGC to settle and trying next candidate mode '${candidateModes[modeIdx + 1]}'...`);
-          await new Promise((resolve) => setTimeout(resolve, 3000));
-          continue;
-        }
-
-        const netCode = error?.code;
-        const status = error?.response?.status;
-
-        if (
-          netCode === 'ECONNABORTED' ||
-          netCode === 'ETIMEDOUT' ||
-          (typeof status === 'number' && status >= 500) ||
-          error?.pendingVerification
-        ) {
-          mapped.pendingVerification = true;
-        }
-
-        throw mapped;
+      if (!retryNextVariantOnChecksum) {
+        break;
       }
     }
 
@@ -3865,9 +4116,9 @@ class TaxProProvider {
     const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
     const cleanPeriod = (period || '').trim();
 
-    const { path, apiVersion } = this.getGstr3bRouteConfig();
+    const { path } = this.getGstr3bRouteConfig();
     const params = this.gstr3bApiProfile === 'current'
-      ? { action: 'VALID', gstin: cleanGstin, ret_period: cleanPeriod, api_version: apiVersion, userrole: 'GSTR3B', rtn_typ: 'GSTR3B' }
+      ? { action: 'VALID', gstin: cleanGstin, ret_period: cleanPeriod }
       : {
         action: 'VALID',
         aspid: this.getAspid(),
@@ -3879,7 +4130,7 @@ class TaxProProvider {
       };
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken)
+      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken, { gstin: cleanGstin, ret_period: cleanPeriod })
       : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
 
     const validateBody = buildGstr3bValidateBody(payload, cleanGstin, cleanPeriod);
@@ -3899,9 +4150,9 @@ class TaxProProvider {
     const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
     const cleanPeriod = (period || '').trim();
 
-    const { path, apiVersion } = this.getGstr3bRouteConfig();
+    const { path } = this.getGstr3bRouteConfig();
     const params = this.gstr3bApiProfile === 'current'
-      ? { action: 'CMPINT', gstin: cleanGstin, ret_period: cleanPeriod, api_version: apiVersion, userrole: 'GSTR3B', rtn_typ: 'GSTR3B' }
+      ? { action: 'CMPINT', gstin: cleanGstin, ret_period: cleanPeriod }
       : {
         action: 'CMPINT',
         aspid: this.getAspid(),
@@ -3914,11 +4165,16 @@ class TaxProProvider {
 
     const headers = this.gstr3bApiProfile === 'current'
       ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken)
-      : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
+      : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken, { 'Content-Type': 'application/json' });
+
+    const requestBody = {
+      gstin: cleanGstin,
+      ret_period: cleanPeriod
+    };
 
     try {
       logger.debug(`TaxPro GSTR-3B CMPINT dispatched for period ${cleanPeriod}`);
-      const response = await this.httpClient.post(path, {}, { params, headers });
+      const response = await this.httpClient.post(path, requestBody, { params, headers });
       const data = checkTaxProResponse(response.data, 'recomputeGstr3bInterest');
       const inner = data?.data && typeof data.data === 'object' ? data.data : data;
       const refId = getReferenceId(data, ['reference_id', 'ref_id']) || getReferenceId(inner, ['reference_id', 'ref_id']);
@@ -4038,18 +4294,23 @@ class TaxProProvider {
       action
     };
 
-    const { path, apiVersion } = this.getGstr3bRouteConfig();
+    const { path } = this.getGstr3bRouteConfig();
+    const evcSid = String(options.sid || options.signId || '').trim();
+    const evcSign = String(options.sign || '').trim();
+    const evcAuthParams = (evcSid || evcSign)
+      ? {
+        st: options.st || options.signType || 'EVC',
+        ...(evcSid ? { sid: evcSid } : {}),
+        ...(evcSign ? { sign: evcSign } : {})
+      }
+      : {};
+
     const params = this.gstr3bApiProfile === 'current'
       ? {
         action: 'SAVEOB',
         gstin: cleanGstin,
-        ret_period: cleanPeriod,
-        api_version: apiVersion,
-        userrole: 'GSTR3B',
-        rtn_typ: 'GSTR3B',
-        st: options.st || options.signType || 'EVC',
-        sid: options.sid || options.signId || '',
-        sign: options.sign || ''
+        ...(cleanPeriod ? { ret_period: cleanPeriod } : {}),
+        ...evcAuthParams
       }
       : {
         action: 'SAVEOB',
@@ -4059,13 +4320,11 @@ class TaxProProvider {
         username: cleanUser,
         ret_period: cleanPeriod,
         authtoken: cleanToken || '',
-        st: options.st || options.signType || 'EVC',
-        sid: options.sid || options.signId || '',
-        sign: options.sign || ''
+        ...evcAuthParams
       };
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken)
+      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken, { gstin: cleanGstin, ret_period: cleanPeriod })
       : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
 
     try {
@@ -4109,14 +4368,14 @@ class TaxProProvider {
 
     const { path } = this.getGstr3bRouteConfig();
     const params = this.gstr3bApiProfile === 'current'
-      ? { action: 'RCM', gstin: cleanGstin, ret_period: cleanPeriod }
+      ? { action: 'RCMCLOSINGBAL', gstin: cleanGstin }
       : {
-        action: 'RCM',
+        action: 'RCMCLOSINGBAL',
         aspid: this.getAspid(),
         password: this.getPassword(),
         gstin: cleanGstin,
         username: cleanUser,
-        ret_period: cleanPeriod,
+        ...(cleanPeriod ? { ret_period: cleanPeriod } : {}),
         authtoken: cleanToken || ''
       };
 
@@ -4125,12 +4384,43 @@ class TaxProProvider {
       : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
 
     try {
-      logger.debug(`TaxPro GSTR-3B RCM dispatched for period ${cleanPeriod}`);
+      logger.debug(`TaxPro GSTR-3B RCMCLOSINGBAL dispatched for GSTIN ${cleanGstin}`);
       const response = await this.httpClient.get(path, { params, headers });
       const data = checkTaxProResponse(response.data, 'getGstr3bLatestRcmBalance');
       return { success: true, data };
     } catch (error) {
       throw handleTaxProError(error, 'getGstr3bLatestRcmBalance');
+    }
+  }
+
+  async getGstr3bRcmOpeningBalance(gstin, period, options = {}) {
+    const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
+    const cleanPeriod = (period || '').trim();
+
+    const { path } = this.getGstr3bRouteConfig();
+    const params = this.gstr3bApiProfile === 'current'
+      ? { action: 'RCMOPNBAL', gstin: cleanGstin }
+      : {
+        action: 'RCMOPNBAL',
+        aspid: this.getAspid(),
+        password: this.getPassword(),
+        gstin: cleanGstin,
+        username: cleanUser,
+        ...(cleanPeriod ? { ret_period: cleanPeriod } : {}),
+        authtoken: cleanToken || ''
+      };
+
+    const headers = this.gstr3bApiProfile === 'current'
+      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken)
+      : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
+
+    try {
+      logger.debug(`TaxPro GSTR-3B RCMOPNBAL dispatched for GSTIN ${cleanGstin}`);
+      const response = await this.httpClient.get(path, { params, headers });
+      const data = checkTaxProResponse(response.data, 'getGstr3bRcmOpeningBalance');
+      return { success: true, data };
+    } catch (error) {
+      throw handleTaxProError(error, 'getGstr3bRcmOpeningBalance');
     }
   }
 
@@ -4164,9 +4454,9 @@ class TaxProProvider {
       breakup: normalizedBreakup
     };
 
-    const { path, apiVersion } = this.getGstr3bRouteConfig();
+    const { path } = this.getGstr3bRouteConfig();
     const params = this.gstr3bApiProfile === 'current'
-      ? { action: 'RETBKP', gstin: cleanGstin, ret_period: cleanPeriod, api_version: apiVersion, userrole: 'GSTR3B', rtn_typ: 'GSTR3B' }
+      ? { action: 'RETBKP', gstin: cleanGstin, ret_period: cleanPeriod }
       : {
         action: 'RETBKP',
         aspid: this.getAspid(),
@@ -4178,7 +4468,7 @@ class TaxProProvider {
       };
 
     const headers = this.gstr3bApiProfile === 'current'
-      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken)
+      ? this.getCurrentGstr3bHeaders(cleanGstin, cleanUser, cleanToken, { gstin: cleanGstin, ret_period: cleanPeriod })
       : this.getLegacyGstr3bHeaders(cleanGstin, cleanPeriod, cleanToken);
 
     try {
@@ -4210,6 +4500,42 @@ class TaxProProvider {
   /* Ledger & Payments (Challan)                                             */
   /* ---------------------------------------------------------------------- */
 
+  _formatLedgerDateRange(period, options = {}) {
+    const frExplicit = typeof options.frDt === 'string' ? options.frDt.trim() : '';
+    const toExplicit = typeof options.toDt === 'string' ? options.toDt.trim() : '';
+    if (frExplicit && toExplicit) {
+      return { frDt: frExplicit, toDt: toExplicit };
+    }
+    const cleanPeriod = String(period || '').trim();
+    if (!isValidPeriod(cleanPeriod)) {
+      throw ApiError.validationError('A valid MMYYYY period is required for ledger date range resolution.');
+    }
+    const month = Number(cleanPeriod.slice(0, 2));
+    const year = Number(cleanPeriod.slice(2));
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const mm = String(month).padStart(2, '0');
+    return {
+      frDt: frExplicit || `01/${mm}/${year}`,
+      toDt: toExplicit || `${String(lastDay).padStart(2, '0')}/${mm}/${year}`
+    };
+  }
+
+  _buildLedgerHeaders(cleanGstin, cleanUser, cleanToken, apiVersion, extra = {}) {
+    const ipUsr = this.getIpUsr();
+    return {
+      'state-cd': cleanGstin.slice(0, 2),
+      gstin: cleanGstin,
+      username: cleanUser || '',
+      api_version: apiVersion,
+      password: this.getPassword(),
+      aspid: this.getAspid(),
+      'auth-token': cleanToken || '',
+      txn: crypto.randomUUID().replace(/-/g, '').toLowerCase(),
+      ...(ipUsr ? { 'ip-usr': ipUsr } : {}),
+      ...extra
+    };
+  }
+
   async getCashItcBalance(gstin, period, options = {}) {
     const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
     const cleanPeriod = (period || '').trim();
@@ -4218,27 +4544,22 @@ class TaxProProvider {
 
     const params = {
       action: 'BAL',
-      aspid: this.getAspid(),
-      password: this.getPassword(),
       gstin: cleanGstin,
-      username: cleanUser,
-      authtoken: cleanToken || ''
+      ...(cleanPeriod && isValidPeriod(cleanPeriod) ? { ret_period: cleanPeriod } : {})
     };
-    if (cleanPeriod && isValidPeriod(cleanPeriod)) {
-      params.ret_period = cleanPeriod;
+    if (this.apiProfile !== 'current') {
+      params.aspid = this.getAspid();
+      params.username = cleanUser;
+      params.authtoken = cleanToken || '';
     }
 
-    const headers = {
-      'state-cd': cleanGstin.slice(0, 2),
-      gstin: cleanGstin,
-      api_version: '0.3',
-      password: this.getPassword(),
-      aspid: this.getAspid(),
-      'auth-token': cleanToken || ''
-    };
-    if (cleanPeriod && isValidPeriod(cleanPeriod)) {
-      headers.ret_period = cleanPeriod;
-    }
+    const headers = this._buildLedgerHeaders(
+      cleanGstin,
+      cleanUser,
+      cleanToken,
+      '0.3',
+      cleanPeriod && isValidPeriod(cleanPeriod) ? { ret_period: cleanPeriod } : {}
+    );
 
     try {
       logger.debug(`TaxPro Get Cash & ITC Balance dispatched for GSTIN ${cleanGstin}`);
@@ -4255,42 +4576,115 @@ class TaxProProvider {
     }
   }
 
+  async getCashLedgerDetails(gstin, period, options = {}) {
+    const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
+    if (!cleanToken) {
+      throw ApiError.sessionExpired('A current GST Portal auth token is required to fetch the electronic cash ledger.');
+    }
+
+    const { frDt, toDt } = this._formatLedgerDateRange(period, options);
+    const path = '/taxpayerapi/dec/v0.3/ledgers';
+    const params = {
+      action: 'CASH',
+      gstin: cleanGstin,
+      fr_dt: frDt,
+      to_dt: toDt
+    };
+    if (this.apiProfile !== 'current') {
+      params.aspid = this.getAspid();
+      params.username = cleanUser;
+      params.authtoken = cleanToken;
+    }
+
+    const headers = this._buildLedgerHeaders(cleanGstin, cleanUser, cleanToken, '0.3', {
+      fr_dt: frDt,
+      to_dt: toDt
+    });
+
+    try {
+      logger.debug(`TaxPro Get Cash Ledger Details (CASH v0.3) dispatched for GSTIN ${cleanGstin}`, { frDt, toDt });
+      const response = await this.httpClient.get(path, { params, headers });
+      const data = checkTaxProResponse(response.data, 'getCashLedgerDetails');
+      const payload = data?.data && typeof data.data === 'object' ? data.data : data;
+      return { success: true, data: payload };
+    } catch (error) {
+      throw handleTaxProError(error, 'getCashLedgerDetails');
+    }
+  }
+
+  async getItcLedgerDetails(gstin, period, options = {}) {
+    const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
+    if (!cleanToken) {
+      throw ApiError.sessionExpired('A current GST Portal auth token is required to fetch the electronic credit ledger.');
+    }
+
+    const { frDt, toDt } = this._formatLedgerDateRange(period, options);
+    const path = '/taxpayerapi/dec/v0.3/ledgers';
+    const params = {
+      action: 'ITC',
+      gstin: cleanGstin,
+      fr_dt: frDt,
+      to_dt: toDt
+    };
+    if (this.apiProfile !== 'current') {
+      params.aspid = this.getAspid();
+      params.username = cleanUser;
+      params.authtoken = cleanToken;
+    }
+
+    const headers = this._buildLedgerHeaders(cleanGstin, cleanUser, cleanToken, '0.3', {
+      fr_dt: frDt,
+      to_dt: toDt
+    });
+
+    try {
+      logger.debug(`TaxPro Get ITC Ledger Details (ITC v0.3) dispatched for GSTIN ${cleanGstin}`, { frDt, toDt });
+      const response = await this.httpClient.get(path, { params, headers });
+      const data = checkTaxProResponse(response.data, 'getItcLedgerDetails');
+      const payload = data?.data && typeof data.data === 'object' ? data.data : data;
+      return { success: true, data: payload };
+    } catch (error) {
+      throw handleTaxProError(error, 'getItcLedgerDetails');
+    }
+  }
+
   async getLiabilityLedgerDetails(gstin, period, options = {}) {
     const { gstin: cleanGstin, username: cleanUser, token: cleanToken } = this._identity(options, { gstin });
     const cleanPeriod = (period || '').trim();
 
-    if (!isValidPeriod(cleanPeriod)) {
+    if (!isValidPeriod(cleanPeriod) && !(options.frDt && options.toDt)) {
       throw ApiError.validationError('A valid MMYYYY period is required to fetch the GSTR-3B liability ledger.');
     }
     if (!cleanToken) {
       throw ApiError.sessionExpired('A current GST Portal auth token is required to fetch the liability ledger. Please verify OTP again.');
     }
 
+    const { frDt, toDt } = this._formatLedgerDateRange(cleanPeriod, options);
     const path = '/taxpayerapi/dec/v2.0/ledgers';
     const params = {
       action: 'TAX',
-      aspid: this.getAspid(),
-      password: this.getPassword(),
       gstin: cleanGstin,
-      username: cleanUser,
-      authtoken: cleanToken,
-      fr_dt: cleanPeriod,
-      to_dt: cleanPeriod
+      fr_dt: frDt,
+      to_dt: toDt,
+      ...(cleanPeriod && isValidPeriod(cleanPeriod) ? { ret_period: cleanPeriod } : {})
     };
-    const headers = {
-      'state-cd': cleanGstin.slice(0, 2),
-      gstin: cleanGstin,
-      api_version: '2.0',
-      password: this.getPassword(),
-      aspid: this.getAspid(),
-      'auth-token': cleanToken,
-      fr_dt: cleanPeriod,
-      to_dt: cleanPeriod
-    };
+    if (this.apiProfile !== 'current') {
+      params.aspid = this.getAspid();
+      params.username = cleanUser;
+      params.authtoken = cleanToken;
+    }
+
+    const headers = this._buildLedgerHeaders(cleanGstin, cleanUser, cleanToken, '2.0', {
+      fr_dt: frDt,
+      to_dt: toDt,
+      ...(cleanPeriod && isValidPeriod(cleanPeriod) ? { ret_period: cleanPeriod } : {})
+    });
 
     try {
-      logger.debug(`TaxPro Get Liability Ledger Details dispatched for GSTIN ${cleanGstin}`, {
-        period: cleanPeriod
+      logger.debug(`TaxPro Get Liability Ledger Details (TAX v2.0) dispatched for GSTIN ${cleanGstin}`, {
+        period: cleanPeriod,
+        frDt,
+        toDt
       });
       const response = await this.httpClient.get(path, { params, headers });
       const data = checkTaxProResponse(response.data, 'getLiabilityLedgerDetails');
@@ -4319,13 +4713,16 @@ class TaxProProvider {
       authtoken: cleanToken
     };
 
+    const ipUsr = this.getIpUsr();
     const headers = {
       aspid: this.getAspid(),
       password: this.getPassword(),
       'auth-token': cleanToken,
       gstin: cleanGstin,
+      username: cleanUser || '',
       api_version: '0.2',
       'state-cd': cleanGstin.slice(0, 2),
+      ...(ipUsr ? { 'ip-usr': ipUsr } : {}),
       txn: crypto.randomUUID().replace(/-/g, '').toLowerCase(),
       'Content-Type': 'application/json'
     };

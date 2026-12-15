@@ -6,23 +6,23 @@ export const PERMISSIONS_MAP = {
   'invoices.read': ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'],
   'invoices.create': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
   'invoices.update': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
-  'invoices.delete': ['OWNER', 'ADMIN'],
+  'invoices.delete': ['OWNER', 'ADMIN', 'CA'],
   'invoices.einvoice': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
   'invoices.ewaybill': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
 
   // Customers & Items
   'customers.read': ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'],
-  'customers.manage': ['OWNER', 'ADMIN', 'MEMBER'],
-  'customers.delete': ['OWNER', 'ADMIN'],
+  'customers.manage': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
+  'customers.delete': ['OWNER', 'ADMIN', 'CA'],
 
   'items.read': ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'],
-  'items.manage': ['OWNER', 'ADMIN', 'MEMBER'],
-  'items.delete': ['OWNER', 'ADMIN'],
+  'items.manage': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
+  'items.delete': ['OWNER', 'ADMIN', 'CA'],
 
   // Purchases & Bills
   'bills.read': ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'],
   'bills.manage': ['OWNER', 'ADMIN', 'MEMBER', 'CA'],
-  'bills.delete': ['OWNER', 'ADMIN'],
+  'bills.delete': ['OWNER', 'ADMIN', 'CA'],
 
   // GST Returns & Statutory Filings
   'returns.read': ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'CA'],

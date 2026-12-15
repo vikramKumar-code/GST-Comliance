@@ -32,13 +32,13 @@ function DrcAuditSimulator({
   const overallSafe = !isDrc01bBreached && !isDrc01cBreached && outwardDiff === 0 && itcExcess === 0;
 
   return (
-    <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
+    <div className="p-4 rounded-lg bg-white border border-slate-200/90 shadow-2xs space-y-3.5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
         <div className="flex items-center gap-2.5">
-          <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${overallSafe ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' : 'bg-amber-50 text-amber-600 border border-amber-200'
+          <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${overallSafe ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' : 'bg-amber-50 text-amber-600 border border-amber-200'
             }`}>
-            <ShieldCheck className="w-5 h-5" />
+            <ShieldCheck className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-2">

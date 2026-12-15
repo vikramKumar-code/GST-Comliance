@@ -441,7 +441,7 @@ export default function WorkspaceDropdown() {
       {/* Dropdown Menu */}
       {open && (
         <div
-          className="ct-workspace-menu absolute left-0 mt-2.5 w-[380px] sm:w-[410px] max-w-[95vw] max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-popover border border-slate-200/90 z-50 overflow-hidden animate-in text-xs"
+          className="ct-workspace-menu absolute left-0 mt-2 w-[min(390px,calc(100vw-1rem))] max-h-[85vh] flex flex-col bg-white rounded-lg shadow-popover border border-slate-200/90 z-50 overflow-hidden animate-in text-xs"
         >
           {/* Executive Header Banner */}
           <div className="px-4 py-3 bg-gradient-to-r from-navy-950 via-brand-900 to-navy-900 text-white flex items-center justify-between border-b border-brand-900/40">

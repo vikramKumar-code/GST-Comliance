@@ -19,6 +19,7 @@ export const CreditNotesPage = lazy(() => import('../../pages/CreditNotesPage'))
 export const BillsPage = lazy(() => import('../../pages/BillsPage'));
 export const ExpensesPage = lazy(() => import('../../pages/ExpensesPage'));
 export const GstReturnHubPage = lazy(() => import('../../pages/GstReturnHubPage'));
+export const GstEcoPage = lazy(() => import('../../pages/GstEcoPage'));
 export const ReturnSummaryPage = lazy(() => import('../../pages/ReturnSummaryPage'));
 export const FilingHistoryPage = lazy(() => import('../../pages/FilingHistoryPage'));
 export const ReturnDetailPage = lazy(() => import('../../pages/ReturnDetailPage'));

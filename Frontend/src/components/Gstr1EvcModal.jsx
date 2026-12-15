@@ -17,7 +17,8 @@ import {
   Clock,
   AlertTriangle,
   Info,
-  CreditCard
+  CreditCard,
+  Globe
 } from 'lucide-react';
 import { requestEvcOtp } from '../api/auth.api';
 import {
@@ -37,6 +38,14 @@ import ConfirmDialog from './common/ConfirmDialog';
 import { Link } from 'react-router-dom';
 
 const FilingCertificateModal = lazy(() => import('./FilingCertificateModal'));
+const PortalLoginCaptchaModal = lazy(() => import('./PortalLoginCaptchaModal'));
+
+function isPortalAuthRequiredError(err, errorCd) {
+  const details = err?.details || err?.data?.details || null;
+  if (details?.portalAuthRequired === true) return true;
+  const cd = String(errorCd || err?.errorCd || err?.error_cd || '').toUpperCase();
+  return cd === 'LG9053' || cd === 'CAPTCHA_REQUIRED' || cd === 'PORTAL_CREDENTIALS_MISSING';
+}
 
 /* -------------------------------------------------------------------------- */
 /* Constants / helpers                                                        */
@@ -195,6 +204,8 @@ export default function Gstr1EvcModal({
   returnType = 'GSTR1',
   summary = {},
   excludedInvoiceIds = [],
+  ecomPlatform = '',
+  ecomPlatformLabel = '',
   onSuccess,
   onPending,
   requiresOffset = false,
@@ -228,6 +239,8 @@ export default function Gstr1EvcModal({
   const [errorCd, setErrorCd] = useState(null);
   const [gstnErrorReport, setGstnErrorReport] = useState(null);
   const [shortfallDetails, setShortfallDetails] = useState(null);
+  const [portalAuthRequired, setPortalAuthRequired] = useState(false);
+  const [showPortalLoginModal, setShowPortalLoginModal] = useState(false);
   const [rateLimitRetryAfter, setRateLimitRetryAfter] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [filingResult, setFilingResult] = useState(null);
@@ -251,6 +264,11 @@ export default function Gstr1EvcModal({
       setErrorCode(null);
       setErrorCd(null);
       setShortfallDetails(null);
+      setPortalAuthRequired(false);
+      setShowPortalLoginModal(false);
+      setShortfallDetails(null);
+      setPortalAuthRequired(false);
+      setShowPortalLoginModal(false);
       setRateLimitRetryAfter(null);
       setSuccessMsg(null);
       setFilingResult(null);
@@ -305,6 +323,9 @@ export default function Gstr1EvcModal({
     setShowCloseConfirm(false);
     setErrorCode(null);
     setErrorCd(null);
+    setShortfallDetails(null);
+    setPortalAuthRequired(false);
+    setShowPortalLoginModal(false);
     setRateLimitRetryAfter(null);
     setSuccessMsg(null);
     setFilingResult(null);
@@ -340,7 +361,7 @@ export default function Gstr1EvcModal({
     onClose?.();
   }, [step, loading, resetInternalState, onClose]);
 
-  const modalRef = useFocusTrap(isOpen && !loading, handleClose);
+  const modalRef = useFocusTrap(isOpen && !loading && !showPortalLoginModal, handleClose);
 
   /* ------------------------------------------------------------------------ */
   /* Effects                                                                  */
@@ -582,7 +603,8 @@ export default function Gstr1EvcModal({
     } else {
       res = await prepareGstr1Filing(period, ids, {
         userId,
-        idempotencyKey: prepareKeyRef.current
+        idempotencyKey: prepareKeyRef.current,
+        ...(ecomPlatform ? { ecomPlatform } : {})
       });
     }
 
@@ -610,7 +632,8 @@ export default function Gstr1EvcModal({
     gstin,
     userId,
     normalizedReturnType,
-    excludedInvoiceIds
+    excludedInvoiceIds,
+    ecomPlatform
   ]);
 
   /* ------------------------------------------------------------------------ */
@@ -743,6 +766,9 @@ export default function Gstr1EvcModal({
       setError('Please enter a valid 10-character PAN (e.g., AABCP1234F).');
       setErrorCode('VALIDATION_ERROR');
       setErrorCd(null);
+      setShortfallDetails(null);
+      setPortalAuthRequired(false);
+      setShowPortalLoginModal(false);
       return;
     }
 
@@ -773,6 +799,9 @@ export default function Gstr1EvcModal({
       setError('You must accept the CGST statutory declaration before proceeding.');
       setErrorCode('VALIDATION_ERROR');
       setErrorCd(null);
+      setShortfallDetails(null);
+      setPortalAuthRequired(false);
+      setShowPortalLoginModal(false);
       return;
     }
 
@@ -787,6 +816,10 @@ export default function Gstr1EvcModal({
     setErrorCode(null);
     setErrorCd(null);
     setShortfallDetails(null);
+    setPortalAuthRequired(false);
+    setShowPortalLoginModal(false);
+    setShortfallDetails(null);
+    setPortalAuthRequired(false);
     setRateLimitRetryAfter(null);
 
     try {
@@ -835,6 +868,9 @@ export default function Gstr1EvcModal({
       setErrorCode(err?.code || null);
       setErrorCd(cd || null);
       setShortfallDetails(err?.details || err?.data?.details || null);
+      setPortalAuthRequired(
+        normalizedReturnType === 'GSTR3B' && isPortalAuthRequiredError(err, cd)
+      );
     } finally {
       setLoading(false);
     }
@@ -875,6 +911,9 @@ export default function Gstr1EvcModal({
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
+    setShortfallDetails(null);
+    setPortalAuthRequired(false);
+    setShowPortalLoginModal(false);
     setRateLimitRetryAfter(null);
 
     try {
@@ -883,6 +922,7 @@ export default function Gstr1EvcModal({
         otp: cleanOtp,
         pan: cleanPan,
         alreadyPrepared: true,
+        ...(ecomPlatform ? { ecomPlatform } : {}),
         username,
         userId,
         idempotencyKey:
@@ -992,6 +1032,9 @@ export default function Gstr1EvcModal({
       setErrorCode(err?.code || null);
       setErrorCd(cd || null);
       setShortfallDetails(err?.details || err?.data?.details || null);
+      setPortalAuthRequired(
+        normalizedReturnType === 'GSTR3B' && isPortalAuthRequiredError(err, cd)
+      );
 
       // Invalid/expired OTP => next submission should use a new file idempotency key.
       if (isInvalidOtpErrorCode(cd)) {
@@ -1032,6 +1075,9 @@ export default function Gstr1EvcModal({
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
+    setShortfallDetails(null);
+    setPortalAuthRequired(false);
+    setShowPortalLoginModal(false);
     setRateLimitRetryAfter(null);
 
     // Resend OTP means new OTP attempt; reset file key.
@@ -1049,6 +1095,9 @@ export default function Gstr1EvcModal({
       setError(null);
       setErrorCode(null);
       setErrorCd(null);
+      setShortfallDetails(null);
+      setPortalAuthRequired(false);
+      setShowPortalLoginModal(false);
       fileKeyRef.current = createReturnIdempotencyKey(
         `${normalizedReturnType.toLowerCase()}-file-evc`,
         period,
@@ -1066,6 +1115,9 @@ export default function Gstr1EvcModal({
     setError(null);
     setErrorCode(null);
     setErrorCd(null);
+    setShortfallDetails(null);
+    setPortalAuthRequired(false);
+    setShowPortalLoginModal(false);
     setRateLimitRetryAfter(null);
 
     // If form-level validation or prepare-state check failed, allow fresh prepare-filing.
@@ -1132,31 +1184,32 @@ export default function Gstr1EvcModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-labelledby="evc-modal-title"
     >
       <div
         ref={modalRef}
-        className="relative w-full max-w-lg bg-surface rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-surface-border animate-in zoom-in-95 duration-150 max-h-[90vh]"
+        className="relative w-full max-w-lg bg-surface rounded-xl shadow-2xl flex flex-col overflow-hidden border border-surface-border animate-in zoom-in-95 duration-150 max-h-[90vh]"
       >
         {/* Modal Header */}
-        <div className="px-6 py-4.5 border-b border-surface-border flex items-center justify-between bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-900 text-white shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shadow-xs">
-              <ShieldCheck className="w-5 h-5 text-indigo-400" />
+        <div className="px-4 sm:px-5 py-3.5 border-b border-surface-border flex items-center justify-between gap-3 bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-900 text-white shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-white shadow-xs shrink-0">
+              <ShieldCheck className="w-5 h-5 text-indigo-300" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 id="evc-modal-title" className="text-base font-bold text-white tracking-tight">
-                  File {normalizedReturnType === 'GSTR3B' ? 'GSTR-3B' : 'GSTR-1'} with EVC
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 id="evc-modal-title" className="text-sm sm:text-base font-bold text-white tracking-tight mb-0 leading-snug">
+                  File {normalizedReturnType === 'GSTR3B' ? 'GSTR-3B' : 'GSTR-1'}
+                  {ecomPlatformLabel ? ` (${ecomPlatformLabel})` : ''} with EVC
                 </h3>
                 <Badge variant="fintech" size="sm" className="font-mono text-[10px]">
                   Rule 26(1)
                 </Badge>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5 mb-0 leading-snug">
                 Electronic Verification Code (Aadhaar / PAN OTP)
               </p>
             </div>
@@ -1164,7 +1217,7 @@ export default function Gstr1EvcModal({
 
           <button
             type="button"
-            className="w-8 h-8 rounded-full border border-white/10 bg-white/5 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-8 h-8 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={handleClose}
             aria-label="Close modal"
             disabled={loading || step === STEPS.FILING}
@@ -1174,12 +1227,12 @@ export default function Gstr1EvcModal({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-4 flex-1">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 flex-1">
           {/* STEP 1: FORM */}
           {step === STEPS.FORM && (
-            <form onSubmit={handleRequestOtp} className="space-y-4" aria-label="EVC OTP request form">
-              <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-100 text-indigo-950 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
+            <form onSubmit={handleRequestOtp} className="space-y-3.5" aria-label="EVC OTP request form">
+              <div className="p-3.5 rounded-lg bg-indigo-50/70 border border-indigo-100 text-indigo-950 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                   <span>Return Period:</span>
                   <span className="font-mono font-bold text-indigo-900">
                     {formatPeriod(period)} ({period})
@@ -1187,7 +1240,7 @@ export default function Gstr1EvcModal({
                 </div>
 
                 {displayIncludedInvoices !== null && (
-                  <div className="flex items-center justify-between text-xs text-slate-600">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                     <span>Included Sales Invoices:</span>
                     <span className="font-mono font-bold text-slate-900">
                       {displayIncludedInvoices} Invoices
@@ -1195,14 +1248,14 @@ export default function Gstr1EvcModal({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-xs text-slate-600">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                   <span>Taxable Turnover:</span>
                   <span className="font-mono font-bold text-slate-900">
                     {displayTaxable == null ? 'Not available' : formatCurrency(displayTaxable)}
                   </span>
                 </div>
 
-                <div className="pt-2 border-t border-indigo-200/80 flex items-center justify-between text-xs">
+                <div className="pt-2 mt-1 border-t border-indigo-200/80 flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-indigo-950">Total Tax Liability:</span>
                   <span className="font-mono font-bold text-indigo-700 text-sm">
                     {displayTotalTax == null ? 'Not available' : formatCurrency(displayTotalTax)}
@@ -1210,7 +1263,7 @@ export default function Gstr1EvcModal({
                 </div>
 
                 {normalizedReturnType === 'GSTR3B' && displayEligibleItc != null && (
-                  <div className="flex items-center justify-between text-xs text-slate-600">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                     <span>Eligible ITC (Table 4):</span>
                     <span className="font-mono font-bold text-emerald-700">
                       {formatCurrency(displayEligibleItc)}
@@ -1219,8 +1272,8 @@ export default function Gstr1EvcModal({
                 )}
 
                 {(hasValidPrepare || prepareCompleted) && (
-                  <div className="pt-2 border-t border-indigo-200/80 flex items-center gap-2 text-[11px] text-emerald-700">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  <div className="pt-2 mt-1 border-t border-indigo-200/80 flex items-center gap-2 text-[11px] text-emerald-700">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       Filing is already prepared on GST portal. OTP will be used for final EVC verification.
                     </span>
@@ -1229,7 +1282,7 @@ export default function Gstr1EvcModal({
               </div>
 
               {showOffsetWarning && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
                     <strong>Offset Required:</strong> GSTR-3B liability offset will be performed during filing preparation. Please do not close this window while preparation is running.
@@ -1251,20 +1304,20 @@ export default function Gstr1EvcModal({
                     value={pan}
                     onChange={(e) => setPan(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
                     placeholder="e.g. AABCP1234F"
-                    className="w-full pl-3 pr-20 py-2.5 text-xs font-mono font-bold uppercase rounded-xl border border-surface-border focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 bg-white disabled:opacity-50"
+                    className="w-full pl-3 pr-20 py-2 text-xs font-mono font-bold uppercase rounded-lg border border-slate-300 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 bg-white disabled:opacity-50"
                     disabled={loading}
                     autoComplete="off"
                     aria-describedby="pan-help"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 font-semibold">
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 font-semibold pointer-events-none">
                     10-CHAR
                   </span>
                 </div>
-                <p id="pan-help" className="text-[11px] text-slate-400 mt-1">
+                <p id="pan-help" className="text-[11px] text-slate-500 mt-1.5 mb-0 leading-snug">
                   GSTN sends EVC OTP to the mobile/email registered with this PAN on the GST Portal.
                 </p>
                 {pan.length === 10 && pan[3] !== 'P' && (
-                  <div className="mt-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2" role="alert">
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2" role="alert">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
                       <strong>Entity PAN detected:</strong> 4th letter is '{pan[3]}'. For Companies and LLPs, GST Portal generally requires the personal PAN of the registered Director/Signatory (where the 4th letter is 'P').
@@ -1273,13 +1326,13 @@ export default function Gstr1EvcModal({
                 )}
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <label className="flex items-start gap-2.5 cursor-pointer">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <label className="flex items-start gap-2.5 cursor-pointer mb-0">
                   <input
                     type="checkbox"
                     checked={declaration}
                     onChange={(e) => setDeclaration(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                     disabled={loading}
                     aria-describedby="declaration-text"
                   />
@@ -1290,9 +1343,9 @@ export default function Gstr1EvcModal({
               </div>
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2" role="alert" aria-live="polite">
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2" role="alert" aria-live="polite">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <div>{error}</div>
                     {errorCode && (
                       <div className="mt-1 text-[10px] text-rose-500 font-mono">
@@ -1310,6 +1363,19 @@ export default function Gstr1EvcModal({
                         Retry after: {rateLimitRetryAfter}s
                       </div>
                     )}
+                    {normalizedReturnType === 'GSTR3B' &&
+                      portalAuthRequired && (
+                        <div className="mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowPortalLoginModal(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors shadow-xs cursor-pointer"
+                          >
+                            <Globe className="w-3.5 h-3.5" />
+                            <span>Login to GST Portal (CAPTCHA) &amp; Retry</span>
+                          </button>
+                        </div>
+                      )}
                     {normalizedReturnType === 'GSTR3B' &&
                       (errorCd === 'CASH_LEDGER_SHORTFALL' || errorCd === 'RT-3BGC-9017') &&
                       typeof onOpenChallan === 'function' && (
@@ -1336,7 +1402,7 @@ export default function Gstr1EvcModal({
                   <button
                     type="button"
                     onClick={() => setError(null)}
-                    className="text-rose-500 hover:text-rose-700 font-bold"
+                    className="text-rose-500 hover:text-rose-700 font-bold leading-none shrink-0"
                     aria-label="Dismiss error"
                   >
                     ×
@@ -1347,7 +1413,9 @@ export default function Gstr1EvcModal({
               <Button
                 type="submit"
                 variant="fintech"
-                className="w-full justify-center py-2.5"
+                className="w-full justify-center py-2.5 rounded-lg text-xs font-semibold"
+                leftIcon={loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : null}
+                rightIcon={!loading ? <ArrowRight className="w-4 h-4" /> : null}
                 disabled={
                   loading ||
                   !declaration ||
@@ -1356,28 +1424,16 @@ export default function Gstr1EvcModal({
                   isRateLimited
                 }
               >
-                {loading ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin mr-2" />
-                    <span>
-                      {prepareCompleted || hasValidPrepare
-                        ? 'Requesting EVC from GSTN...'
-                        : 'Preparing filing & requesting EVC...'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {prepareCompleted || hasValidPrepare
-                        ? 'Send EVC OTP to Registered Mobile'
-                        : 'Prepare Filing & Send EVC OTP'}
-                    </span>
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </>
-                )}
+                {loading
+                  ? prepareCompleted || hasValidPrepare
+                    ? 'Requesting EVC from GSTN...'
+                    : 'Preparing filing & requesting EVC...'
+                  : prepareCompleted || hasValidPrepare
+                    ? 'Send EVC OTP to Registered Mobile'
+                    : 'Prepare Filing & Send EVC OTP'}
               </Button>
 
-              <p className="text-[10px] text-slate-400 text-center">
+              <p className="text-[11px] text-slate-400 text-center mb-0 leading-snug">
                 Preparation may include GSTN RETSAVE, status polling, and for GSTR-3B liability offset.
               </p>
             </form>
@@ -1385,15 +1441,15 @@ export default function Gstr1EvcModal({
 
           {/* STEP 2: OTP */}
           {step === STEPS.OTP && (
-            <form onSubmit={handleVerifyAndFile} className="space-y-4" aria-label="EVC OTP verification form">
+            <form onSubmit={handleVerifyAndFile} className="space-y-3.5" aria-label="EVC OTP verification form">
               {successMsg && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2.5" role="status">
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2.5" role="status">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>{successMsg}</span>
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-3">
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-center space-y-2.5">
                 <label htmlFor="otp-input" className="block text-xs font-bold text-slate-800">
                   Enter EVC code:
                 </label>
@@ -1413,21 +1469,21 @@ export default function Gstr1EvcModal({
                     pattern="[A-Za-z0-9]{4,8}"
                     title="Enter 4 to 8 letters or digits"
                     placeholder="Enter code"
-                    className="w-full px-4 py-2.5 text-center text-lg font-mono font-bold tracking-widest rounded-xl border border-indigo-300 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 bg-white disabled:opacity-50"
+                    className="w-full px-3 py-2 text-center text-lg font-mono font-bold tracking-widest rounded-lg border border-indigo-300 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 bg-white disabled:opacity-50"
                     disabled={loading}
                     aria-describedby="otp-help"
                   />
                 </div>
-                <div id="otp-help" className="text-[11px] text-slate-500 flex items-center justify-center gap-2">
-                  <Info className="w-3.5 h-3.5" />
+                <div id="otp-help" className="text-[11px] text-slate-500 flex items-center justify-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 shrink-0" />
                   Enter the EVC sent to the authorized signatory
                 </div>
               </div>
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2" role="alert">
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2" role="alert">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <div>{error}</div>
                     {errorCode && (
                       <div className="mt-1 text-[10px] text-rose-500 font-mono">
@@ -1444,7 +1500,7 @@ export default function Gstr1EvcModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs pt-1">
+              <div className="flex items-center justify-between text-xs pt-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1453,6 +1509,9 @@ export default function Gstr1EvcModal({
                     setError(null);
                     setErrorCode(null);
                     setErrorCd(null);
+                    setShortfallDetails(null);
+                    setPortalAuthRequired(false);
+                    setShowPortalLoginModal(false);
                     fileKeyRef.current = null;
                   }}
                   className="text-slate-500 hover:text-slate-700 underline cursor-pointer disabled:opacity-50"
@@ -1484,20 +1543,17 @@ export default function Gstr1EvcModal({
               <Button
                 type="submit"
                 variant="fintech"
-                className="w-full justify-center py-2.5"
+                className="w-full justify-center py-2.5 rounded-lg text-xs font-semibold"
+                leftIcon={
+                  loading ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4" />
+                  )
+                }
                 disabled={loading || !otpInput.trim() || otpInput.length < 4 || isRateLimited}
               >
-                {loading ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin mr-2" />
-                    <span>Verifying EVC & Filing Return...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4 mr-2" />
-                    <span>Verify EVC & Complete Filing</span>
-                  </>
-                )}
+                {loading ? 'Verifying EVC & Filing Return...' : 'Verify EVC & Complete Filing'}
               </Button>
             </form>
           )}
@@ -1564,14 +1620,14 @@ export default function Gstr1EvcModal({
                   size="sm"
                   onClick={() => handleCheckStatus(filingResult)}
                   disabled={loading}
+                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
                 >
-                  <RefreshCw className="w-3.5 h-3.5 mr-1" />
                   Check Status
                 </Button>
 
                 <Link
                   to="/returns/filing-history"
-                  className="py-2 px-3 text-xs font-semibold rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition inline-flex items-center justify-center gap-1"
+                  className="py-1.5 px-3 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition inline-flex items-center justify-center gap-1"
                 >
                   Filing History →
                 </Link>
@@ -1590,25 +1646,25 @@ export default function Gstr1EvcModal({
 
           {/* STEP 5: SUCCESS */}
           {step === STEPS.SUCCESS && filingResult && (
-            <div className="text-center py-4 space-y-4" role="status" aria-live="polite">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 border border-emerald-300 text-emerald-700 flex items-center justify-center shadow-md animate-in zoom-in-75 duration-200">
-                <Award className="w-7 h-7 text-emerald-600" />
+            <div className="text-center py-4 space-y-3.5" role="status" aria-live="polite">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-700 flex items-center justify-center shadow-sm animate-in zoom-in-75 duration-200">
+                <Award className="w-6 h-6 text-emerald-600" />
               </div>
 
               <div>
                 <Badge variant="success" size="sm" className="mb-1.5 font-bold">
                   ✓ {normalizedReturnType === 'GSTR3B' ? 'GSTR-3B' : 'GSTR-1'} OFFICIAL FILING COMPLETE
                 </Badge>
-                <h4 className="text-lg font-bold text-slate-900 tracking-tight">
+                <h4 className="text-base font-bold text-slate-900 tracking-tight mb-0">
                   Return Successfully Filed with GSTN!
                 </h4>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-1 mb-0">
                   Your {normalizedReturnType === 'GSTR3B' ? 'GSTR-3B' : 'GSTR-1'} for period {formatPeriod(period)} has been authenticated via EVC.
                 </p>
               </div>
 
               {filingResult.localRecordSaved === false && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2" role="alert">
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2 text-left" role="alert">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
                     <strong>Local record sync failed:</strong> Return is filed on GST portal with ARN {filingResult.arn}, but local filing record could not be saved. Please contact support before retrying.
@@ -1616,7 +1672,7 @@ export default function Gstr1EvcModal({
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-left space-y-2">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-left space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 font-medium">Application Reference # (ARN):</span>
                   <button
@@ -1647,31 +1703,31 @@ export default function Gstr1EvcModal({
                 </div>
               </div>
 
-              <div className="pt-2 flex flex-wrap items-center gap-2">
+              <div className="pt-1 flex flex-wrap items-center gap-2">
                 <Button
                   variant="fintech"
                   size="sm"
                   onClick={() => setShowCert(true)}
-                  className="flex-1 justify-center bg-emerald-600 hover:bg-emerald-700 text-white"
+                  leftIcon={<Printer className="w-3.5 h-3.5" />}
+                  className="flex-1 justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg"
                 >
-                  <Printer className="w-3.5 h-3.5 mr-1" />
-                  <span>Print Certificate</span>
+                  Print Certificate
                 </Button>
                 <a
                   href="https://www.gst.gov.in"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-center transition inline-flex items-center justify-center gap-1"
+                  className="flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-center transition inline-flex items-center justify-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   View on GST Portal
                 </a>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex gap-2 pt-1">
                 <Link
                   to="/returns/filing-history"
-                  className="flex-1 py-2 text-xs font-semibold rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-center transition"
+                  className="flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-center transition inline-flex items-center justify-center"
                 >
                   Filing History →
                 </Link>
@@ -1679,7 +1735,7 @@ export default function Gstr1EvcModal({
                   variant="outline"
                   size="sm"
                   onClick={handleClose}
-                  className="px-4"
+                  className="px-4 rounded-lg"
                 >
                   Done
                 </Button>
@@ -1718,7 +1774,17 @@ export default function Gstr1EvcModal({
               </div>
 
               <div className="flex gap-2 pt-2">
-                {normalizedReturnType === 'GSTR3B' &&
+                {normalizedReturnType === 'GSTR3B' && portalAuthRequired ? (
+                  <Button
+                    variant="fintech"
+                    size="sm"
+                    onClick={() => setShowPortalLoginModal(true)}
+                    leftIcon={<Globe className="w-3.5 h-3.5" />}
+                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg"
+                  >
+                    Portal Login (CAPTCHA)
+                  </Button>
+                ) : normalizedReturnType === 'GSTR3B' &&
                   (errorCd === 'CASH_LEDGER_SHORTFALL' || errorCd === 'RT-3BGC-9017') &&
                   typeof onOpenChallan === 'function' ? (
                     <Button
@@ -1728,10 +1794,10 @@ export default function Gstr1EvcModal({
                         handleClose();
                         onOpenChallan(shortfallDetails || null);
                       }}
-                      className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
+                      leftIcon={<CreditCard className="w-3.5 h-3.5" />}
+                      className="flex-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg"
                     >
-                      <CreditCard className="w-3.5 h-3.5 mr-1" />
-                      <span>Pay Challan (PMT-06)</span>
+                      Pay Challan (PMT-06)
                     </Button>
                   ) : (
                     <Button
@@ -1761,6 +1827,31 @@ export default function Gstr1EvcModal({
           )}
         </div>
       </div>
+
+      {showPortalLoginModal && (
+        <Suspense fallback={null}>
+          <PortalLoginCaptchaModal
+            isOpen={showPortalLoginModal}
+            onClose={() => setShowPortalLoginModal(false)}
+            subtitle="Complete GST Portal CAPTCHA login so CandidTax can finish Table 6.1 offset and immediately proceed with your EVC filing."
+            onSuccess={() => {
+              setShowPortalLoginModal(false);
+              setError(null);
+              setErrorCode(null);
+              setErrorCd(null);
+              setPortalAuthRequired(false);
+              setStep(STEPS.FORM);
+              prepareKeyRef.current = null;
+              setForceRePrepare(true);
+              setPrepareCompleted(false);
+              setOffsetDone(false);
+              setTimeout(() => {
+                void handleRequestOtp();
+              }, 120);
+            }}
+          />
+        </Suspense>
+      )}
 
       {showCert && filingResult && (
         <Suspense fallback={null}>

@@ -44,6 +44,11 @@ router.post('/workspace/switch-role', auth, validate(switchRoleSchema), userAuth
 router.get('/me', auth, userAuthController.getMe);
 router.post('/extension-token', auth, userAuthController.getExtensionToken);
 router.post('/extension-portal-cookies', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.syncExtensionPortalCookies);
+router.post('/portal-login/warmup', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.warmupPortalLogin);
+router.post('/portal-login/start', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.startPortalLogin);
+router.post('/portal-login/refresh-captcha', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.refreshPortalLoginCaptcha);
+router.post('/portal-login/submit', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.submitPortalLogin);
+router.post('/portal-login/cancel', auth, workspaceRole('OWNER', 'ADMIN', 'CA'), userAuthController.cancelPortalLogin);
 
 router.post('/logout', auth, authController.logout);
 

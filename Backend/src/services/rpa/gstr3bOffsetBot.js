@@ -63,8 +63,8 @@ async function fillPortalLoginAndWait(page, context, {
     throw err;
   }
 
-  const userField = page.locator('input#username, input[name="user_name"], input[placeholder*="Username" i]').first();
-  const passField = page.locator('input[type="password"], input#user_pass, input[name="user_pass"], input[placeholder*="Password" i]').first();
+  const userField = page.locator('input#username:visible, input[name="user_name"]:visible, input[placeholder*="Username" i]:visible').first();
+  const passField = page.locator('input#user_pass:visible, input[name="user_pass"]:visible, input[type="password"]:visible, input[placeholder*="Password" i]:visible').first();
 
   await userField.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
   if (await userField.isVisible().catch(() => false)) {
@@ -82,7 +82,7 @@ async function fillPortalLoginAndWait(page, context, {
     }
   }
 
-  const captchaField = page.locator('input#captcha, input[name="captcha"], input[placeholder*="Characters" i]').first();
+  const captchaField = page.locator('input#captcha:visible, input[name="captcha"]:visible, input[placeholder*="Characters" i]:visible').first();
   if (await captchaField.isVisible({ timeout: 2000 }).catch(() => false)) {
     await captchaField.evaluate((el) => { el.style.border = '3px solid #10b981'; }).catch(() => {});
     await captchaField.focus().catch(() => {});
@@ -247,14 +247,6 @@ class Gstr3bOffsetBot {
       for (const c of rawCookies) {
         if (!c || !c.name || !c.value) continue;
         pushClean(c);
-        // If domain is specific to a subdomain (e.g. services.gst.gov.in), also provide wildcard .gst.gov.in
-        const cookieDomain = c.domain || domain;
-        if (cookieDomain !== '.gst.gov.in' && typeof cookieDomain === 'string' && cookieDomain.includes('gst.gov.in')) {
-          pushClean({
-            ...c,
-            domain: '.gst.gov.in'
-          });
-        }
       }
       return list;
     }

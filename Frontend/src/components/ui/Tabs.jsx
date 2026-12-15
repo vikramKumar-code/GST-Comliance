@@ -38,7 +38,7 @@ export function Tabs({
       className={`flex items-center gap-1 overflow-x-auto ${
         variant === 'underline'
           ? 'border-b border-slate-200'
-          : 'p-1 bg-slate-100 rounded-xl border border-slate-200/80'
+          : 'p-1 bg-slate-100 rounded-lg border border-slate-200/80'
       } ${className}`}
     >
       {tabs.map((tab, idx) => {
@@ -56,7 +56,7 @@ export function Tabs({
               tabIndex={tabTabIndex}
               onClick={() => onChange(tab.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
-              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-150 whitespace-nowrap cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600/30 ${
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600/30 ${
                 isActive
                   ? 'bg-white text-brand-900 shadow-xs font-semibold border border-slate-200/80'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/50 border border-transparent'

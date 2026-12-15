@@ -212,6 +212,18 @@ export default function PreFilingReviewModal({
 
   const { cgst: cgstLiability, sgst: sgstLiability, igst: igstLiability } = outwardHeads;
   const { cgst: cgstTable4Itc, sgst: sgstTable4Itc, igst: igstTable4Itc } = itcHeads;
+  const portalRetStatus = String(gstr3bData?.retStatus || gstr3bData?.ret_status || '').trim().toUpperCase();
+  const isAlreadyOffset = Boolean(
+    portalRetStatus === 'OFFSET' ||
+    portalRetStatus === 'FIL' ||
+    portalRetStatus === 'FILED' ||
+    (gstr3bData?.tx_pmt && (
+      Object.values(gstr3bData.tx_pmt.pditc || {}).some((v) => Number(v) > 0) ||
+      (Array.isArray(gstr3bData.tx_pmt.pdcash) && gstr3bData.tx_pmt.pdcash.some((r) =>
+        Object.entries(r || {}).some(([k, v]) => !['liab_ldg_id', 'trans_typ', 'trans_desc'].includes(k) && Number(v) > 0)
+      ))
+    ))
+  );
 
   if (!isOpen) return null;
 
@@ -482,8 +494,17 @@ export default function PreFilingReviewModal({
             </div>
           )}
 
-          {/* Statutory Cash Payable Alert for GSTR-3B */}
-          {!isGstr1 && (cashShortage > 0 || (netCashPayable > 0 && !activeLedger)) && (
+          {/* Statutory Cash Payable Alert for GSTR-3B (suppressed when already OFFSET on portal) */}
+          {!isGstr1 && isAlreadyOffset && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center gap-2.5 text-xs text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Tax liability is already <strong>OFFSET</strong> on the GST portal. Check declaration below and click <strong>Proceed to File with EVC</strong>.
+              </span>
+            </div>
+          )}
+
+          {!isGstr1 && !isAlreadyOffset && (cashShortage > 0 || (netCashPayable > 0 && !activeLedger)) && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-950 space-y-1">

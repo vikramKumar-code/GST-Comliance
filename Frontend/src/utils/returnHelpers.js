@@ -1060,30 +1060,19 @@ export function computeGstr3bOffsetPreview({
   balLiabCess = roundCurrency(balLiabCess - cessUsedForCess);
   remItcCess = roundCurrency(remItcCess - cessUsedForCess);
 
-  // Step 4: Remaining CGST/SGST ITC -> remaining IGST liability (equal split first, then extra CGST, then extra SGST)
+  // Step 4: Remaining CGST/SGST ITC -> remaining IGST liability (CGST credit must be exhausted completely before SGST per LG9079)
   let cgstUsedForIgst = 0;
   let sgstUsedForIgst = 0;
   if (balLiabIgst > 0) {
-    const halfLiab = Math.floor(Math.round(balLiabIgst * 100) / 2) / 100;
-    const equalPortion = roundCurrency(Math.min(halfLiab, remItcCgst, remItcSgst));
-    if (equalPortion > 0) {
-      balLiabIgst = roundCurrency(balLiabIgst - equalPortion * 2);
-      remItcCgst = roundCurrency(remItcCgst - equalPortion);
-      remItcSgst = roundCurrency(remItcSgst - equalPortion);
-      cgstUsedForIgst = roundCurrency(cgstUsedForIgst + equalPortion);
-      sgstUsedForIgst = roundCurrency(sgstUsedForIgst + equalPortion);
+    if (remItcCgst > 0) {
+      cgstUsedForIgst = roundCurrency(Math.min(balLiabIgst, remItcCgst));
+      balLiabIgst = roundCurrency(balLiabIgst - cgstUsedForIgst);
+      remItcCgst = roundCurrency(remItcCgst - cgstUsedForIgst);
     }
-    if (balLiabIgst > 0 && remItcCgst > 0) {
-      const extraCgst = roundCurrency(Math.min(balLiabIgst, remItcCgst));
-      balLiabIgst = roundCurrency(balLiabIgst - extraCgst);
-      remItcCgst = roundCurrency(remItcCgst - extraCgst);
-      cgstUsedForIgst = roundCurrency(cgstUsedForIgst + extraCgst);
-    }
-    if (balLiabIgst > 0 && remItcSgst > 0) {
-      const extraSgst = roundCurrency(Math.min(balLiabIgst, remItcSgst));
-      balLiabIgst = roundCurrency(balLiabIgst - extraSgst);
-      remItcSgst = roundCurrency(remItcSgst - extraSgst);
-      sgstUsedForIgst = roundCurrency(sgstUsedForIgst + extraSgst);
+    if (balLiabIgst > 0 && remItcSgst > 0 && remItcCgst <= 0) {
+      sgstUsedForIgst = roundCurrency(Math.min(balLiabIgst, remItcSgst));
+      balLiabIgst = roundCurrency(balLiabIgst - sgstUsedForIgst);
+      remItcSgst = roundCurrency(remItcSgst - sgstUsedForIgst);
     }
   }
 

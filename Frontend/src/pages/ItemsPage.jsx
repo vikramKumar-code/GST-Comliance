@@ -201,7 +201,7 @@ export default function ItemsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Page Header */}
       <PageHeader
         title="Items & HSN"
@@ -220,9 +220,9 @@ export default function ItemsPage() {
       <ErrorMessage error={error} onRetry={() => fetchItems(searchQuery, typeFilter)} />
 
       {/* Filter & Search Bar */}
-      <Card className="p-3.5 bg-slate-50/60">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 flex-1">
+      <Card className="p-3 bg-slate-50/60">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
             <SearchInput
               size="sm"
               ariaLabel="Search items and HSN codes"
@@ -230,7 +230,7 @@ export default function ItemsPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               onClear={() => setSearchQuery('')}
               placeholder="Search items by name, HSN/SAC code..."
-              className="flex-1 min-w-[220px] max-w-sm"
+              className="w-full sm:flex-1 sm:min-w-[200px] sm:max-w-sm"
             />
 
             <SegmentedControl
@@ -255,7 +255,7 @@ export default function ItemsPage() {
       {/* Items Table */}
       <Card className="overflow-hidden">
         {loading ? (
-          <div className="py-16">
+          <div className="py-10">
             <Loader message="Loading items catalog..." />
           </div>
         ) : items.length > 0 ? (

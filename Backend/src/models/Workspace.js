@@ -97,7 +97,8 @@ const workspaceSchema = new mongoose.Schema(
       username: { type: String, default: null },
       gstTokenEnc: { type: String, default: null },
       expiresAt: { type: Date, default: null },
-      cookies: { type: Array, default: [] }
+      cookies: { type: Array, default: [] },
+      storageEnc: { type: String, default: null }
     },
     gstPortalCredentials: {
       username: { type: String, trim: true, default: '' },

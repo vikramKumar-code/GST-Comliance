@@ -105,7 +105,7 @@ async function runTests() {
   const { parseFlipkartGstrReport, buildFlipkartImportPayload } = await import(parserUrl);
 
   const csvWb = XLSX.read(FLIPKART_CSV, { type: 'string' });
-  const csvReport = parseFlipkartGstrReport(csvWb);
+  const csvReport = parseFlipkartGstrReport(csvWb, XLSX);
   assert(csvReport, 'Concatenated Flipkart CSV must be detected');
   assert.strictEqual(csvReport.sellerGstin, '06APNPJ5509D1Z0');
   assert.strictEqual(csvReport.operatorGstin, '06AACCF0683K1ZL');
@@ -116,7 +116,7 @@ async function runTests() {
   assert.strictEqual(csvReport.docSeriesRows[0].to, 'LWAFJ66270000007');
 
   const multiWb = makeMultiSheetFlipkartWorkbook();
-  const multiReport = parseFlipkartGstrReport(multiWb);
+  const multiReport = parseFlipkartGstrReport(multiWb, XLSX);
   assert(multiReport, 'Multi-sheet Flipkart XLSX must be detected');
   assert.strictEqual(multiReport.totals.netTaxable, 2744.76);
 
@@ -124,7 +124,7 @@ async function runTests() {
   const clippedWb = makeMultiSheetFlipkartWorkbook();
   clippedWb.Sheets['Section 7(B)(2) in GSTR-1']['!ref'] = 'A1:A1';
   clippedWb.Sheets['Section 12 in GSTR-1']['!ref'] = 'A1';
-  const clippedReport = parseFlipkartGstrReport(clippedWb);
+  const clippedReport = parseFlipkartGstrReport(clippedWb, XLSX);
   assert(clippedReport && clippedReport.isEmpty === false, 'Clipped !ref worksheets must still read full cell coordinates');
   assert.strictEqual(clippedReport.totals.netTaxable, 2744.76);
   assert.strictEqual(clippedReport.hsnRows[0].hsn, '4911');
@@ -140,7 +140,7 @@ async function runTests() {
     ]),
     'Index'
   );
-  const emptyFkReport = parseFlipkartGstrReport(emptyFkWb);
+  const emptyFkReport = parseFlipkartGstrReport(emptyFkWb, XLSX);
   assert(emptyFkReport && emptyFkReport.isEmpty === true, 'Empty Flipkart workbook must not fall back to regular sheet parser');
 
   const built = buildFlipkartImportPayload(csvReport, { period: '112026' });

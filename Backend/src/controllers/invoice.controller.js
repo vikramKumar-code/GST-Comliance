@@ -1,4 +1,5 @@
 const Invoice = require('../models/Invoice');
+const Gstr1DocSeries = require('../models/Gstr1DocSeries');
 const AuditLog = require('../models/AuditLog');
 const ApiError = require('../utils/apiError');
 const { calculateInvoiceTotals, extractStateCode } = require('../utils/taxCalculator');
@@ -8,6 +9,29 @@ const einvoiceService = require('../services/einvoice.service');
 
 const VALID_TAX_PREFERENCES = new Set(['TAXABLE', 'NIL', 'EXEMPT', 'NON_GST']);
 const VALID_ECOM_TABLES = new Set(['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95']);
+const TZ_OFFSET_MS = Number(process.env.GST_TZ_OFFSET_MIN || 330) * 60 * 1000;
+
+function getPeriodDateBoundsIst(period) {
+  const p = String(period || '').trim();
+  if (!/^(0[1-9]|1[0-2])\d{4}$/.test(p)) return null;
+  const m = parseInt(p.slice(0, 2), 10);
+  const y = parseInt(p.slice(2), 10);
+  return {
+    $gte: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0) - TZ_OFFSET_MS),
+    $lte: new Date(Date.UTC(y, m, 1, 0, 0, 0, 0) - TZ_OFFSET_MS - 1)
+  };
+}
+
+function buildEcomPlatformFilter(cleanPlat) {
+  const regex = new RegExp(escapeRegex(cleanPlat), 'i');
+  return {
+    $or: [
+      { ecomPlatform: cleanPlat },
+      { ecomPlatform: { $in: ['', null] }, summarySource: regex },
+      { ecomPlatform: { $in: ['', null] }, notes: regex }
+    ]
+  };
+}
 
 // ✅ Helper: Clean line item strings to prevent trailing spaces in JSON
 function cleanLineItems(items) {
@@ -69,13 +93,37 @@ exports.listInvoices = async (req, res, next) => {
     const workspaceId = await resolveWorkspaceId(req);
     if (!workspaceId) throw ApiError.unauthorized('Workspace context is required.');
 
-    const { status, customerId, startDate, endDate, q, page = 1, limit = 500 } = req.query;
+    const {
+      status,
+      customerId,
+      period,
+      startDate,
+      endDate,
+      q,
+      isEcommerce,
+      ecomReportingTable,
+      ecomPlatform,
+      page = 1,
+      limit = 500
+    } = req.query;
     const filter = { workspaceId };
 
     if (status) filter.status = String(status).trim();
     if (customerId) filter.customerId = String(customerId).trim();
+    if (isEcommerce === 'true' || isEcommerce === true) filter.isEcommerce = true;
+    if (ecomReportingTable) {
+      const cleanTable = String(ecomReportingTable).trim().toUpperCase();
+      if (VALID_ECOM_TABLES.has(cleanTable)) filter.ecomReportingTable = cleanTable;
+    }
+    if (ecomPlatform) {
+      const cleanPlat = Invoice.normalizeEcomPlatform(ecomPlatform);
+      if (cleanPlat) filter.ecomPlatform = cleanPlat;
+    }
 
-    if (startDate || endDate) {
+    const periodBounds = getPeriodDateBoundsIst(period);
+    if (periodBounds) {
+      filter.invoiceDate = periodBounds;
+    } else if (startDate || endDate) {
       filter.invoiceDate = {};
       if (startDate) {
         const start = new Date(startDate);
@@ -151,7 +199,7 @@ exports.createInvoice = async (req, res, next) => {
       customerName, customerGstin, placeOfSupply, billingAddress,
       lineItems = [], status = 'Sent', notes, terms,
       isReverseCharge, isExport, exportType,
-      isEcommerce, ecomReportingTable, ecomOperatorGstin, ecomSupplierGstin
+      isEcommerce, ecomReportingTable, ecomPlatform, ecomOperatorGstin, ecomSupplierGstin
     } = req.body;
 
     if (!customerName || !customerName.trim()) throw ApiError.validationError('Customer name is required.');
@@ -186,6 +234,7 @@ exports.createInvoice = async (req, res, next) => {
 
     const cleanEcomTable = ecomReportingTable ? String(ecomReportingTable).trim().toUpperCase() : '';
     const resolvedEcomTable = VALID_ECOM_TABLES.has(cleanEcomTable) ? cleanEcomTable : '';
+    const resolvedEcomPlatform = ecomPlatform ? Invoice.normalizeEcomPlatform(ecomPlatform) : '';
     const cleanEcomOp = ecomOperatorGstin ? String(ecomOperatorGstin).trim().toUpperCase().slice(0, 15) : '';
     const cleanEcomSup = ecomSupplierGstin ? String(ecomSupplierGstin).trim().toUpperCase().slice(0, 15) : '';
 
@@ -212,8 +261,9 @@ exports.createInvoice = async (req, res, next) => {
       isReverseCharge: Boolean(isReverseCharge),
       isExport: Boolean(isExport),
       exportType: exportType ? String(exportType).trim().toUpperCase() : '',
-      isEcommerce: Boolean(isEcommerce || resolvedEcomTable || cleanEcomOp),
+      isEcommerce: Boolean(isEcommerce || resolvedEcomTable || resolvedEcomPlatform || cleanEcomOp),
       ecomReportingTable: resolvedEcomTable,
+      ecomPlatform: resolvedEcomPlatform,
       ecomOperatorGstin: cleanEcomOp,
       ecomSupplierGstin: cleanEcomSup
     };
@@ -255,7 +305,7 @@ exports.updateInvoice = async (req, res, next) => {
       invoiceNumber: customNumber, customerId, customerName, customerGstin,
       placeOfSupply, invoiceDate, dueDate, billingAddress, lineItems, status, notes, terms,
       isReverseCharge, isExport, exportType,
-      isEcommerce, ecomReportingTable, ecomOperatorGstin, ecomSupplierGstin
+      isEcommerce, ecomReportingTable, ecomPlatform, ecomOperatorGstin, ecomSupplierGstin
     } = req.body;
 
     let needsTaxRecalculation = false;
@@ -284,16 +334,20 @@ exports.updateInvoice = async (req, res, next) => {
       const nextTable = String(ecomReportingTable || '').trim().toUpperCase();
       invoice.ecomReportingTable = VALID_ECOM_TABLES.has(nextTable) ? nextTable : '';
     }
+    if (ecomPlatform !== undefined) {
+      invoice.ecomPlatform = Invoice.normalizeEcomPlatform(ecomPlatform);
+    }
     if (ecomOperatorGstin !== undefined) {
       invoice.ecomOperatorGstin = String(ecomOperatorGstin || '').trim().toUpperCase().slice(0, 15);
     }
     if (ecomSupplierGstin !== undefined) {
       invoice.ecomSupplierGstin = String(ecomSupplierGstin || '').trim().toUpperCase().slice(0, 15);
     }
-    if (isEcommerce !== undefined || ecomReportingTable !== undefined || ecomOperatorGstin !== undefined) {
+    if (isEcommerce !== undefined || ecomReportingTable !== undefined || ecomPlatform !== undefined || ecomOperatorGstin !== undefined) {
       invoice.isEcommerce = Boolean(
         (isEcommerce !== undefined ? isEcommerce : invoice.isEcommerce) ||
         invoice.ecomReportingTable ||
+        invoice.ecomPlatform ||
         invoice.ecomOperatorGstin
       );
     }
@@ -387,18 +441,37 @@ exports.deleteAllInvoices = async (req, res, next) => {
 
     const filter = { workspaceId };
     const period = req.query?.period || req.body?.period;
-    if (period && typeof period === 'string' && /^(0[1-9]|1[0-2])\d{4}$/.test(period.trim())) {
-      const p = period.trim();
-      const m = parseInt(p.slice(0, 2), 10);
-      const y = parseInt(p.slice(2), 10);
-      filter.invoiceDate = {
-        $gte: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
-        $lte: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999))
-      };
+    const cleanPeriod = period && typeof period === 'string' ? period.trim() : '';
+    const periodBounds = getPeriodDateBoundsIst(cleanPeriod);
+    if (periodBounds) {
+      filter.invoiceDate = periodBounds;
+    }
+    const ecomPlatform = req.query?.ecomPlatform || req.body?.ecomPlatform;
+    let cleanPlat = '';
+    if (ecomPlatform) {
+      cleanPlat = Invoice.normalizeEcomPlatform(ecomPlatform);
+      if (cleanPlat) {
+        Object.assign(filter, buildEcomPlatformFilter(cleanPlat));
+      }
+    }
+    const ecomReportingTable = req.query?.ecomReportingTable || req.body?.ecomReportingTable;
+    if (ecomReportingTable) {
+      const cleanTable = String(ecomReportingTable).trim().toUpperCase();
+      if (VALID_ECOM_TABLES.has(cleanTable)) filter.ecomReportingTable = cleanTable;
     }
 
     const count = await Invoice.countDocuments(filter);
-    if (count === 0) {
+    let docSeriesDeleted = 0;
+    if (cleanPeriod && cleanPlat) {
+      const dsRes = await Gstr1DocSeries.deleteMany({
+        workspaceId,
+        period: cleanPeriod,
+        source: { $regex: escapeRegex(cleanPlat), $options: 'i' }
+      }).catch(() => ({ deletedCount: 0 }));
+      docSeriesDeleted = dsRes?.deletedCount || 0;
+    }
+
+    if (count === 0 && docSeriesDeleted === 0) {
       return res.status(200).json({
         success: true,
         message: 'No local invoices found to delete in this workspace.',
@@ -406,7 +479,7 @@ exports.deleteAllInvoices = async (req, res, next) => {
       });
     }
 
-    const result = await Invoice.deleteMany(filter);
+    const result = count > 0 ? await Invoice.deleteMany(filter) : { deletedCount: 0 };
 
     await AuditLog.create({
       workspaceId,

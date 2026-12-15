@@ -14,6 +14,11 @@ const GSTN_ERROR_CATALOG = {
     statusCode: 400,
     message: 'GST Portal Error (RT-1ABC1002): Taxpayer GSTIN is null or empty. Please select an active GSTIN.'
   },
+  'RT-3BAS-9017': {
+    code: 'PROVIDER_ERROR',
+    statusCode: 502,
+    message: 'GST Portal Notice (RT-3BAS-9017): GST portal could not complete GSTR-3B processing right now. Verify that GSTR-1 and previous period GSTR-3B are filed, wait 1-2 minutes, check return status, and retry.'
+  },
   'RT-3BAS-9018': {
     code: 'PROVIDER_ERROR',
     statusCode: 502,
@@ -311,6 +316,11 @@ const GSTN_ERROR_CATALOG = {
     code: 'VALIDATION_ERROR',
     statusCode: 400,
     message: 'GST Portal Notice (RT_FIL_02): GSTR-1 is already filed for current period.'
+  },
+  'RET00009': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: 'GST Portal Notice (RET00009): Return Form is already filed for this period. Refresh filing status in Return Hub.'
   },
   'AUTH119': {
     code: 'VALIDATION_ERROR',
@@ -2278,6 +2288,11 @@ const GSTN_ERROR_CATALOG = {
     code: 'VALIDATION_ERROR',
     statusCode: 400,
     message: "GST Portal Error (LG9057): Payment amount should not exceed the outstanding liability."
+  },
+  'LG9053': {
+    code: 'VALIDATION_ERROR',
+    statusCode: 400,
+    message: "GST Portal Error (LG9053): Cash validation failed. Verify that the cash-ledger balance and cash offset amounts match the current portal liability."
   },
   'LG9017': {
     code: 'VALIDATION_ERROR',

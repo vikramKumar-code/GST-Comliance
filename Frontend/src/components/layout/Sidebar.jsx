@@ -311,6 +311,9 @@ export default function Sidebar({ isOpen, onClose }) {
                       <NavLink to="/returns" end className={subNavLinkClasses}>
                         Return Hub
                       </NavLink>
+                      <NavLink to="/returns/gst-eco" className={subNavLinkClasses}>
+                        GST(eco)
+                      </NavLink>
                       <NavLink to="/returns/summary" className={subNavLinkClasses}>
                         Return Summary
                       </NavLink>

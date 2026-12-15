@@ -43,12 +43,6 @@ export default class ErrorBoundary extends React.Component {
               A temporary display issue interrupted this screen. You can retry loading the view or return to your dashboard safely.
             </p>
 
-            {import.meta.env.DEV && this.state.error?.message && (
-              <div className="mt-4 p-3 rounded-xl bg-slate-900 text-slate-200 text-left font-mono text-[11px] overflow-x-auto max-h-32 border border-slate-800">
-                {this.state.error.message}
-              </div>
-            )}
-
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"

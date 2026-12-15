@@ -51,8 +51,8 @@ export const ReturnSelector = memo(function ReturnSelector({
         tabIndex={selectedReturn === 'gstr1' ? 0 : -1}
         onClick={() => onSelectReturn('gstr1')}
         onKeyDown={(e) => handleCardKeyDown(e, 'gstr1')}
-        className={`relative group w-full p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600/40 ${selectedReturn === 'gstr1'
-          ? 'bg-gradient-to-r from-brand-800 via-brand-700 to-brand-800 border-brand-800 text-white shadow-md ring-2 ring-brand-600/30 translate-y-[-1px]'
+        className={`relative group w-full p-3 rounded-lg border transition-all duration-150 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600/40 ${selectedReturn === 'gstr1'
+          ? 'bg-gradient-to-r from-brand-800 via-brand-700 to-brand-800 border-brand-800 text-white shadow-sm'
           : 'bg-white hover:bg-brand-50/40 border-slate-200 hover:border-brand-300 text-slate-800 hover:shadow-xs'
           }`}
       >
@@ -103,8 +103,8 @@ export const ReturnSelector = memo(function ReturnSelector({
         tabIndex={selectedReturn === 'gstr2b' ? 0 : -1}
         onClick={() => onSelectReturn('gstr2b')}
         onKeyDown={(e) => handleCardKeyDown(e, 'gstr2b')}
-        className={`relative group w-full p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600/40 ${selectedReturn === 'gstr2b'
-          ? 'bg-gradient-to-r from-accent-700 via-accent-600 to-emerald-700 border-accent-700 text-white shadow-md ring-2 ring-accent-500/30 translate-y-[-1px]'
+        className={`relative group w-full p-3 rounded-lg border transition-all duration-150 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600/40 ${selectedReturn === 'gstr2b'
+          ? 'bg-gradient-to-r from-accent-700 via-accent-600 to-emerald-700 border-accent-700 text-white shadow-sm'
           : 'bg-white hover:bg-accent-50/40 border-slate-200 hover:border-accent-300 text-slate-800 hover:shadow-xs'
           }`}
       >
@@ -151,8 +151,8 @@ export const ReturnSelector = memo(function ReturnSelector({
         tabIndex={selectedReturn === 'gstr3b' ? 0 : -1}
         onClick={() => onSelectReturn('gstr3b')}
         onKeyDown={(e) => handleCardKeyDown(e, 'gstr3b')}
-        className={`relative group w-full p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600/40 ${selectedReturn === 'gstr3b'
-          ? 'bg-gradient-to-r from-purple-700 via-indigo-700 to-brand-900 border-purple-700 text-white shadow-md ring-2 ring-purple-500/30 translate-y-[-1px]'
+        className={`relative group w-full p-3 rounded-lg border transition-all duration-150 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600/40 ${selectedReturn === 'gstr3b'
+          ? 'bg-gradient-to-r from-purple-700 via-indigo-700 to-brand-900 border-purple-700 text-white shadow-sm'
           : 'bg-white hover:bg-purple-50/40 border-slate-200 hover:border-purple-300 text-slate-800 hover:shadow-xs'
           }`}
       >
@@ -209,8 +209,8 @@ export const ReturnSelector = memo(function ReturnSelector({
         tabIndex={selectedReturn === 'gstr2x' ? 0 : -1}
         onClick={() => onSelectReturn('gstr2x')}
         onKeyDown={(e) => handleCardKeyDown(e, 'gstr2x')}
-        className={`relative group w-full p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/40 ${selectedReturn === 'gstr2x'
-          ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 border-amber-600 text-white shadow-md ring-2 ring-amber-400/30 translate-y-[-1px]'
+        className={`relative group w-full p-3 rounded-lg border transition-all duration-150 cursor-pointer text-left flex items-center justify-between overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/40 ${selectedReturn === 'gstr2x'
+          ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 border-amber-600 text-white shadow-sm'
           : 'bg-white hover:bg-amber-50/40 border-slate-200 hover:border-amber-300 text-slate-800 hover:shadow-xs'
           }`}
       >

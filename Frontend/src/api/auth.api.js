@@ -613,3 +613,68 @@ export const switchRole = async (role) => {
     role: normalizedRole
   });
 };
+
+/**
+ * Pre-warm GST Portal login standby session in background so CAPTCHA loads instantly.
+ */
+export const warmupPortalLogin = async () => {
+  return client.post('/auth/portal-login/warmup', {}, { timeout: 10000 });
+};
+
+/**
+ * Start interactive GST Portal login session & capture official CAPTCHA image.
+ */
+export const startPortalLogin = async ({ username } = {}) => {
+  const body = compact({
+    username: username ? toTrimmedString(username) : undefined
+  });
+  return client.post('/auth/portal-login/start', body, { timeout: 60000 });
+};
+
+/**
+ * Refresh official CAPTCHA image for an active portal login session.
+ */
+export const refreshPortalLoginCaptcha = async (loginSessionId) => {
+  const cleanId = toTrimmedString(loginSessionId);
+  if (!cleanId) {
+    throw validationError('loginSessionId is required.');
+  }
+  return client.post('/auth/portal-login/refresh-captcha', { loginSessionId: cleanId }, { timeout: 45000 });
+};
+
+/**
+ * Submit GST Portal username, password, and human-entered CAPTCHA.
+ */
+export const submitPortalLogin = async ({
+  loginSessionId,
+  username,
+  password,
+  captcha,
+  saveCredentials = false
+}) => {
+  const cleanId = toTrimmedString(loginSessionId);
+  const cleanCaptcha = toTrimmedString(captcha);
+  if (!cleanId) throw validationError('loginSessionId is required.');
+  if (!cleanCaptcha) throw validationError('Please enter the CAPTCHA characters.');
+
+  return client.post(
+    '/auth/portal-login/submit',
+    compact({
+      loginSessionId: cleanId,
+      username: username ? toTrimmedString(username) : undefined,
+      password: password || undefined,
+      captcha: cleanCaptcha,
+      saveCredentials: Boolean(saveCredentials)
+    }),
+    { timeout: 60000 }
+  );
+};
+
+/**
+ * Cancel an active portal login session and release browser resources.
+ */
+export const cancelPortalLogin = async (loginSessionId) => {
+  const cleanId = toTrimmedString(loginSessionId);
+  if (!cleanId) return { closed: false };
+  return client.post('/auth/portal-login/cancel', { loginSessionId: cleanId });
+};

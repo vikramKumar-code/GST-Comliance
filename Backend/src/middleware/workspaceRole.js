@@ -16,7 +16,13 @@ const workspaceRole = (...allowedRoles) => {
       // ✅ FIX 1: Case-Insensitive Role Resolution & Fallback
       let currentRole = 'NONE';
 
-      if (req.membership && req.membership.role) {
+      if (
+        req.membership &&
+        String(req.membership.subRole || '').toUpperCase() === 'CA' &&
+        String(req.membership.role || '').toUpperCase() === 'MEMBER'
+      ) {
+        currentRole = 'CA';
+      } else if (req.membership && req.membership.role) {
         currentRole = String(req.membership.role).toUpperCase();
       } else if (req.workspaceRole) {
         currentRole = String(req.workspaceRole).toUpperCase();

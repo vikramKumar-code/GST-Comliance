@@ -3,6 +3,7 @@ const AuditLog = require('../models/AuditLog');
 const ApiError = require('../utils/apiError');
 const { resolveWorkspaceId } = require('../utils/workspaceHelper');
 const { extractStateCode } = require('../utils/taxCalculator');
+const { validateImportSheetRows } = require('../utils/importSheetValidator');
 const logger = require('../utils/logger');
 
 // ✅ FIX 1: Hard limit to prevent Memory Exhaustion / DoS attacks
@@ -47,6 +48,9 @@ function sanitizeImportRow(row) {
   }
   if (typeof cleaned.ecomReportingTable === 'string') {
     cleaned.ecomReportingTable = cleaned.ecomReportingTable.trim().toUpperCase();
+  }
+  if (typeof cleaned.ecomPlatform === 'string') {
+    cleaned.ecomPlatform = cleaned.ecomPlatform.trim().toUpperCase();
   }
   if (typeof cleaned.summarySource === 'string') {
     cleaned.summarySource = cleaned.summarySource.trim().toUpperCase();
@@ -137,6 +141,11 @@ class ImportController {
         );
       }
 
+      const sheetCheck = validateImportSheetRows(rows, 'sales');
+      if (!sheetCheck.valid) {
+        throw ApiError.validationError(sheetCheck.message);
+      }
+
       const resolvedWorkspaceGstin = String(
         req.gstin || req.session?.gstin || req.workspace?.gstin || options?.sellerGstin || ''
       ).trim().toUpperCase();
@@ -211,6 +220,11 @@ class ImportController {
         throw ApiError.validationError(
           `Bulk import is limited to ${MAX_BULK_IMPORT_ROWS} rows per request to ensure system stability. Please split your file into smaller batches.`
         );
+      }
+
+      const sheetCheck = validateImportSheetRows(rows, 'bills');
+      if (!sheetCheck.valid) {
+        throw ApiError.validationError(sheetCheck.message);
       }
 
       const buyerGstin = req.gstin || req.session?.gstin || '';

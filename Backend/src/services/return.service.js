@@ -1128,6 +1128,8 @@ class ReturnService {
         totals: { ...ZERO_TOTALS },
         isNil: true,
         isnil: 'Y',
+        retStatus: doc.ret_status || doc.status_cd || undefined,
+        ret_status: doc.ret_status || doc.status_cd || undefined,
         sup_details: null,
         itc_elg: null,
         fetchedAt: new Date().toISOString()
@@ -1302,6 +1304,8 @@ class ReturnService {
         liab_breakup: doc.liab_breakup,
         isNil: portalNil,
         isnil: portalNil ? 'Y' : undefined,
+        retStatus: doc.ret_status || doc.status_cd || undefined,
+        ret_status: doc.ret_status || doc.status_cd || undefined,
         fetchedAt: new Date().toISOString()
       };
     }

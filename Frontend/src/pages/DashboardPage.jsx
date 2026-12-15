@@ -70,10 +70,10 @@ export default function DashboardPage() {
   const hasGstin = Boolean(user?.gstin || dashboardData?.gstin);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Super Admin / Platform Owner Quick Navigation Banner */}
       {user?.isSuperAdmin && (
-        <div className="rounded-2xl p-4 bg-gradient-to-r from-amber-500/10 via-amber-500/20 to-orange-500/10 border border-amber-300 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+        <div className="rounded-lg p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/20 to-orange-500/10 border border-amber-300 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
               <Crown className="w-5 h-5 text-white" />
@@ -90,7 +90,7 @@ export default function DashboardPage() {
           </div>
           <Link
             to="/admin"
-            className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-md shadow-amber-900/20 transition-all hover:scale-[1.02]"
+            className="shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm transition-colors"
           >
             <span>Open Super Admin Deck</span>
             <ArrowRight className="w-4 h-4" />
@@ -147,7 +147,7 @@ export default function DashboardPage() {
       )}
 
       {loading ? (
-        <div className="py-16">
+        <div className="py-10">
           <Loader message="Loading business metrics and return records..." />
         </div>
       ) : (
@@ -155,7 +155,7 @@ export default function DashboardPage() {
           {/* ====================================================================
               4 KEY BUSINESS & TAX METRIC CARDS (Ramp / Stripe Style)
               ==================================================================== */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
             {/* Card 1: Total Sales Invoices */}
             <MetricCard
               title="Total Sales (Invoices)"
@@ -294,7 +294,7 @@ export default function DashboardPage() {
           {/* ====================================================================
               TWO-COLUMN LAYOUT: RECENT INVOICES & STATUTORY RETURNS
               ==================================================================== */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Left 2 Cols: Recent Sales Invoices */}
             <div className="lg:col-span-2">
               <Card className="overflow-hidden">

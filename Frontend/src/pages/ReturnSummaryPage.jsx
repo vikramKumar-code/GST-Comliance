@@ -82,7 +82,7 @@ export default function ReturnSummaryPage() {
   const periods = summaryData?.availablePeriods || summaryData?.data?.availablePeriods || [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="GST Return Summary"
         subtitle="Unified monthly tax liabilities, ITC status, and portal filing tracker."
@@ -105,7 +105,7 @@ export default function ReturnSummaryPage() {
       <ErrorMessage error={error} onRetry={() => fetchSummary(period)} />
 
       {loading && (
-        <div className="py-12 bg-white rounded-2xl border border-surface-border text-center">
+        <div className="py-10 bg-white rounded-lg border border-surface-border text-center">
           <Loader message="Fetching unified return summary..." />
         </div>
       )}

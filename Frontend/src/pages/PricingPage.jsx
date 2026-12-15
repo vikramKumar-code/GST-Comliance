@@ -318,11 +318,11 @@ export default function PricingPage() {
       )}
 
       {loading ? (
-        <div className="py-12">
+        <div className="py-10">
           <Loader message="Loading subscription plans and pricing..." />
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
           {plans.map((plan) => {
             const isCurrent = currentPlanId === plan.id;
             const price =
@@ -333,7 +333,7 @@ export default function PricingPage() {
             return (
               <Card
                 key={plan.id}
-                className={`relative flex flex-col p-6 transition-shadow ${
+                className={`relative flex flex-col p-4 sm:p-5 transition-shadow ${
                   plan.popular
                     ? 'border-2 border-brand-700 shadow-card-hover ring-1 ring-brand-600/15'
                     : 'border-slate-200'
@@ -408,11 +408,11 @@ export default function PricingPage() {
       )}
 
       {/* FAQ Section */}
-      <Card className="p-6 bg-slate-50/70">
-        <h2 className="text-base font-bold text-slate-900 text-center mb-5">
+      <Card className="p-4 sm:p-5 bg-slate-50/70">
+        <h2 className="text-base font-bold text-slate-900 text-center mb-4">
           Frequently Asked Questions
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {[
             {
               q: 'How does GST billing work for my subscription?',

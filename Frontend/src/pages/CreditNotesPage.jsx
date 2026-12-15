@@ -272,7 +272,7 @@ export default function CreditNotesPage() {
   }, [notes]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Credit & Debit Notes (Table 9B)"
         subtitle="Issue GST-compliant Credit & Debit Notes against sales invoices to adjust outward tax liability in GSTR-1."
@@ -300,7 +300,7 @@ export default function CreditNotesPage() {
       <ErrorMessage error={error} onRetry={fetchNotes} />
 
       {/* METRIC CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
         <MetricCard
           title="Total Credit Notes"
           value={metrics.countCredit}
@@ -328,7 +328,7 @@ export default function CreditNotesPage() {
       </div>
 
       {/* SEARCH AND FILTERS */}
-      <div className="p-4 bg-white rounded-xl border border-surface-border shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="p-3 bg-white rounded-lg border border-surface-border shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
         <SearchInput
           size="sm"
           ariaLabel="Search credit and debit notes"
@@ -363,7 +363,7 @@ export default function CreditNotesPage() {
 
       {/* TABLE */}
       {loading ? (
-        <div className="py-12 bg-white rounded-2xl border border-surface-border text-center">
+        <div className="py-10 bg-white rounded-lg border border-surface-border text-center">
           <Loader message="Loading Table 9B Credit & Debit Notes..." />
         </div>
       ) : filteredNotes.length === 0 ? (

@@ -14,18 +14,25 @@ import {
   BookOpen,
   UploadCloud,
   Sparkles,
-  X
+  Globe,
+  KeyRound,
+  X,
+  Edit3
 } from 'lucide-react';
 import Button from '../ui/Button';
 import { ActionMenu } from '../ui/ActionMenu';
 import MetricCard from '../ui/MetricCard';
 import { formatCurrency, formatDate, formatPeriod } from '../../utils/format';
 import { computeGstr3bHubPreview } from '../../utils/returnHelpers';
-import { getCashLedgerBalance, saveGstr3b } from '../../api/returns.api';
+import { getCashLedgerBalance, saveGstr3b, offsetGstr3b, runGstr3bRpaOffset } from '../../api/returns.api';
+import { useAuth } from '../../context/AuthContext';
 
 const ChallanModal = lazy(() => import('./ChallanModal'));
 const OpeningBalanceModal = lazy(() => import('./OpeningBalanceModal'));
 const Gstr3bPortalToolsModal = lazy(() => import('./Gstr3bPortalToolsModal'));
+const Gstr3bTableEditorModal = lazy(() => import('./Gstr3bTableEditorModal'));
+const PortalLoginCaptchaModal = lazy(() => import('../PortalLoginCaptchaModal'));
+const Gstr3bPortalFilingModal = lazy(() => import('../Gstr3bPortalFilingModal'));
 
 /**
  * GSTR-3B summary view with In-App Challan (PMT-06) and Live Cash/ITC Ledger reconciliation
@@ -67,6 +74,7 @@ export function Gstr3bView({
   fetchGstr3bData,
   onOpenNilModal,
   onOpenEvcModal,
+  onOpenPortalFilingModal,
   outwardLiability,
   rcmLiability,
   g3bItcAvailable,
@@ -74,16 +82,87 @@ export function Gstr3bView({
   gstr3bReadyFiling = null,
   onFetchGstr3b,
 }) {
+  const { user } = useAuth();
   const [isChallanModalOpen, setIsChallanModalOpen] = useState(false);
   const [isOpeningBalanceModalOpen, setIsOpeningBalanceModalOpen] = useState(false);
   const [isPortalToolsOpen, setIsPortalToolsOpen] = useState(false);
+  const [isPortalLoginOpen, setIsPortalLoginOpen] = useState(false);
+  const [isLocalPortalFilingOpen, setIsLocalPortalFilingOpen] = useState(false);
+  const [localPortalFilingIsNil, setLocalPortalFilingIsNil] = useState(false);
+  const [pendingRpaAfterLogin, setPendingRpaAfterLogin] = useState(false);
+  const [runningRpaOffset, setRunningRpaOffset] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [offsettingApi, setOffsettingApi] = useState(false);
+  const [localOffsetConfirmed, setLocalOffsetConfirmed] = useState(false);
+  const [isTableEditorOpen, setIsTableEditorOpen] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState(null);
   const [saveErrorMsg, setSaveErrorMsg] = useState(null);
   const savingDraftLockRef = useRef(false);
+  const offsetLockRef = useRef(false);
+
+  const [prevPeriodKey, setPrevPeriodKey] = useState(period || '');
+  if ((period || '') !== prevPeriodKey) {
+    setPrevPeriodKey(period || '');
+    setLocalOffsetConfirmed(false);
+    setSaveSuccessMsg(null);
+    setSaveErrorMsg(null);
+  }
 
   const is3bFiled = Boolean(gstr3bFiling && (gstr3bFiling.arn || String(gstr3bFiling.status || '').toUpperCase() === 'FILED'));
-  const is3bDraftSaved = Boolean(!is3bFiled && gstr3bReadyFiling);
+  const portalRetStatus = String(gstr3bData?.retStatus || gstr3bData?.ret_status || '').trim().toUpperCase();
+  const hasPortalTxPmtOffset = useMemo(() => {
+    const txPmt = gstr3bData?.tx_pmt;
+    if (!txPmt || typeof txPmt !== 'object') return false;
+    const hasPositiveEntry = (rows) => {
+      const list = Array.isArray(rows) ? rows : (rows && typeof rows === 'object' ? [rows] : []);
+      return list.some((row) =>
+        Object.entries(row || {}).some(([k, v]) => {
+          if (k === 'liab_ldg_id' || k === 'trans_typ' || k === 'trans_desc') return false;
+          const n = Number(v);
+          return Number.isFinite(n) && n > 0;
+        })
+      );
+    };
+    return hasPositiveEntry(txPmt.pditc) || hasPositiveEntry(txPmt.pdcash);
+  }, [gstr3bData]);
+
+  const is3bOffsetDone = Boolean(
+    is3bFiled ||
+    localOffsetConfirmed ||
+    portalRetStatus === 'OFFSET' ||
+    portalRetStatus === 'FIL' ||
+    portalRetStatus === 'FILED' ||
+    hasPortalTxPmtOffset ||
+    gstr3bFiling?.offsetDetails?.offsetDate
+  );
+  const is3bDraftSaved = Boolean(!is3bFiled && (gstr3bReadyFiling || portalRetStatus === 'SAVED' || is3bOffsetDone));
+
+  const handleRunRpaOffset = async () => {
+    if (runningRpaOffset || is3bFiled) return;
+    setRunningRpaOffset(true);
+    setSaveSuccessMsg(null);
+    setSaveErrorMsg(null);
+    try {
+      const res = await runGstr3bRpaOffset(period);
+      setSaveSuccessMsg(res?.message || 'GSTR-3B Table 6.1 offset completed on GST portal.');
+      if (fetchGstr3bData) {
+        fetchGstr3bData(period);
+      } else if (onFetchGstr3b) {
+        onFetchGstr3b();
+      }
+    } catch (err) {
+      const details = err?.details || err?.data?.details || null;
+      const cd = String(err?.errorCd || err?.error_cd || '').toUpperCase();
+      if (details?.portalAuthRequired || cd === 'CAPTCHA_REQUIRED' || cd === 'PORTAL_CREDENTIALS_MISSING') {
+        setPendingRpaAfterLogin(true);
+        setIsPortalLoginOpen(true);
+      } else {
+        setSaveErrorMsg(err?.message || 'Unable to complete GSTR-3B Table 6.1 portal offset.');
+      }
+    } finally {
+      setRunningRpaOffset(false);
+    }
+  };
 
   const handleSaveDraft = async () => {
     if (savingDraftLockRef.current || is3bFiled) return;
@@ -135,9 +214,9 @@ export function Gstr3bView({
     }
   }, [period, gstin]);
 
-  // Auto-fetch live ledger balance when period/gstin cache is missing
+  // Auto-fetch live ledger balance when GSP API session is active and cache is missing
   useEffect(() => {
-    if (!period || !gstin) return undefined;
+    if (!period || !gstin || !user?.hasPortalSession) return undefined;
     const cached = readCachedCashLedger(gstin, period);
     if (cached) return undefined;
 
@@ -148,7 +227,7 @@ export function Gstr3bView({
     return () => {
       cancelled = true;
     };
-  }, [period, gstin, fetchCashLedger]);
+  }, [period, gstin, user?.hasPortalSession, fetchCashLedger]);
 
   // Unified PMT-02/PMT-05 balance extraction + Rule 88A + Rule 86A + Section 49(4) RCM + Interest/Late Fee
   const {
@@ -206,6 +285,8 @@ export function Gstr3bView({
     surplusIgst,
     surplusCess,
     totalSurplusItc,
+    outwardHeads,
+    rcmHeads,
     itcHeads
   } = useMemo(
     () =>
@@ -225,11 +306,58 @@ export function Gstr3bView({
   const totalTable4Itc = itcHeads.totalTax;
 
   const isSufficient = cashLedger != null && totalShortage === 0;
+  const needsCashOrItcOffset = Boolean(
+    totalLiability > 0 ||
+    totalInterestPayable > 0 ||
+    totalLateFeePayable > 0 ||
+    totalNetCashNeeded > 0
+  );
   const hasNonNil3bActivity =
     Number(outwardLiability || 0) > 0 ||
     Number(rcmLiability || 0) > 0 ||
     Number(g3bItcAvailable || 0) > 0 ||
     totalLiability > 0;
+
+  const handleApiOffset = async () => {
+    if (offsetLockRef.current || is3bFiled || is3bOffsetDone) return;
+    if (totalShortage > 0) {
+      setIsChallanModalOpen(true);
+      return;
+    }
+    offsetLockRef.current = true;
+    setOffsettingApi(true);
+    setSaveSuccessMsg(null);
+    setSaveErrorMsg(null);
+    try {
+      const res = await offsetGstr3b(period, undefined, { usePortalSummary: true });
+      const inner = res?.result || res;
+      if (inner?.alreadyOffset || !inner?.skipped) {
+        setLocalOffsetConfirmed(true);
+        setSaveSuccessMsg(
+          inner?.message ||
+          res?.message ||
+          'GSTR-3B tax liability offset completed on GST portal (Status: OFFSET). Proceed to Step 3 to file with EVC.'
+        );
+      } else {
+        setSaveErrorMsg(
+          inner?.message ||
+          res?.message ||
+          'Offset was skipped because GST portal RETSUM shows ₹0 liability. Save edited tables via RETSAVE first if liability exists.'
+        );
+      }
+      if (fetchGstr3bData) {
+        fetchGstr3bData(period);
+      } else if (onFetchGstr3b) {
+        onFetchGstr3b();
+      }
+      fetchCashLedger(true);
+    } catch (err) {
+      setSaveErrorMsg(err?.message || 'Unable to offset GSTR-3B liability right now.');
+    } finally {
+      offsetLockRef.current = false;
+      setOffsettingApi(false);
+    }
+  };
 
   const handleRefresh = () => {
     if (fetchGstr3bData) {
@@ -253,6 +381,16 @@ export function Gstr3bView({
         totalSurplusItc
       });
     }
+  };
+
+  const handlePortalFiling = (isNilMode = false) => {
+    if (is3bFiled) return;
+    if (onOpenPortalFilingModal) {
+      onOpenPortalFilingModal(Boolean(isNilMode));
+      return;
+    }
+    setLocalPortalFilingIsNil(Boolean(isNilMode));
+    setIsLocalPortalFilingOpen(true);
   };
 
   return (
@@ -323,6 +461,29 @@ export function Gstr3bView({
                       icon: Sparkles,
                       onClick: () => setIsPortalToolsOpen(true),
                     },
+                    {
+                      id: 'portal-login-captcha',
+                      label: 'GST Portal Login (CAPTCHA)',
+                      icon: Globe,
+                      onClick: () => {
+                        setPendingRpaAfterLogin(false);
+                        setIsPortalLoginOpen(true);
+                      },
+                    },
+                    {
+                      id: 'portal-file-3b',
+                      label: 'File GSTR-3B via Portal (CAPTCHA + EVC)',
+                      icon: ShieldCheck,
+                      onClick: () => handlePortalFiling(false),
+                      disabled: otherReturnsLoading,
+                    },
+                    {
+                      id: 'portal-table6-offset',
+                      label: runningRpaOffset ? 'Posting Table 6.1...' : 'Post Credit via Portal (Table 6.1)',
+                      icon: KeyRound,
+                      onClick: handleRunRpaOffset,
+                      disabled: runningRpaOffset || otherReturnsLoading,
+                    },
                   ]}
                 />
                 <Button
@@ -344,11 +505,18 @@ export function Gstr3bView({
                   ariaLabel="GSTR-3B actions"
                   items={[
                     {
+                      id: 'edit-save-3b',
+                      label: 'Edit Tables & Save (RETSAVE)',
+                      icon: Edit3,
+                      onClick: () => setIsTableEditorOpen(true),
+                      disabled: otherReturnsLoading,
+                    },
+                    {
                       id: 'save-3b',
-                      label: savingDraft ? 'Saving 3B...' : 'Save 3B (RETSAVE)',
+                      label: savingDraft ? 'Saving 3B...' : 'Quick Save 3B Draft (RETSAVE)',
                       icon: UploadCloud,
                       onClick: handleSaveDraft,
-                      disabled: savingDraft || otherReturnsLoading,
+                      disabled: savingDraft || otherReturnsLoading || is3bOffsetDone,
                     },
                     {
                       id: 'pay-challan',
@@ -386,6 +554,29 @@ export function Gstr3bView({
                       icon: Sparkles,
                       onClick: () => setIsPortalToolsOpen(true),
                     },
+                    {
+                      id: 'portal-login-captcha',
+                      label: 'GST Portal Login (CAPTCHA)',
+                      icon: Globe,
+                      onClick: () => {
+                        setPendingRpaAfterLogin(false);
+                        setIsPortalLoginOpen(true);
+                      },
+                    },
+                    {
+                      id: 'portal-file-3b',
+                      label: 'File GSTR-3B via Portal (CAPTCHA + EVC)',
+                      icon: ShieldCheck,
+                      onClick: () => handlePortalFiling(false),
+                      disabled: otherReturnsLoading,
+                    },
+                    {
+                      id: 'portal-table6-offset',
+                      label: runningRpaOffset ? 'Posting Table 6.1...' : 'Post Credit via Portal (Table 6.1)',
+                      icon: KeyRound,
+                      onClick: handleRunRpaOffset,
+                      disabled: runningRpaOffset || otherReturnsLoading,
+                    },
                   ]}
                 />
 
@@ -422,6 +613,106 @@ export function Gstr3bView({
           </div>
         </div>
       </div>
+
+      {/* GSTR-3B 3-Step Portal Workflow Bar */}
+      {gstr3bData && !is3bFiled && (
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
+            <span className="text-xs font-bold text-slate-800">
+              GSTR-3B Guided Filing Workflow (Portal Sequence)
+            </span>
+            <span className="text-[11px] text-slate-500">
+              1. Edit &amp; Save Tables &rarr; 2. Offset Liability &rarr; 3. File with EVC
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {/* Step 1 */}
+            <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-800">1. View / Edit &amp; Save Tables</div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  3.1 Tax: {formatCurrency(totalLiability)} • ITC: {formatCurrency(totalTable4Itc)}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsTableEditorOpen(true)}
+                disabled={otherReturnsLoading}
+                className="shrink-0 h-8 text-[11px] bg-white"
+              >
+                <Edit3 className="w-3 h-3 mr-1" />
+                <span>{is3bOffsetDone ? 'View Tables' : 'Edit & Save'}</span>
+              </Button>
+            </div>
+
+            {/* Step 2 */}
+            <div className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 ${is3bOffsetDone ? 'border-emerald-200 bg-emerald-50/70' : totalShortage > 0 ? 'border-amber-200 bg-amber-50/70' : 'border-purple-200 bg-purple-50/50'}`}>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-800">2. Offset Liability (RETOFFSET)</div>
+                <div className="text-[11px] text-slate-600 truncate">
+                  {is3bOffsetDone
+                    ? 'Portal Status: OFFSET completed'
+                    : totalShortage > 0
+                      ? `Challan Needed: ${formatCurrency(totalShortage)}`
+                      : `Net Cash: ${formatCurrency(totalNetCashNeeded)}`}
+                </div>
+              </div>
+              {is3bOffsetDone ? (
+                <span className="shrink-0 px-2 py-1 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  ✓ Offset Done
+                </span>
+              ) : totalShortage > 0 ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setIsChallanModalOpen(true)}
+                  className="shrink-0 h-8 text-[11px] bg-amber-600 hover:bg-amber-700 border-amber-700"
+                >
+                  <CreditCard className="w-3 h-3 mr-1" />
+                  <span>Pay Challan</span>
+                </Button>
+              ) : needsCashOrItcOffset ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleApiOffset}
+                  disabled={offsettingApi || otherReturnsLoading}
+                  className="shrink-0 h-8 text-[11px] bg-indigo-600 hover:bg-indigo-700 border-indigo-700"
+                >
+                  <KeyRound className={`w-3 h-3 mr-1 ${offsettingApi ? 'animate-spin' : ''}`} />
+                  <span>{offsettingApi ? 'Offsetting...' : 'Offset Liability'}</span>
+                </Button>
+              ) : (
+                <span className="shrink-0 px-2 py-1 rounded text-[11px] font-semibold bg-slate-100 text-slate-600">
+                  No Liability
+                </span>
+              )}
+            </div>
+
+            {/* Step 3 */}
+            <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-800">3. File GSTR-3B (EVC OTP)</div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {is3bOffsetDone ? 'Offset verified • Ready for EVC' : 'Verify summary & submit EVC'}
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleEvc}
+                disabled={otherReturnsLoading}
+                className="shrink-0 h-8 text-[11px] bg-purple-700 hover:bg-purple-800 border-purple-800"
+              >
+                <ShieldCheck className="w-3 h-3 mr-1" />
+                <span>File with EVC</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Save Draft Notifications */}
       {saveSuccessMsg && (
@@ -493,7 +784,12 @@ export function Gstr3bView({
           </div>
 
           {/* Status Badge */}
-          {cashLedger ? (
+          {is3bOffsetDone ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Liability Offset Completed on Portal</span>
+            </span>
+          ) : cashLedger ? (
             isSufficient ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -557,24 +853,33 @@ export function Gstr3bView({
           </div>
 
           {/* Settlement Requirement */}
-          <div className={`p-3 rounded-lg border space-y-1.5 ${totalShortage > 0 ? 'bg-amber-50/60 border-amber-200' : 'bg-emerald-50/60 border-emerald-200'}`}>
+          <div className={`p-3 rounded-lg border space-y-1.5 ${is3bOffsetDone ? 'bg-emerald-50/60 border-emerald-200' : totalShortage > 0 ? 'bg-amber-50/60 border-amber-200' : 'bg-emerald-50/60 border-emerald-200'}`}>
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700">Net Tax Payable (Cash)</span>
-              <span className={`font-bold font-mono ${totalShortage > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>
+              <span className={`font-bold font-mono ${!is3bOffsetDone && totalShortage > 0 ? 'text-amber-800' : 'text-emerald-800'}`}>
                 {formatCurrency(totalNetCashNeeded)}
               </span>
             </div>
             <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/60 flex items-center justify-between">
-              <span>Shortage: <strong className={totalShortage > 0 ? 'text-amber-800 font-bold' : 'text-emerald-700'}>{formatCurrency(totalShortage)}</strong></span>
-              {totalShortage > 0 ? (
-                <button
-                  onClick={() => setIsChallanModalOpen(true)}
-                  className="text-purple-700 hover:text-purple-900 font-semibold underline text-[11px]"
-                >
-                  Pay via Challan &rarr;
-                </button>
+              {is3bOffsetDone ? (
+                <>
+                  <span>Status: <strong className="text-emerald-700">Offset Completed</strong></span>
+                  <span className="text-emerald-700 font-medium">Ready for EVC</span>
+                </>
               ) : (
-                <span className="text-emerald-700 font-medium">Ready for offset</span>
+                <>
+                  <span>Shortage: <strong className={totalShortage > 0 ? 'text-amber-800 font-bold' : 'text-emerald-700'}>{formatCurrency(totalShortage)}</strong></span>
+                  {totalShortage > 0 ? (
+                    <button
+                      onClick={() => setIsChallanModalOpen(true)}
+                      className="text-purple-700 hover:text-purple-900 font-semibold underline text-[11px]"
+                    >
+                      Pay via Challan &rarr;
+                    </button>
+                  ) : (
+                    <span className="text-emerald-700 font-medium">Ready for offset</span>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -618,6 +923,79 @@ export function Gstr3bView({
           variant={totalShortage > 0 ? 'warning' : 'default'}
           icon={Zap}
         />
+      </div>
+
+      {/* Compact GSTR-3B Return Tables Summary (3.1, 4, 5.1) */}
+      <div className="bg-white rounded-xl border border-surface-border overflow-hidden shadow-xs">
+        <div className="px-3.5 py-2.5 bg-slate-50 border-b border-surface-border flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Scale className="w-4 h-4 text-purple-700" />
+            <span className="text-xs font-bold text-slate-800">
+              GSTR-3B Table Summary (3.1 Outward/RCM, 4 ITC, 5.1 Interest)
+            </span>
+          </div>
+          {!is3bFiled && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsTableEditorOpen(true)}
+              className="h-7 px-2.5 text-[11px] bg-white"
+            >
+              <Edit3 className="w-3 h-3 mr-1" />
+              <span>{is3bOffsetDone ? 'View Tables' : 'Edit & Save Tables'}</span>
+            </Button>
+          )}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-slate-50/70 text-slate-600 font-semibold border-b border-surface-border">
+              <tr>
+                <th className="py-2 px-3.5">GSTR-3B Section</th>
+                <th className="py-2 px-3 text-right">Taxable Value</th>
+                <th className="py-2 px-3 text-right">IGST</th>
+                <th className="py-2 px-3 text-right">CGST</th>
+                <th className="py-2 px-3 text-right">SGST</th>
+                <th className="py-2 px-3 text-right">Cess</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              <tr className="hover:bg-slate-50/50">
+                <td className="py-2 px-3.5 font-medium text-slate-800">3.1(a)/(b) Outward Taxable &amp; Zero-Rated Supplies</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(outwardHeads.taxable)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(outwardHeads.igst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(outwardHeads.cgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(outwardHeads.sgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(outwardHeads.cess)}</td>
+              </tr>
+              <tr className="hover:bg-slate-50/50">
+                <td className="py-2 px-3.5 font-medium text-slate-800">3.1(d) Inward Supplies (Reverse Charge - Cash)</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(rcmHeads.taxable)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(rcmHeads.igst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(rcmHeads.cgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(rcmHeads.sgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(rcmHeads.cess)}</td>
+              </tr>
+              <tr className="hover:bg-slate-50/50 text-emerald-800">
+                <td className="py-2 px-3.5 font-medium">4(C) Net Eligible ITC Available</td>
+                <td className="py-2 px-3 text-right font-mono text-slate-400">-</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(itcHeads.igst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(itcHeads.cgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(itcHeads.sgst)}</td>
+                <td className="py-2 px-3 text-right font-mono">{formatCurrency(itcHeads.cess)}</td>
+              </tr>
+              {(totalInterestPayable > 0 || totalLateFeePayable > 0) && (
+                <tr className="bg-amber-50/40 text-amber-900">
+                  <td className="py-2 px-3.5 font-medium">5.1 Interest &amp; Late Fee</td>
+                  <td className="py-2 px-3 text-right font-mono text-slate-400">-</td>
+                  <td className="py-2 px-3 text-right font-mono">{formatCurrency(igstIntrNeeded)}</td>
+                  <td className="py-2 px-3 text-right font-mono">{formatCurrency(cgstIntrNeeded + cgstFeeNeeded)}</td>
+                  <td className="py-2 px-3 text-right font-mono">{formatCurrency(sgstIntrNeeded + sgstFeeNeeded)}</td>
+                  <td className="py-2 px-3 text-right font-mono">{formatCurrency(cessIntrNeeded)}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Table 6.1 Payment of Tax Settlement Ledger */}
@@ -797,16 +1175,29 @@ export function Gstr3bView({
                 <td className="py-2.5 px-3.5 text-right font-mono text-purple-950">{formatCurrency(totalNetCashNeeded)}</td>
                 <td className="py-2.5 px-3.5 text-right font-mono text-indigo-800">{formatCurrency(totalCashBal)}</td>
                 <td className="py-2.5 px-3.5 text-center">
-                  {totalShortage > 0 ? (
+                  {is3bOffsetDone ? (
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                      ✓ Offset Done
+                    </span>
+                  ) : totalShortage > 0 ? (
                     <button
                       onClick={() => setIsChallanModalOpen(true)}
                       className="px-2 py-1 rounded text-[11px] font-bold bg-purple-600 hover:bg-purple-700 text-white shadow-xs transition-colors"
                     >
                       Pay ₹{totalShortage}
                     </button>
+                  ) : needsCashOrItcOffset ? (
+                    <button
+                      type="button"
+                      onClick={handleApiOffset}
+                      disabled={offsettingApi || otherReturnsLoading}
+                      className="px-2.5 py-1 rounded text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors disabled:opacity-60"
+                    >
+                      {offsettingApi ? 'Offsetting...' : 'Offset Now'}
+                    </button>
                   ) : (
                     <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                      ✓ Ready to Offset
+                      ✓ Ready to File
                     </span>
                   )}
                 </td>
@@ -907,6 +1298,80 @@ export function Gstr3bView({
             onClose={() => setIsPortalToolsOpen(false)}
             gstin={gstin}
             period={period}
+          />
+        )}
+
+        {isTableEditorOpen && (
+          <Gstr3bTableEditorModal
+            isOpen={isTableEditorOpen}
+            onClose={() => setIsTableEditorOpen(false)}
+            gstin={gstin}
+            period={period}
+            gstr3bData={gstr3bData}
+            fallbackHeads={{ outwardHeads, rcmHeads, itcHeads }}
+            isOffsetOrFiled={is3bOffsetDone}
+            onSaved={(res) => {
+              setSaveErrorMsg(null);
+              setSaveSuccessMsg(
+                res?.reference_id
+                  ? `GSTR-3B tables saved to GST portal (Ref: ${res.reference_id}). Proceed to Step 2: Offset Liability.`
+                  : 'GSTR-3B tables saved to GST portal. Proceed to Step 2: Offset Liability.'
+              );
+              if (fetchGstr3bData) {
+                fetchGstr3bData(period);
+              } else if (onFetchGstr3b) {
+                onFetchGstr3b();
+              }
+              fetchCashLedger(true);
+            }}
+          />
+        )}
+
+        {isPortalLoginOpen && (
+          <PortalLoginCaptchaModal
+            isOpen={isPortalLoginOpen}
+            onClose={() => {
+              setIsPortalLoginOpen(false);
+              setPendingRpaAfterLogin(false);
+            }}
+            onSuccess={(res) => {
+              setIsPortalLoginOpen(false);
+              if (pendingRpaAfterLogin) {
+                setPendingRpaAfterLogin(false);
+                void handleRunRpaOffset();
+              } else {
+                setSaveErrorMsg(null);
+                setSaveSuccessMsg(res?.message || 'GST Portal session connected via CAPTCHA.');
+              }
+            }}
+          />
+        )}
+
+        {isLocalPortalFilingOpen && (
+          <Gstr3bPortalFilingModal
+            isOpen={isLocalPortalFilingOpen}
+            onClose={() => setIsLocalPortalFilingOpen(false)}
+            period={period}
+            gstin={gstin}
+            isNil={localPortalFilingIsNil}
+            summary={{
+              outwardLiability: Number(outwardLiability || 0),
+              rcmLiability: Number(rcmLiability || 0),
+              totalLiability,
+              eligibleItc: Number(g3bItcAvailable || totalTable4Itc || 0),
+              netCashPayable: totalNetCashNeeded
+            }}
+            onOpenChallan={() => setIsChallanModalOpen(true)}
+            onSuccess={(res) => {
+              setSaveErrorMsg(null);
+              setSaveSuccessMsg(
+                res?.arn
+                  ? `GSTR-3B filed via GST Portal! ARN: ${res.arn}`
+                  : (res?.message || 'GSTR-3B filed successfully via GST Portal.')
+              );
+              if (fetchGstr3bData) fetchGstr3bData(period);
+              else if (onFetchGstr3b) onFetchGstr3b();
+            }}
           />
         )}
       </Suspense>

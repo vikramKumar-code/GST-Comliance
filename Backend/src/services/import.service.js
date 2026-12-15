@@ -11,10 +11,36 @@ const {
   isValidIndianStateCode
 } = require('../utils/taxCalculator');
 const { isValidGstin } = require('../utils/gstin'); // Added for validation
+const { validateImportSheetRows } = require('../utils/importSheetValidator');
 
 const VALID_ECOM_TABLES = new Set(['', 'SUPECOM_52', 'SUPECOM_95', 'ECOM_95']);
 const VALID_TAX_PREFERENCES = new Set(['TAXABLE', 'NIL', 'EXEMPT', 'NON_GST']);
 const PURCHASE_AMOUNT_TOLERANCE = 0.02;
+const PURCHASE_INFERRED_TOLERANCE = 1.05;
+const VALID_GST_SLABS_LIST = [0, 0.25, 3, 5, 12, 18, 28];
+const MONTH_ABBR = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11
+};
+
+function inferGstSlabFromTaxAmount(taxableAmount, taxAmount, maxDiff = PURCHASE_INFERRED_TOLERANCE) {
+  const taxable = Number(taxableAmount);
+  const tax = Number(taxAmount);
+  if (!Number.isFinite(taxable) || !Number.isFinite(tax) || taxable < 0 || tax < 0) return null;
+  if (taxable === 0) return tax === 0 ? 0 : null;
+
+  let bestSlab = null;
+  let bestDiff = Infinity;
+  for (const slab of VALID_GST_SLABS_LIST) {
+    const expected = Math.round(((taxable * slab) / 100) * 100) / 100;
+    const diff = Math.abs(tax - expected);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSlab = slab;
+    }
+  }
+  return bestDiff <= maxDiff ? bestSlab : null;
+}
 
 function normalizeEcomTable(raw) {
   const s = String(raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -112,6 +138,18 @@ function parsePurchaseDate(value) {
     return date;
   }
 
+  const named = raw.match(/^(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s/-]+(\d{2,4})$/);
+  if (named) {
+    const day = Number(named[1]);
+    const monthIdx = MONTH_ABBR[named[2].toLowerCase()];
+    let year = Number(named[3]);
+    if (named[3].length === 2) year = year > 50 ? 1900 + year : 2000 + year;
+    if (monthIdx !== undefined && day >= 1 && day <= 31) {
+      const date = new Date(Date.UTC(year, monthIdx, day, 6, 30, 0, 0));
+      if (date.getUTCFullYear() === year && date.getUTCMonth() === monthIdx && date.getUTCDate() === day) return date;
+    }
+  }
+
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
@@ -176,11 +214,10 @@ function parseExcelDate(dateVal) {
   // Handle JS Date objects
   if (dateVal instanceof Date && !isNaN(dateVal.getTime())) return dateVal;
 
-  // Convert Excel serial date numbers to JavaScript Date objects
+  // Convert Excel serial date numbers to JavaScript Date objects (06:30 UTC keeps IST & UTC on identical date)
   if (typeof dateVal === 'number' && dateVal > 30000 && dateVal < 100000) {
-    // Excel's epoch is Dec 30, 1899 (accounting for the 1900 leap year bug)
-    const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-    const jsDate = new Date(excelEpoch.getTime() + dateVal * 86400000);
+    const excelEpoch = new Date(Date.UTC(1899, 11, 30, 6, 30, 0, 0));
+    const jsDate = new Date(excelEpoch.getTime() + Math.floor(dateVal) * 86400000);
     if (!isNaN(jsDate.getTime())) return jsDate;
   }
 
@@ -229,6 +266,11 @@ class ImportService {
     if (!workspaceId) throw new Error('workspaceId is required');
     if (!Array.isArray(rows) || rows.length === 0) {
       return { importedCount: 0, skippedCount: 0, errors: [{ error: 'No rows provided' }] };
+    }
+
+    const sheetCheck = validateImportSheetRows(rows, 'sales');
+    if (!sheetCheck.valid && sheetCheck.detectedType) {
+      return { importedCount: 0, skippedCount: 0, errors: [{ error: sheetCheck.message }] };
     }
 
     const errors = [];
@@ -340,13 +382,23 @@ class ImportService {
           row['E-Commerce Reporting Table'] ||
           '';
         let ecomReportingTable = normalizeEcomTable(rawEcomTableVal);
+        const rawEcomPlatform =
+          row.ecomPlatform ||
+          row['E-Com Platform'] ||
+          row['E-Commerce Platform'] ||
+          row['Platform'] ||
+          '';
+        const ecomPlatform = Invoice.normalizeEcomPlatform
+          ? Invoice.normalizeEcomPlatform(rawEcomPlatform || (String(row.summarySource || '').includes('FLIPKART') ? 'FLIPKART' : ''))
+          : '';
         const isEcomFlag =
           row.isEcommerce === true ||
           String(row.isEcommerce || row['Is Ecommerce'] || row['Is E-Commerce'] || '').trim().toLowerCase() === 'true' ||
           Boolean(ecomReportingTable) ||
+          Boolean(ecomPlatform) ||
           Boolean(rawEcomOp);
         if (isEcomFlag && !ecomReportingTable && rawEcomOp) {
-          ecomReportingTable = 'SUPECOM_52';
+          ecomReportingTable = (ecomPlatform === 'ZOMATO' || ecomPlatform === 'SWIGGY') ? 'SUPECOM_95' : 'SUPECOM_52';
         }
 
         invoiceMap.set(`${docType}:${invoiceNumber}`, {
@@ -365,6 +417,7 @@ class ImportService {
           isReverseCharge: String(row.isReverseCharge || row['RCM'] || '').trim().toLowerCase() === 'true' || rawDocType.includes('RCM'),
           isEcommerce: Boolean(isEcomFlag),
           ecomReportingTable,
+          ecomPlatform,
           ecomOperatorGstin: (ecomReportingTable === 'SUPECOM_52' || ecomReportingTable === 'SUPECOM_95') ? rawEcomOp : '',
           ecomSupplierGstin: ecomReportingTable === 'ECOM_95' ? rawEcomSup : '',
           isSummaryEntry: Boolean(row.isSummaryEntry),
@@ -583,6 +636,7 @@ class ImportService {
           isReverseCharge: inv.isReverseCharge,
           isEcommerce: inv.isEcommerce,
           ecomReportingTable: inv.ecomReportingTable,
+          ecomPlatform: inv.ecomPlatform || '',
           ecomOperatorGstin: inv.ecomOperatorGstin,
           ecomSupplierGstin: inv.ecomSupplierGstin,
           isSummaryEntry: inv.isSummaryEntry,
@@ -659,6 +713,11 @@ class ImportService {
       return { importedCount: 0, skippedCount: 0, errors: [{ error: 'No rows provided' }] };
     }
 
+    const sheetCheck = validateImportSheetRows(rows, 'bills');
+    if (!sheetCheck.valid && sheetCheck.detectedType) {
+      return { importedCount: 0, skippedCount: 0, errors: [{ error: sheetCheck.message }] };
+    }
+
     const errors = [];
     const billMap = new Map();
 
@@ -685,9 +744,10 @@ class ImportService {
       const rawDueDate = row.dueDate ?? row['Due Date'];
       const dueDate = parsePurchaseDate(rawDueDate);
       const rawVendorState = row.vendorStateCode ?? row['Vendor State'] ?? row['Vendor State Code'];
-      const vendorStateCode = rawVendorState === undefined || rawVendorState === null || String(rawVendorState).trim() === ''
+      const explicitVendorState = rawVendorState === undefined || rawVendorState === null || String(rawVendorState).trim() === ''
         ? ''
         : extractStateCode(rawVendorState);
+      const vendorStateCode = explicitVendorState || (vendorGstin ? extractStateCode(vendorGstin) : '');
       const documentType = normalizeBillDocumentType(row.documentType ?? row['Document Type'] ?? row['Doc Type']);
       if (!documentType) {
         errors.push({ row: rowNum, billNumber, error: 'Document Type must be Invoice, Credit Note, or Debit Note.' });
@@ -758,10 +818,10 @@ class ImportService {
       if (rawDueDate && !dueDate) {
         addRowError('Due Date must be a valid date.');
       }
-      if (rawVendorState && !isValidIndianStateCode(vendorStateCode)) {
+      if (rawVendorState && !isValidIndianStateCode(explicitVendorState)) {
         addRowError('Vendor State must be a valid state code or state name.');
       }
-      if (vendorGstin && vendorStateCode && vendorGstin.slice(0, 2) !== vendorStateCode) {
+      if (vendorGstin && explicitVendorState && vendorGstin.slice(0, 2) !== explicitVendorState) {
         addRowError('Vendor State does not match the state code in Vendor GSTIN.');
       }
 
@@ -847,11 +907,6 @@ class ImportService {
       );
       const rawGstRate = getNumber([row.gstRate, row['GST Rate (%)'], row['GST Rate'], row['GST %']], 'GST Rate', { fallback: null });
       const taxPreference = normalizeTaxPreference(row.taxPreference || row['Tax Preference']);
-      if (taxPreference === 'TAXABLE' && rawGstRate === null) {
-        addRowError('GST Rate is required for a taxable purchase line.');
-      }
-      const resolvedGstRate = rawGstRate === null ? 0 : rawGstRate;
-      const gstRate = resolvedGstRate > 0 && resolvedGstRate <= 1 ? resolvedGstRate * 100 : resolvedGstRate;
       const cessRate = getNumber([row.cessRate, row['Cess Rate (%)']], 'Cess Rate', { fallback: 0 });
       const cessAmount = getNumber([row.cessAmount, row['Cess Amount']], 'Cess Amount');
       const cgstAmount = getNumber([row.cgstAmount, row['CGST Amount'], row['CGST']], 'CGST');
@@ -859,6 +914,32 @@ class ImportService {
       const igstAmount = getNumber([row.igstAmount, row['IGST Amount'], row['IGST']], 'IGST');
       const hsnSac = String(row.hsnSac || row['HSN/SAC'] || row['HSN'] || '').trim();
       const description = String(row.description || row['Description'] || row['Item Name'] || 'General Expense').trim();
+
+      let inferredGstRate = false;
+      let resolvedGstRate = rawGstRate === null ? 0 : rawGstRate;
+      if (taxPreference === 'TAXABLE' && rawGstRate === null) {
+        const taxableBase = rawTaxable !== null
+          ? rawTaxable
+          : (rate > 0 ? Math.max(0, quantity * rate - discount) : 0);
+        const hasExplicitGst = cgstAmount !== null || sgstAmount !== null || igstAmount !== null;
+        const explicitTaxSum = (cgstAmount ?? 0) + (sgstAmount ?? 0) + (igstAmount ?? 0);
+        let inferredSlab = hasExplicitGst
+          ? inferGstSlabFromTaxAmount(taxableBase, explicitTaxSum)
+          : null;
+        if (inferredSlab === null && !hasExplicitGst && rawTotal !== null && taxableBase > 0) {
+          const inferredTaxFromTotal = Math.round((rawTotal - taxableBase - (cessAmount || 0)) * 100) / 100;
+          if (inferredTaxFromTotal >= 0) {
+            inferredSlab = inferGstSlabFromTaxAmount(taxableBase, inferredTaxFromTotal);
+          }
+        }
+        if (inferredSlab !== null) {
+          resolvedGstRate = inferredSlab;
+          inferredGstRate = true;
+        } else {
+          addRowError('GST Rate is required for a taxable purchase line.');
+        }
+      }
+      const gstRate = resolvedGstRate > 0 && resolvedGstRate <= 1 ? resolvedGstRate * 100 : resolvedGstRate;
 
       if (!isValidGstSlab(gstRate)) {
         addRowError(`GST Rate ${gstRate}% is not a supported slab.`);
@@ -907,7 +988,8 @@ class ImportService {
         sgstAmount: sgstAmount === null ? undefined : sgstAmount,
         igstAmount: igstAmount === null ? undefined : igstAmount,
         cessRate,
-        cessAmount: cessAmount === null ? undefined : cessAmount
+        cessAmount: cessAmount === null ? undefined : cessAmount,
+        inferredGstRate
       });
       billEntry.declaredTotals.push({ row: rowNum, taxable: rawTaxable, total: rawTotal });
     }
@@ -940,7 +1022,24 @@ class ImportService {
         if (bill.invalid) continue;
 
         const buyerPos = extractStateCode(buyerGstin);
-        const placeOfSupply = bill.placeOfSupply || buyerPos;
+        const supplierStateForCalc = extractStateCode(bill.vendorGstin) || bill.vendorStateCode;
+        let placeOfSupply = bill.placeOfSupply || buyerPos;
+        const explicitIgstOnly =
+          bill.rawItems.length > 0 &&
+          bill.rawItems.every(
+            (item) =>
+              Number(item.igstAmount) > 0 &&
+              !(Number(item.cgstAmount) > 0) &&
+              !(Number(item.sgstAmount) > 0)
+          );
+        let forceSupplyType = null;
+        if (explicitIgstOnly && supplierStateForCalc && extractStateCode(placeOfSupply) === supplierStateForCalc) {
+          if (buyerPos && buyerPos !== supplierStateForCalc) {
+            placeOfSupply = buyerPos;
+          } else if (!buyerPos && bill.rawItems.every((item) => item.inferredGstRate)) {
+            forceSupplyType = 'INTER';
+          }
+        }
         if (!placeOfSupply && bill.rawItems.some((item) => item.gstRate > 0 && item.taxPreference === 'TAXABLE')) {
           throw new Error('Place of Supply or buyer GSTIN is required to calculate purchase GST correctly.');
         }
@@ -948,7 +1047,7 @@ class ImportService {
           bill.rawItems,
           bill.vendorGstin || bill.vendorStateCode,
           placeOfSupply,
-          { isReverseCharge: bill.isReverseCharge }
+          { isReverseCharge: bill.isReverseCharge, forceSupplyType }
         );
 
         const validationErrors = [];
@@ -956,34 +1055,37 @@ class ImportService {
         calc.calculatedItems.forEach((item, index) => {
           const source = bill.rawItems[index];
           const declared = bill.declaredTotals[index];
+          const amountTolerance = source.inferredGstRate
+            ? PURCHASE_INFERRED_TOLERANCE
+            : PURCHASE_AMOUNT_TOLERANCE;
           if (declared.taxable !== null && Math.abs(declared.taxable - item.taxableAmount) > 0.01) {
             validationErrors.push(`Row ${declared.row}: Taxable Amount differs from Quantity × Rate − Discount.`);
           }
           const expectedTax = item.totalTax;
           if (source.taxPreference === 'TAXABLE') {
             const rateTax = Math.round((item.taxableAmount * item.gstRate / 100) * 100) / 100;
-            if (Math.abs((item.cgstAmount + item.sgstAmount + item.igstAmount) - rateTax) > PURCHASE_AMOUNT_TOLERANCE) {
+            if (Math.abs((item.cgstAmount + item.sgstAmount + item.igstAmount) - rateTax) > amountTolerance) {
               validationErrors.push(`Row ${declared.row}: GST amounts differ from Taxable Amount × GST Rate by more than ₹0.02.`);
             }
             const supplierState = extractStateCode(bill.vendorGstin) || bill.vendorStateCode;
             const posState = extractStateCode(placeOfSupply);
             if (supplierState && posState) {
-              const isIntraState = supplierState === posState;
+              const isIntraState = forceSupplyType === 'INTER' ? false : supplierState === posState;
               const halfTax = Math.round((item.taxableAmount * item.gstRate / 200) * 100) / 100;
               const expected = isIntraState
                 ? { cgst: halfTax, sgst: halfTax, igst: 0 }
                 : { cgst: 0, sgst: 0, igst: rateTax };
               if (
-                Math.abs(item.cgstAmount - expected.cgst) > PURCHASE_AMOUNT_TOLERANCE ||
-                Math.abs(item.sgstAmount - expected.sgst) > PURCHASE_AMOUNT_TOLERANCE ||
-                Math.abs(item.igstAmount - expected.igst) > PURCHASE_AMOUNT_TOLERANCE
+                Math.abs(item.cgstAmount - expected.cgst) > amountTolerance ||
+                Math.abs(item.sgstAmount - expected.sgst) > amountTolerance ||
+                Math.abs(item.igstAmount - expected.igst) > amountTolerance
               ) {
                 validationErrors.push(`Row ${declared.row}: CGST/SGST/IGST split does not match the Place of Supply.`);
               }
             }
             if (source.cessRate > 0 && source.cessAmount !== undefined) {
               const expectedCess = Math.round((item.taxableAmount * source.cessRate / 100) * 100) / 100;
-              if (Math.abs(source.cessAmount - expectedCess) > PURCHASE_AMOUNT_TOLERANCE) {
+              if (Math.abs(source.cessAmount - expectedCess) > amountTolerance) {
                 validationErrors.push(`Row ${declared.row}: Cess Amount differs from Taxable Amount × Cess Rate by more than ₹0.02.`);
               }
             }
@@ -991,7 +1093,7 @@ class ImportService {
           if (declared.total !== null) {
             const expectedBillTotal = item.taxableAmount + (bill.isReverseCharge ? 0 : expectedTax);
             const lineDifference = declared.total - expectedBillTotal;
-            if (Math.abs(lineDifference) > PURCHASE_AMOUNT_TOLERANCE) {
+            if (Math.abs(lineDifference) > amountTolerance) {
               validationErrors.push(`Row ${declared.row}: Total Amount differs from calculated line total by more than ₹0.02.`);
             } else {
               roundOffAmount += lineDifference;

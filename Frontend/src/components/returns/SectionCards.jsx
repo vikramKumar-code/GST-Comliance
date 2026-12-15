@@ -24,14 +24,14 @@ export const SectionCards = memo(function SectionCards({
 
   if (loading) {
     return (
-      <div className="py-12 text-center bg-white rounded-2xl border border-surface-border">
+      <div className="py-10 text-center bg-white rounded-lg border border-surface-border">
         <Loader message={`Distributing local sales invoices into GSTR-1 cards for ${formatPeriod(period)}...`} />
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
       {cards.map((section) => {
         const IconComponent = section.icon;
         const currentConfig = SECTION_COLOR_CONFIG[section.color] || SECTION_COLOR_CONFIG.indigo;
@@ -40,7 +40,7 @@ export const SectionCards = memo(function SectionCards({
           <div
             key={section.key}
             onClick={() => handleClick(section.key)}
-            className={`group relative flex flex-col justify-between p-5 rounded-2xl border border-slate-200/90 bg-white shadow-xs hover:shadow-lg ${currentConfig.border} hover:-translate-y-1 transition-all duration-200 cursor-pointer overflow-hidden min-h-[225px]`}
+            className={`group relative flex flex-col justify-between p-4 rounded-lg border border-slate-200/90 bg-white shadow-2xs hover:shadow-md ${currentConfig.border} transition-all duration-150 cursor-pointer overflow-hidden`}
             role="button"
             tabIndex={0}
             aria-label={`View ${section.title} details`}
@@ -74,10 +74,10 @@ export const SectionCards = memo(function SectionCards({
                   {section.count}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-3 line-clamp-2 leading-relaxed min-h-[32px]">
+              <p className="text-[11px] text-slate-500 mt-2.5 line-clamp-2 leading-relaxed">
                 {section.subtitle}
               </p>
-              <div className="mt-3.5 p-3 rounded-xl bg-slate-50/90 border border-slate-100/90 space-y-1.5 group-hover:bg-slate-50 transition-colors">
+              <div className="mt-3 p-2.5 rounded-md bg-slate-50/90 border border-slate-100/90 space-y-1 group-hover:bg-slate-50 transition-colors">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 font-medium">
                     {section.key === 'nil' ? 'Nil / Exempt:' : 'Taxable:'}
@@ -94,7 +94,7 @@ export const SectionCards = memo(function SectionCards({
                 </div>
               </div>
             </div>
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+            <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
               <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                 <span>{section.included} included</span>

@@ -27,13 +27,21 @@ import Badge from './ui/Badge';
 import { DropdownMenu } from './ui/DropdownMenu';
 import ConfirmDialog from './common/ConfirmDialog';
 
-export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilModal, onOpenEvcModal }) {
+export default function Gstr1PrepareModal({
+  isOpen,
+  onClose,
+  period,
+  ecomPlatform = '',
+  ecomPlatformLabel = '',
+  onOpenNilModal,
+  onOpenEvcModal
+}) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [saveResult, setSaveResult] = useState(null);
-  const [activeTab, setActiveTab] = useState('b2b');
+  const [activeTab, setActiveTab] = useState(ecomPlatform ? 'supeco' : 'b2b');
   const [excludedInvoiceIds, setExcludedInvoiceIds] = useState(new Set());
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,15 +56,18 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
     setError(null);
     setSaveResult(null);
     try {
-      const res = await prepareGstr1(p);
+      const res = await prepareGstr1(p, [], ecomPlatform ? { ecomPlatform } : {});
       setData(res);
       setExcludedInvoiceIds(new Set()); // Reset exclusions on refresh
+      if (ecomPlatform) {
+        setActiveTab('supeco');
+      }
     } catch (err) {
       setError(err);
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [ecomPlatform]);
 
   const handleClose = () => {
     if (saving) {
@@ -149,7 +160,11 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
     setError(null);
     try {
       const excludedArray = Array.from(excludedInvoiceIds);
-      const res = await saveGstr1(period, excludedArray);
+      const res = await saveGstr1(
+        period,
+        excludedArray,
+        ecomPlatform ? { ecomPlatform } : {}
+      );
       setSaveResult(res);
 
       // Disable save button after successful save
@@ -208,7 +223,7 @@ export default function Gstr1PrepareModal({ isOpen, onClose, period, onOpenNilMo
             <div>
               <div className="flex items-center gap-2">
                 <h2 id="gstr1-prepare-title" className="text-base font-bold text-slate-900">
-                  Prepare & Review GSTR-1
+                  {ecomPlatformLabel ? `Prepare GSTR-1 (${ecomPlatformLabel})` : 'Prepare & Review GSTR-1'}
                 </h2>
                 <Badge variant="fintech" size="sm" className="font-mono">
                   {formatPeriod(period)}

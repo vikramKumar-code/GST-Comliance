@@ -475,6 +475,8 @@ exports.getMe = async (req, res, next) => {
         portalUsername: currentWorkspace.gstPortalSession?.username || null,
         gstPortalUsername: currentWorkspace.gstPortalCredentials?.username || '',
         hasPortalPassword: Boolean(currentWorkspace.gstPortalCredentials?.passwordEnc),
+        portalCookiesSynced: Boolean(Array.isArray(currentWorkspace.gstPortalSession?.cookies) && currentWorkspace.gstPortalSession.cookies.length > 0),
+        portalCookiesCount: Array.isArray(currentWorkspace.gstPortalSession?.cookies) ? currentWorkspace.gstPortalSession.cookies.length : 0,
         status: currentWorkspace.status || 'ACTIVE',
         subscription: currentWorkspace.subscription || { plan: 'FREE', status: 'ACTIVE' },
         limits: currentWorkspace.limits || { maxClients: 1, maxInvoicesPerMonth: 50 },
@@ -485,6 +487,8 @@ exports.getMe = async (req, res, next) => {
       } : null,
       hasPortalSession,
       portalUsername: currentWorkspace?.gstPortalSession?.username || null,
+      portalCookiesSynced: Boolean(Array.isArray(currentWorkspace?.gstPortalSession?.cookies) && currentWorkspace.gstPortalSession.cookies.length > 0),
+      portalCookiesCount: Array.isArray(currentWorkspace?.gstPortalSession?.cookies) ? currentWorkspace.gstPortalSession.cookies.length : 0,
       workspaceName: currentWorkspace?.name || null,
       gstin: req.gstin || currentWorkspace?.gstin || null,
       workspaceId: req.workspaceId || null,
@@ -1006,6 +1010,138 @@ exports.switchRole = async (req, res, next) => {
     throw ApiError.forbidden(
       'Role changes via UI or API are disabled for security. Workspace roles are strictly managed directly in the MongoDB database.'
     );
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Non-blocking standby pre-warmup for interactive GST Portal CAPTCHA modal.
+ * POST /api/auth/portal-login/warmup
+ */
+exports.warmupPortalLogin = async (req, res) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+    const PortalAuthSessionService = require('../services/rpa/portalAuthSession.service');
+    void PortalAuthSessionService.prewarmLoginStandby().catch(() => {});
+    res.status(200).json({ success: true, warming: true });
+  } catch {
+    res.status(200).json({ success: true, warming: false });
+  }
+};
+
+/**
+ * Start an interactive GST Portal login session and return the official CAPTCHA image.
+ * POST /api/auth/portal-login/start
+ */
+exports.startPortalLogin = async (req, res, next) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+
+    const PortalAuthSessionService = require('../services/rpa/portalAuthSession.service');
+    const result = await PortalAuthSessionService.startLoginSession({
+      workspaceId,
+      userId: req.userId || null,
+      sessionId: req.session?._id || null,
+      gstin: req.gstin || '',
+      username: req.body?.username || ''
+    });
+
+    res.status(200).json({
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Refresh the official CAPTCHA image for an active portal login session.
+ * POST /api/auth/portal-login/refresh-captcha
+ */
+exports.refreshPortalLoginCaptcha = async (req, res, next) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+
+    const PortalAuthSessionService = require('../services/rpa/portalAuthSession.service');
+    const result = await PortalAuthSessionService.refreshCaptcha({
+      loginSessionId: req.body?.loginSessionId,
+      workspaceId,
+      userId: req.userId || null,
+      sessionId: req.session?._id || null
+    });
+
+    res.status(200).json({
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Submit GST Portal credentials + human-entered CAPTCHA to capture & persist session cookies.
+ * POST /api/auth/portal-login/submit
+ */
+exports.submitPortalLogin = async (req, res, next) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+
+    const PortalAuthSessionService = require('../services/rpa/portalAuthSession.service');
+    const result = await PortalAuthSessionService.submitLogin({
+      loginSessionId: req.body?.loginSessionId,
+      workspaceId,
+      userId: req.userId || null,
+      sessionId: req.session?._id || null,
+      username: req.body?.username || '',
+      password: req.body?.password || '',
+      captcha: req.body?.captcha || '',
+      saveCredentials: Boolean(req.body?.saveCredentials)
+    });
+
+    await AuditLog.create({
+      workspaceId,
+      userId: req.userId || null,
+      memberId: req.membership?._id || null,
+      gstin: req.gstin || null,
+      action: 'PORTAL_CAPTCHA_LOGIN',
+      status: 'SUCCESS',
+      metadata: { cookieCount: result.cookieCount, savedCredentials: Boolean(req.body?.saveCredentials) }
+    }).catch(() => {});
+
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Cancel/close an active portal CAPTCHA login session.
+ * POST /api/auth/portal-login/cancel
+ */
+exports.cancelPortalLogin = async (req, res, next) => {
+  try {
+    const workspaceId = req.body?.workspaceId || req.workspaceId;
+    await assertCanManageWorkspace(req, workspaceId);
+
+    const PortalAuthSessionService = require('../services/rpa/portalAuthSession.service');
+    const result = await PortalAuthSessionService.cancelLoginSession({
+      loginSessionId: req.body?.loginSessionId,
+      workspaceId,
+      userId: req.userId || null,
+      sessionId: req.session?._id || null
+    });
+
+    res.status(200).json({
+      success: true,
+      ...result
+    });
   } catch (error) {
     next(error);
   }

@@ -211,6 +211,20 @@ function formatUserData(raw, previous = null) {
     false
   );
 
+  const portalCookiesSynced = Boolean(
+    data.portalCookiesSynced ??
+    currentWs?.portalCookiesSynced ??
+    previous?.portalCookiesSynced ??
+    false
+  );
+
+  const portalCookiesCount = Number(
+    data.portalCookiesCount ??
+    currentWs?.portalCookiesCount ??
+    previous?.portalCookiesCount ??
+    0
+  );
+
   const hasPortalSession = Boolean(
     data.hasPortalSession ??
     currentWs?.hasPortalSession ??
@@ -271,6 +285,8 @@ function formatUserData(raw, previous = null) {
     portalUsername,
     gstPortalUsername,
     hasPortalPassword,
+    portalCookiesSynced,
+    portalCookiesCount,
 
     workspaceId,
 

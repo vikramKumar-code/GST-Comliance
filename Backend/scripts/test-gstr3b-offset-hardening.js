@@ -36,7 +36,7 @@ async function runTests() {
 
   console.log('\n--- GSTR-3B Cash/ITC Shortfall & Offset Hardening Tests ---\n');
 
-  await test('1. Odd-paisa Rule 88A CGST/SGST -> IGST split never over-allocates (prevents RT-3BAS1070 / LG9057)', () => {
+  await test('1. Rule 88A CGST -> IGST exhausts CGST completely before SGST -> IGST (prevents LG9079 & RT-3BAS1070)', () => {
     for (const oddIgst of [0.01, 10.01, 101.03, 999.99]) {
       const alloc = computeRule88aOffsetAllocation({
         outwardLiab: { igst: oddIgst, cgst: 0, sgst: 0, cess: 0 },
@@ -44,8 +44,18 @@ async function runTests() {
       });
       const itcPaidOnIgst = Math.round((alloc.cgstForIgst + alloc.sgstForIgst) * 100) / 100;
       assert.strictEqual(itcPaidOnIgst, oddIgst, `Expected ${oddIgst}, got ${itcPaidOnIgst}`);
+      assert.strictEqual(alloc.cgstForIgst, oddIgst, 'CGST must be used before touching SGST');
+      assert.strictEqual(alloc.sgstForIgst, 0, 'SGST must remain 0 while CGST credit is unexhausted');
       assert.strictEqual(alloc.netCashOutwardIgst, 0);
     }
+
+    const crossAlloc = computeRule88aOffsetAllocation({
+      outwardLiab: { igst: 500, cgst: 0, sgst: 0, cess: 0 },
+      availableItc: { igst: 0, cgst: 300, sgst: 1000, cess: 0 }
+    });
+    assert.strictEqual(crossAlloc.cgstForIgst, 300);
+    assert.strictEqual(crossAlloc.sgstForIgst, 200);
+    assert.strictEqual(crossAlloc.netCashOutwardIgst, 0);
   });
 
   await test('2. Cash shortfall on Tax OR Interest/Late Fee is blocked BEFORE RETOFFSET (prevents RT-3BGC-9017)', () => {
@@ -708,6 +718,34 @@ async function runTests() {
     assert.strictEqual(pureRcmAligned.pdcash[0].liab_ldg_id, 0);
     assert.strictEqual(pureRcmAligned.pditc, undefined);
     assert.strictEqual(pureRcmAligned.nettaxpay[0].trans_typ, 30003);
+
+    const zeroIdAligned = Gstr3bService.alignOffsetPayloadWithPortalNetTaxPay(
+      {
+        pdcash: [
+          { liab_ldg_id: 30002, trans_typ: 30002, ipd: 500, cpd: 0, spd: 0, cspd: 0, i_intrpd: 0, c_intrpd: 0, s_intrpd: 0, cs_intrpd: 0, c_lfeepd: 0, s_lfeepd: 0 }
+        ],
+        pditc: {
+          liab_ldg_id: 30002, trans_typ: 30002,
+          i_pdi: 200, i_pdc: 0, i_pds: 0, c_pdi: 0, c_pdc: 0, s_pdi: 0, s_pds: 0, cs_pdcs: 0
+        },
+        nettaxpay: [],
+        pdnls: []
+      },
+      [
+        {
+          trans_typ: 30002,
+          trans_desc: 'Other than reverse charge',
+          liab_ldg_id: 0,
+          igst: { tx: 700, intr: 0 },
+          cgst: { tx: 0, intr: 0, fee: 0 },
+          sgst: { tx: 0, intr: 0, fee: 0 },
+          cess: { tx: 0, intr: 0 }
+        }
+      ]
+    );
+    assert.strictEqual(zeroIdAligned.pdcash[0].liab_ldg_id, 0);
+    assert.strictEqual(zeroIdAligned.pditc.liab_ldg_id, 0);
+    assert.strictEqual(zeroIdAligned.nettaxpay[0].liab_ldg_id, 0);
   });
 
   await test('14. preparePayload excludes Rule 86A blockedItc from Rule 88A offset & omits pditc on pure-RCM returns', async () => {
@@ -764,6 +802,28 @@ async function runTests() {
       assert.strictEqual(pureRcmPrep.offsetPayload.pdcash.length, 1);
       assert.strictEqual(pureRcmPrep.offsetPayload.pdcash[0].trans_typ, 30003);
       assert.strictEqual(pureRcmPrep.offsetPayload.pdcash[0].cpd, 450);
+
+      const noLiabilityPrep = await Gstr3bService.preparePayload('507f1f77bcf86cd799439011', '27AAAAA0000A1Z5', '102026', {
+        username: 'portal_user',
+        gstToken: 'live-gst-token',
+        provider: {
+          getGstr3bRetSum: async () => ({
+            data: {
+              itc_elg: {
+                itc_avl: [{ ty: 'OTH', iamt: 0, camt: 0, samt: 0, csamt: 0 }],
+                itc_inelg: [{ ty: 'OTH', iamt: 100, camt: 0, samt: 0, csamt: 0 }]
+              }
+            }
+          })
+        }
+      });
+
+      assert.strictEqual(noLiabilityPrep.isNil, false);
+      assert.strictEqual(noLiabilityPrep.offsetPayload.nettaxpay, undefined);
+      assert.strictEqual(
+        Gstr3bService.validateOffsetPayload(noLiabilityPrep.offsetPayload, { requirePositiveAmounts: false }),
+        true
+      );
     } finally {
       Invoice.find = origInvFind;
       Bill.find = origBillFind;

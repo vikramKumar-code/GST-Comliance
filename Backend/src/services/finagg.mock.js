@@ -614,7 +614,18 @@ class FinaggMock {
       success: true,
       data: {
         status_cd: '1',
-        rcm_bal: { igst: 0, cgst: 0, sgst: 0 }
+        clsbal: { igst: 0, cgst: 0, sgst: 0, cess: 0 },
+        rcm_bal: { igst: 0, cgst: 0, sgst: 0, cess: 0 }
+      }
+    };
+  }
+
+  static async getGstr3bRcmOpeningBalance(gstin, period, options = {}) {
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        tr: []
       }
     };
   }
@@ -676,6 +687,36 @@ class FinaggMock {
         desc: 'Simulated TaxPro NOTCEDETAILS response for offline testing.',
         demand: { tax: 12500, interest: 1200, penalty: 0, fee: 0, total: 13700 },
         documents: []
+      }
+    };
+  }
+
+  static async getCashLedgerDetails(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        ret_period: period || '',
+        fr_dt: options.frDt || '',
+        to_dt: options.toDt || '',
+        tr: []
+      }
+    };
+  }
+
+  static async getItcLedgerDetails(gstin, period, options = {}) {
+    FinaggMock._checkProviderDown(gstin, options);
+    return {
+      success: true,
+      data: {
+        status_cd: '1',
+        gstin,
+        ret_period: period || '',
+        fr_dt: options.frDt || '',
+        to_dt: options.toDt || '',
+        tr: []
       }
     };
   }

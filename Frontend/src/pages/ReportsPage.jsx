@@ -237,11 +237,11 @@ export default function ReportsPage() {
   };
 
   return (
-    <div>
+    <div className="space-y-4">
       {/* Page Header */}
-      <div className="zoho-page-header d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3">
+      <div className="pb-3 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <div className="d-flex align-items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-0.5 flex-wrap">
             {activeReport && (
               <button
                 type="button"
@@ -251,7 +251,7 @@ export default function ReportsPage() {
                 ← All Reports /
               </button>
             )}
-            <h1 className="fw-bold fs-4 text-dark mb-0">
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 mb-0">
               {activeReport === 'GSTR_COMPARISON'
                 ? 'GSTR-1 vs GSTR-3B Tax Comparison'
                 : activeReport === 'SALES_REGISTER'
@@ -261,7 +261,7 @@ export default function ReportsPage() {
                     : 'Financial & GST Reports'}
             </h1>
           </div>
-          <p className="text-secondary small mb-0">
+          <p className="text-xs text-slate-500 mb-0">
             {activeReport === 'GSTR_COMPARISON'
               ? 'Reconcile outward tax liability reported in GSTR-1 with tax declared in GSTR-3B.'
               : activeReport === 'SALES_REGISTER'
@@ -280,7 +280,7 @@ export default function ReportsPage() {
         )}
       </div>
 
-      <div className="zoho-page-body">
+      <div className="space-y-4">
         {/* VIEW 0: Reports Catalog */}
         {!activeReport && (
           <div className="row g-3">

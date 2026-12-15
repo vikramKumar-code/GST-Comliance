@@ -4,7 +4,7 @@
  */
 export function Table({ children, className = '', containerClassName = '', ...props }) {
   return (
-    <div className={`w-full overflow-x-auto rounded-xl border border-slate-200/90 bg-white ${containerClassName}`}>
+    <div className={`w-full overflow-x-auto rounded-lg border border-slate-200/90 bg-white ${containerClassName}`}>
       <table className={`w-full text-left border-collapse text-xs ${className}`} {...props}>
         {children}
       </table>
@@ -46,7 +46,7 @@ export function TableHead({ children, align = 'left', className = '', ...props }
 
   return (
     <th
-      className={`py-3 px-4 text-[11px] font-semibold uppercase tracking-wider ${alignClass} ${className}`}
+      className={`py-2.5 px-3 sm:px-3.5 text-[11px] font-semibold uppercase tracking-wider ${alignClass} ${className}`}
       {...props}
     >
       {children}
@@ -59,7 +59,7 @@ export function TableCell({ children, align = 'left', isNumeric = false, classNa
   const numClass = isNumeric ? 'font-mono tabular-nums' : '';
 
   return (
-    <td className={`py-3 px-4 ${alignClass} ${numClass} ${className}`} {...props}>
+    <td className={`py-2.5 px-3 sm:px-3.5 ${alignClass} ${numClass} ${className}`} {...props}>
       {children}
     </td>
   );

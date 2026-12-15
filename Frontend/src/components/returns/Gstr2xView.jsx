@@ -389,8 +389,8 @@ export default function Gstr2xView({
 
       {/* On-demand Fetch Prompt */}
       {!gstr2xData ? (
-        <div className="p-10 bg-white rounded-xl border border-dashed border-amber-300 text-center space-y-3 shadow-xs">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+        <div className="p-6 bg-white rounded-lg border border-dashed border-amber-300 text-center space-y-3 shadow-2xs">
+          <div className="w-11 h-11 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
             <Coins className="w-6 h-6" />
           </div>
           <div className="space-y-1 max-w-md mx-auto">
@@ -444,7 +444,7 @@ export default function Gstr2xView({
           </div>
 
           {/* Action Toolbar + Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <Tabs
                 variant="pills"

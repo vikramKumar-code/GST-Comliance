@@ -58,8 +58,8 @@ function setCachedSession(sessionId, data) {
  * verifies session validity against MongoDB, and checks TTL expiration.
  */
 const auth = async (req, res, next) => {
-  // ✅ FIX 4: Generate unique request ID for audit trail
-  req.requestId = crypto.randomUUID();
+  // Preserve correlation ID set by app middleware, or create one if called standalone
+  req.requestId = req.requestId || crypto.randomUUID();
 
   try {
     const token = req.cookies?.sid || req.headers?.authorization?.replace(/^Bearer\s+/i, '');
@@ -207,6 +207,12 @@ const auth = async (req, res, next) => {
     req.workspaceId = workspace?._id || session.workspaceId || null;
     req.workspace = workspace;
     req.isSuperAdmin = isSuperAdmin;
+
+    logger.updateContext({
+      requestId: req.requestId,
+      workspaceId: req.workspaceId ? String(req.workspaceId) : undefined,
+      userId: req.userId ? String(req.userId) : undefined
+    });
 
     req.membership = membership;
     // Legacy sessions remain scoped to their verified GSTIN and keep read access.

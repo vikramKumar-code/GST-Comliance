@@ -206,11 +206,14 @@ async function runReviewFixesVerification() {
 
   // 7.5 Opening balance get
   assert.equal(OK_SHAPE.getGstr3bOpeningBalance({ opnbal: { igst: 10 } }), true);
-  console.log('   ✓ OK_SHAPE.getGstr3bOpeningBalance accepts opnbal');
+  assert.equal(OK_SHAPE.getGstr3bOpeningBalance({ gstin: '06AFAPT9615D1ZH', tr: [] }), true);
+  console.log('   ✓ OK_SHAPE.getGstr3bOpeningBalance accepts opnbal and tr');
 
-  // 7.6 Latest RCM balance
+  // 7.6 Latest RCM closing & opening balance
   assert.equal(OK_SHAPE.getGstr3bLatestRcmBalance({ rcm: { igst: 10 } }), true);
-  console.log('   ✓ OK_SHAPE.getGstr3bLatestRcmBalance accepts rcm');
+  assert.equal(OK_SHAPE.getGstr3bLatestRcmBalance({ gstin: '06AFAPT9615D1ZH', clsbal: { igst: 10 } }), true);
+  assert.equal(OK_SHAPE.getGstr3bRcmOpeningBalance({ gstin: '06AFAPT9615D1ZH', tr: [] }), true);
+  console.log('   ✓ OK_SHAPE.getGstr3bLatestRcmBalance & getGstr3bRcmOpeningBalance accept rcm, clsbal, and tr');
 
   // 8. Testing TaxProProvider Method Executions
   console.log('\n8. Testing TaxProProvider method handlers with mock HTTP client...');

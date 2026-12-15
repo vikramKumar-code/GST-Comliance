@@ -310,6 +310,24 @@ async function runGstr3bEndToEndVerification() {
     assert.equal(nilSummaryCallCount, 1, 'Nil GSTR-3B RETSUM preflight must complete before EVC OTP');
     assert.equal(nilSummaryFinalValues[0], false, 'Preflight RETSUM must request the non-final data schedule');
 
+    portalTxPmt = {
+      net_tax_pay: [{ trans_typ: 30002, liab_ldg_id: 30002, igst: { tx: 125 } }]
+    };
+    await assert.rejects(
+      NilReturnService.preflightNilGstr3b(
+        validWorkspaceId,
+        '06AHYPC8543R1ZC',
+        '102026',
+        {
+          username: 'taxpro_user',
+          token: 'MOCK_PORTAL_TOKEN',
+          gstToken: 'MOCK_PORTAL_TOKEN'
+        }
+      ),
+      /contains non-nil outward\/inward data/
+    );
+    portalTxPmt = null;
+
     failNilSummary = true;
     nilSummaryCallCount = 0;
     nilSummaryFinalValues = [];

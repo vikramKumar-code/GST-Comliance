@@ -359,3 +359,50 @@ exports.deleteBill = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.deleteAllBills = async (req, res, next) => {
+  try {
+    const workspaceId = await resolveWorkspaceId(req);
+    if (!workspaceId) throw ApiError.unauthorized('Workspace context is required.');
+
+    const filter = { workspaceId };
+    const period = req.query?.period || req.body?.period;
+    if (period && typeof period === 'string' && /^(0[1-9]|1[0-2])\d{4}$/.test(period.trim())) {
+      const p = period.trim();
+      const m = parseInt(p.slice(0, 2), 10);
+      const y = parseInt(p.slice(2), 10);
+      filter.billDate = {
+        $gte: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
+        $lte: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999))
+      };
+    }
+
+    const count = await Bill.countDocuments(filter);
+    if (count === 0) {
+      return res.status(200).json({
+        success: true,
+        message: 'No purchase bills found to delete in this workspace.',
+        deletedCount: 0
+      });
+    }
+
+    const result = await Bill.deleteMany(filter);
+
+    await AuditLog.create({
+      workspaceId,
+      userId: req.user?._id || req.userId || null,
+      gstin: req.gstin || null,
+      action: 'BILLS_BULK_DELETE',
+      status: 'SUCCESS',
+      metadata: { deletedCount: result.deletedCount, period: period || 'ALL' }
+    }).catch(() => { });
+
+    res.status(200).json({
+      success: true,
+      message: `Successfully deleted all ${result.deletedCount} purchase bill(s).`,
+      deletedCount: result.deletedCount
+    });
+  } catch (error) {
+    next(error);
+  }
+};

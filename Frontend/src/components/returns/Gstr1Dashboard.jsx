@@ -91,7 +91,7 @@ export function Gstr1Dashboard({
       {/* Official Filing Banner (if return already filed on portal) */}
       {gstr1Filing && (
         <div
-          className="p-4 sm:p-5 rounded-2xl border border-emerald-300 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-emerald-50 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs animate-in fade-in duration-200"
+          className="p-3.5 sm:p-4 rounded-lg border border-emerald-300 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-emerald-50 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs animate-in fade-in duration-200"
           role="status"
         >
           <div className="flex items-center gap-3.5">
@@ -135,7 +135,7 @@ export function Gstr1Dashboard({
       {/* Draft Ready Banner (RETSAVE processed on portal, awaiting EVC OTP) */}
       {!gstr1Filing && (isDraftSaved || Boolean(gstr1ReadyFiling)) && (
         <div
-          className="p-4 sm:p-5 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50/90 via-indigo-50/40 to-blue-50/90 text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs animate-in fade-in duration-200"
+          className="p-3.5 sm:p-4 rounded-lg border border-blue-200 bg-gradient-to-r from-blue-50/90 via-indigo-50/40 to-blue-50/90 text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs animate-in fade-in duration-200"
           role="status"
         >
           <div className="flex items-center gap-3.5">
